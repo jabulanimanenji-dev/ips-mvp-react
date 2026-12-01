@@ -14,7 +14,7 @@ const secureMatch=(received,expected)=>{
 };
 
 export function registerTelegramRoutes(ctx){
- const {app,db,env,security,throttle,authorize,audit,notify,sendTelegram,rootEmail,wrap,now}=ctx;
+ const {app,db,env,security,throttle,authorize,audit,notify,sendTelegram,rootEmail,wrap,now,uid}=ctx;
  const ready=()=>telegramConfigured(env);
  app.get('/api/contact/telegram/status',wrap(async(req,res)=>{
   if(!authorize(req,res,['student','specialist']))return;
@@ -40,15 +40,20 @@ export function registerTelegramRoutes(ctx){
  app.post('/api/contact/telegram/unlink',wrap(async(req,res)=>{
   if(!authorize(req,res,['student','specialist']))return;
   const row=await db.accounts.findOneAndUpdate({id:req.actor.id,verified:true,status:'active'},
-   {$unset:{telegramChatId:'',telegramVerifiedAt:'',telegramUsername:'',
+   {$unset:{telegramChatId:'',telegramVerifiedAt:'',telegramUsername:'',telegramGeneration:'',
     telegramLinkHash:'',telegramLinkUntil:'',telegramLinkRequestedAt:''},
-    $set:{contactPreference:'workspace',updatedAt:now()}},{returnDocument:'after'});
+    $set:{contactPreference:'workspace',telegramConnectionStatus:'revoked',updatedAt:now()}},{returnDocument:'before'});
   if(!row)return res.status(403).json({error:'An active verified account is required.'});
-  await db.notificationDeliveries.updateMany({accountId:row.id,channel:'telegram',
-   status:{$in:['pending','sending']}},{$set:{status:'cancelled',cancelledAt:now()},
-    $unset:{lockedAt:''}});
-  await db.telegramMessages.updateMany({accountId:row.id,direction:'outbound',
-    status:'queued'},{$set:{status:'cancelled',cancelledAt:now()}});
+  // Cancel only the revoked generation, never a new link created concurrently.
+  const destination={accountId:row.id,channel:'telegram',
+   telegramGeneration:row.telegramGeneration||{$exists:false}};
+  await db.notificationDeliveries.updateMany({...destination,status:{$in:['pending','sending']},
+   providerAttemptStartedAt:{$exists:false}},{$set:{status:'cancelled',cancelledAt:now(),outcomeProjectionPending:true},
+    $unset:{lockedAt:'',leaseId:''}});
+  // An actual transmission may already be in progress. Do not claim cancellation.
+  await db.notificationDeliveries.updateMany({...destination,status:{$in:['pending','sending']},
+   providerAttemptStartedAt:{$exists:true}},{$set:{status:'delivery_uncertain',lastError:'Destination revoked after transmission started',outcomeProjectionPending:true},
+    $unset:{lockedAt:'',leaseId:''}});
   await audit(req.actor,'telegram_private_contact_revoked',row.id);
   res.json({success:true,linked:false,contactPreference:'workspace'});
  }));
@@ -73,20 +78,23 @@ export function registerTelegramRoutes(ctx){
     telegramConnectionStatus:'confirmed',verified:true,status:'active'}))
    return res.json({ok:true,linked:false});
   const digest=security.digest('telegram-link:'+match[1]);
-  const account=await db.accounts.findOneAndUpdate({
+  const generation=uid('TG-LINK');
+  let account;
+  try{account=await db.accounts.findOneAndUpdate({
    telegramLinkHash:digest,telegramLinkUntil:{$gt:now()},
    verified:true,status:'active',role:{$in:['student','specialist']}
-  },{$set:{telegramChatId:chatId,telegramVerifiedAt:now(),
+  },{$set:{telegramChatId:chatId,telegramVerifiedAt:now(),telegramGeneration:generation,
     telegramUsername:String(from?.username||'').slice(0,32),
     telegramConnectionStatus:'confirmed',updatedAt:now()},
     $unset:{telegramLinkHash:'',telegramLinkUntil:'',telegramLinkRequestedAt:''}},
-   {returnDocument:'after'});
+   {returnDocument:'after'});}
+  catch(e){if(e?.code===11000)return res.json({ok:true,linked:false});throw e}
   if(!account)return res.json({ok:true,linked:false});
   await audit({id:account.id,role:account.role},'telegram_private_chat_verified',account.id);
   try{
-   await sendTelegram(chatId,'Your IPS Academic Services secure written updates are now connected. Academic files and message details remain inside your IPS workspace.');
+   await sendTelegram(chatId,'Your IPS Academic Services secure written updates are now connected. Academic files and message details remain inside your IPS workspace.',generation);
   }catch{
-   await db.accounts.updateOne({id:account.id,telegramChatId:chatId},
+   await db.accounts.updateOne({id:account.id,telegramChatId:chatId,telegramGeneration:generation},
     {$set:{telegramConnectionStatus:'provider_failure',updatedAt:now()}});
    await notify(rootEmail,'Telegram confirmation could not be sent for verified IPS account '+account.id,
     'communication_failure');

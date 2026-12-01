@@ -143,6 +143,10 @@ await Promise.all([
  db.telegramMessages.createIndex({providerUpdateId:1},{unique:true,
   partialFilterExpression:{providerUpdateId:{$type:'number'}}}),
  db.telegramMessages.createIndex({accountId:1,createdAt:-1}),
+ db.telegramMessages.createIndex({accountId:1,actorId:1,requestId:1},{unique:true,
+  partialFilterExpression:{requestId:{$type:'string'}}}),
+ db.telegramMessages.createIndex({deliveryProjectionPending:1,createdAt:1}),
+ db.accounts.createIndex({telegramChatId:1},{unique:true,partialFilterExpression:{telegramChatId:{$type:'number'}}}),
  db.providerEvents.createIndex({id:1},{unique:true}),
  db.providerEvents.createIndex({emailId:1,receivedAt:-1}),
  db.billing.createIndex({commissionId:1},{unique:true}),
@@ -261,9 +265,9 @@ async function queuePrivateNotice(to,kind,notificationId,accountId='',actionText
   kind,status:'pending',attempts:0,nextAttemptAt:now(),createdAt:now()
  });
 }
-async function queueTelegramNotice(accountId,chatId,kind,notificationId){
+async function queueTelegramNotice(accountId,chatId,kind,notificationId,generation){
  await db.notificationDeliveries.insertOne({id:uid('OUT'),notificationId,
-  accountId,channel:'telegram',chatId:Number(chatId),
+  accountId,channel:'telegram',chatId:Number(chatId),telegramGeneration:generation,
   text:'A private IPS Academic Services update is ready in your secure workspace.\\n'+
        'Sign in: '+config.origin+'\\nNo academic case details are sent in Telegram.',
   kind,status:'pending',attempts:0,nextAttemptAt:now(),createdAt:now()});
@@ -281,15 +285,15 @@ async function notify(accountId,message,kind='academic_work',options={}){
   return;
  }
  const owner=await db.accounts.findOne({id:accountId,verified:true,status:'active'},
-  {projection:{email:1,contactPreference:1,telegramChatId:1,telegramVerifiedAt:1,telegramConnectionStatus:1}});
+  {projection:{email:1,contactPreference:1,telegramChatId:1,telegramVerifiedAt:1,telegramGeneration:1,telegramConnectionStatus:1}});
  // Quote-specific consent overrides account-level notification defaults, but only for
  // that verified quote owner. All unrelated messages keep the chosen profile preference.
  const channel=options.channel||owner?.contactPreference;
  if(owner?.email&&channel==='email')
   await queuePrivateNotice(owner.email,kind,item.id,accountId);
  else if(channel==='telegram'&&owner?.telegramChatId&&owner?.telegramVerifiedAt&&
-  owner?.telegramConnectionStatus==='confirmed')
-  await queueTelegramNotice(accountId,owner.telegramChatId,kind,item.id);
+  owner?.telegramConnectionStatus==='confirmed'&&owner.telegramGeneration)
+  await queueTelegramNotice(accountId,owner.telegramChatId,kind,item.id,owner.telegramGeneration);
  else if(channel==='telegram')
   await db.notifications.updateOne({accountId:rootEmail,kind:'communication_failure',ref:item.id},
    {$setOnInsert:{id:uid('NT'),accountId:rootEmail,kind:'communication_failure',

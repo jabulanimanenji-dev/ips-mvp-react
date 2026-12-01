@@ -466,13 +466,17 @@ try{
   assert.ok(conversation.data.messages[0].body.includes('contact your team'));
   await call('/communications/telegram/threads/'+student.id+'/reply',
    withAuth(rootCookie,{body:'Confidential details belong inside your secure IPS workspace.'}),400);
-  const reply=await call('/communications/telegram/threads/'+student.id+'/reply',
-   withAuth(rootCookie,{body:'Please sign in to IPS to share the details securely.',
-    privacyConfirmed:true}),202);
+  const telegramPayload={body:'Please sign in to IPS to share the details securely.',requestId:'TG-REPLY-'+random(),privacyConfirmed:true};
+  const reply=await call('/communications/telegram/threads/'+student.id+'/reply',withAuth(rootCookie,telegramPayload),202);
+  const replayReply=await call('/communications/telegram/threads/'+student.id+'/reply',withAuth(rootCookie,telegramPayload),202);
+  assert.equal(replayReply.data.messageId,reply.data.messageId);assert.equal(replayReply.data.duplicate,true);
+  await call('/communications/telegram/threads/'+student.id+'/reply',withAuth(rootCookie,{...telegramPayload,body:'Different correspondence cannot reuse the same request.'}),409);
   assert.equal(reply.data.queued,true);
   const job=await db.collection('academic_notification_deliveries').findOne({
    telegramMessageId:reply.data.messageId});
   assert.equal(job.channel,'telegram');
+  assert.equal(job.telegramGeneration,account.telegramGeneration);
+  assert.equal(await queue.countDocuments({telegramMessageId:reply.data.messageId}),1);
   for(let i=0;i<35;i++){
    const status=await db.collection('academic_telegram_messages').findOne({id:reply.data.messageId});
    if(status?.status==='synthetic_dispatched')break;
@@ -487,7 +491,7 @@ try{
   assert.equal(read.read,true);
   const pendingId='IPS-TELEGRAM-REVOKE-'+random();
   await queue.insertOne({id:pendingId,accountId:student.id,chatId:487654321,
-   channel:'telegram',kind:'telegram_revocation',
+   channel:'telegram',kind:'telegram_revocation',telegramGeneration:account.telegramGeneration,
    text:'A generic IPS update.',status:'pending',attempts:0,
    nextAttemptAt:new Date(Date.now()+60000),createdAt:new Date()});
   await call('/contact/telegram/unlink',withAuth(studentCookie,{}));
@@ -503,7 +507,7 @@ try{
     from:{id:487654321},text:'This unlinked chat must not be accepted.'}});
   assert.equal((await afterRevocation.json()).accepted,false);
   await call('/communications/telegram/threads/'+student.id+'/reply',
-   withAuth(rootCookie,{body:'A reply after revocation must fail.',privacyConfirmed:true}),409);
+   withAuth(rootCookie,{body:'A reply after revocation must fail.',requestId:'TG-REVOKED-'+random(),privacyConfirmed:true}),409);
   await call('/academic/quotes',withAuth(studentCookie,{
    ...brief(),contactChannel:'telegram'}),409);
  });
@@ -1997,6 +2001,13 @@ try{
   const record=await db.collection('academic_public_contacts').findOne({id:reference});
   assert.equal(record.status,'replied');
   assert.equal(record.replies.length,1);
+  // Synthetic failure witness: Root reviews a terminal outcome, never auto-resends.
+  const contactQueue=db.collection('academic_notification_deliveries');
+  await contactQueue.updateOne({publicReplyId:queued.data.replyId},{$set:{status:'delivery_uncertain',outcomeProjectionPending:true}});
+  await call('/administration/public-contacts/'+reference+'/resolve-delivery',withAuth(managerCookie,{reason:'Unrelated management must not resolve the delivery exception.'}),403);
+  const resolution=await call('/administration/public-contacts/'+reference+'/resolve-delivery',withAuth(rootCookie,{reason:'Synthetic provider outcome reviewed; retain correspondence and require an independently considered written follow-up.'}));
+  assert.equal(resolution.data.case.status,'open');assert.equal(resolution.data.noAutomaticResend,true);
+  assert.equal((await contactQueue.findOne({publicReplyId:queued.data.replyId})).retryProhibited,true);
   assert.ok(!JSON.stringify(verified.data).includes('verificationHash'));
   await call('/administration/public-contacts?category=privacy_request',{cookie:managerCookie},403);
   const privacyMail=emailFor('public-privacy');

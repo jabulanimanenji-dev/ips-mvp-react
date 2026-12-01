@@ -27,10 +27,10 @@ export function registerIdentityRoutes(ctx){
    await sendEmail(a.email,reason==='verify'?'Confirm your IPS Academic Services email':'Your private IPS password recovery',
      (reason==='verify'?'Confirm that you own this email address. ':'Use this one-time password recovery link. ')+
      'Open within 20 minutes: '+config.origin+'/#'+fragment+'='+token+'&email='+encodeURIComponent(a.email)+
-     '\n\nIPS communicates in writing. Never share your token with an administrator.');
+     '\n\nIPS communicates in writing. Never share your token with an administrator.',uid('AUTH-MAIL'));
   }catch(e){
-   await db.accounts.updateOne({id:a.id,...(reason==='verify'?{challengeHash:hash}:{recoveryHash:hash})},
-    {$unset:reason==='verify'?{challengeHash:'',challengeUntil:''}:{recoveryHash:'',recoveryUntil:''}});
+   // A lost provider acknowledgement does not invalidate a link that may
+   // already have reached the verified mailbox. It remains one-use and expiring.
    throw e;
   }
  }
@@ -83,7 +83,7 @@ export function registerIdentityRoutes(ctx){
      experience:String(req.body.experience||'').slice(0,200)}:{})};
   try{await db.accounts.insertOne(item)}catch(e){if(e.code===11000)return res.status(409).json({error:'Email or username already registered.'});throw e}
   try{await mailChallenge(item,'verify')}
-  catch{await db.accounts.deleteOne({id:item.id,status:'pending_verification'});return res.status(503).json({error:'We could not deliver your verification email. The account was not activated.'})}
+  catch{return res.status(503).json({error:'Email delivery could not be confirmed. Your account remains inactive. Use Resend verification email to obtain another link.'})}
   await audit(item,'academic_registration_requested',item.id,{role});
   res.status(202).json({success:true,verificationRequired:true,message:'IPS emailed a private verification link. No account can sign in before verification.'});
  }));
@@ -93,11 +93,10 @@ export function registerIdentityRoutes(ctx){
   if(!validEmail(mail)||!validToken(token))return res.status(400).json({error:'Verification link invalid or expired.'});
   const found=await db.accounts.findOneAndUpdate({email:mail,verified:false,status:'pending_verification',
     challengeHash:security.digest('verify:'+token),challengeUntil:{$gt:now()}},
-   {$set:{verified:true,status:'active'},$unset:{challengeHash:'',challengeUntil:''}},
+   [{$set:{verified:true,status:{$cond:[{$eq:['$role','specialist']},'pending_review','active']}}},{$unset:['challengeHash','challengeUntil']}],
    {returnDocument:'after'});
   if(!found)return res.status(400).json({error:'Verification link expired, used or invalid.'});
   if(found.role==='specialist'){
-   await db.accounts.updateOne({id:found.id},{$set:{status:'pending_review'}});
    await notify(rootEmail,'New verified academic specialist application '+found.id,'recruitment');
    await audit(found,'specialist_email_verified',found.id);
    return res.json({success:true,reviewRequired:true,message:'Email verified. IPS will review your qualifications before specialist access.'});
@@ -156,10 +155,9 @@ export function registerIdentityRoutes(ctx){
      'A one-use password recovery was requested for IPS Root Administration.\n'+
      'Open this private link within 20 minutes: '+config.origin+
      '/#recover='+token+'&email='+encodeURIComponent(rootEmail)+
-     '\n\nIf this was not you, ignore the message. IPS will never ask for your password.');
+     '\n\nIf this was not you, ignore the message. IPS will never ask for your password.',uid('ROOT-MAIL'));
    }catch{
-    await db.rootCredentials.updateOne({id:rootEmail,recoveryHash:digest},
-     {$unset:{recoveryHash:'',recoveryUntil:''}});
+    // Retain the existing expiring one-use challenge if delivery is ambiguous.
     return res.status(503).json({error:'IPS could not send a secure account recovery email.'});
    }
    await audit({id:'anonymous',role:'system'},'nyoro_root_recovery_requested');

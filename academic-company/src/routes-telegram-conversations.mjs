@@ -1,3 +1,5 @@
+import {telegramReplyJob,sameReplyRequest} from './communication-identity.mjs';
+import {ensureDeliveryProjection,projectDeliveryOutcome} from './communication-recovery.mjs';
 // IPS Academic Services: authenticated, account-linked Telegram operator conversations.
 // A provider-accepted message is not proof that a recipient read it.
 const canManage=a=>a&&(a.role==='root'||
@@ -95,26 +97,28 @@ export function registerTelegramConversationRoutes(ctx){
   const body=String(req.body?.body||'').trim();
   if(body.length<2||body.length>2000||req.body?.privacyConfirmed!==true)
    return res.status(400).json({error:'Use a brief written reply and confirm no confidential academic, financial or identity information is sent on Telegram.'});
-  const account=await db.accounts.findOne({id:req.params.accountId,
-   role:{$in:['student','specialist']},status:'active',verified:true,
-   telegramChatId:{$type:'number'},telegramConnectionStatus:'confirmed'});
-  if(!account)return res.status(409).json({error:'This account has no active verified Telegram chat. Reply securely inside IPS instead.'});
-  const messageId=uid('TG-MSG'),jobId=uid('OUT'),createdAt=now();
-  const item={id:messageId,accountId:account.id,direction:'outbound',
-   body,status:'queued',actorId:req.actor.id,actorRole:req.actor.role,
-   createdAt,read:true,deliveryId:jobId};
-  await db.telegramMessages.insertOne(item);
-  try{await db.notificationDeliveries.insertOne({id:jobId,accountId:account.id,
-   channel:'telegram',chatId:account.telegramChatId,telegramMessageId:messageId,
-   text:body,kind:'operator_reply',status:'pending',attempts:0,
-   nextAttemptAt:createdAt,createdAt})}
-  catch(error){
-   await db.telegramMessages.updateOne({id:messageId},
-    {$set:{status:'queue_failed',failedAt:now()}});
-   throw error;
+  const requestId=String(req.body?.requestId||'');
+  if(!/^[A-Za-z0-9_-]{12,100}$/.test(requestId))return res.status(400).json({error:'A stable reply request identity is required.'});
+  const filter={accountId:req.params.accountId,actorId:req.actor.id,requestId,direction:'outbound'};
+  let item=await db.telegramMessages.findOne(filter),duplicate=!!item;
+  if(!item){
+   const account=await db.accounts.findOne({id:req.params.accountId,
+    role:{$in:['student','specialist']},status:'active',verified:true,
+    telegramChatId:{$type:'number'},telegramGeneration:{$type:'string'},telegramConnectionStatus:'confirmed'});
+   if(!account)return res.status(409).json({error:'This account has no active verified Telegram chat. Reply securely inside IPS instead.'});
+   const messageId=uid('TG-MSG'),createdAt=now();
+   const proposed={...filter,id:messageId,body,status:'queued',actorRole:req.actor.role,
+    createdAt,read:true,deliveryId:uid('OUT'),chatId:account.telegramChatId,
+    telegramGeneration:account.telegramGeneration,deliveryProjectionPending:true};
+   try{await db.telegramMessages.insertOne(proposed);item=proposed}
+   catch(e){if(e?.code!==11000)throw e;item=await db.telegramMessages.findOne(filter);duplicate=true}
   }
-  await audit(req.actor,'telegram_company_reply_queued',messageId,{accountId:account.id});
-  res.status(202).json({success:true,queued:true,messageId,
+  if(!sameReplyRequest(item,req.actor,body))return res.status(409).json({error:'This reply identifier already refers to different correspondence.'});
+  const job=await ensureDeliveryProjection(db,telegramReplyJob(item));
+  await db.telegramMessages.updateOne({id:item.id},{$set:{deliveryProjectionPending:false}});
+  await projectDeliveryOutcome(db,job);
+  if(!duplicate)await audit(req.actor,'telegram_company_reply_queued',item.id,{accountId:item.accountId});
+  res.status(202).json({success:true,queued:['pending','sending'].includes(job.status),duplicate,messageId:item.id,status:job.status,
    warning:'Provider acceptance and recipient reading are not yet verified.'});
  }));
 }

@@ -1,3 +1,4 @@
+import {telegramDestinationFilter} from './communication-identity.mjs';
 // Central IPS communications, support ownership, academic queues and safe automation.
 import {publicDocument} from './security.mjs';
 import {reconcileResendDelivery} from './routes-resend-webhook.mjs';
@@ -309,9 +310,8 @@ export function beginCompanyAutomation(ctx){
       continue;
      }
      if(job.channel==='telegram'){
-      const current=await db.accounts.findOne({id:job.accountId,verified:true,status:'active',
-       telegramChatId:job.chatId,telegramVerifiedAt:{$exists:true},
-       telegramConnectionStatus:'confirmed'});
+      const destination=telegramDestinationFilter(job);
+      const current=destination?await db.accounts.findOne(destination):null;
       if(!current){
        const cancelled=await settleNotificationDelivery(db.notificationDeliveries,job,{
         $set:{status:'cancelled',lastError:'Verified Telegram destination revoked',outcomeProjectionPending:true},
@@ -327,7 +327,12 @@ export function beginCompanyAutomation(ctx){
       $set:{providerAttemptStartedAt:stamp,lastTransmissionLease:job.leaseId}});
      if(marked.matchedCount!==1)continue;
      attemptStarted=true;
-     if(job.channel==='telegram')receipt=await sendTelegram(job.chatId,job.text,job.id);
+     if(job.channel==='telegram'){
+      // Recheck after the transmission fence; revocation before this check
+      // prevents sending. A provider call already in flight cannot be recalled.
+      if(!await db.accounts.findOne(telegramDestinationFilter(job)))throw Error('Verified destination changed before provider invocation');
+      receipt=await sendTelegram(job.chatId,job.text,job.id);
+     }
      else receipt=await sendEmail(job.to,job.subject,job.text,job.id);
     }catch(e){
      const attempts=(job.attempts||0)+1;

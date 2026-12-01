@@ -1,3 +1,4 @@
+import {telegramReplyJob} from './communication-identity.mjs';
 // Durable communications projections. A queue ID is stable across worker
 // restarts; it identifies one specific written reply, never a new message.
 export const terminalDeliveryStates=['provider_accepted','synthetic_dispatched','delivered',
@@ -15,7 +16,7 @@ export async function ensureDeliveryProjection(db,row){
  catch(e){if(e?.code!==11000)throw e}
  const saved=await db.notificationDeliveries.findOne({projectionKey:row.projectionKey});
  if(!saved||saved.id!==row.id||saved.text!==row.text||saved.to!==row.to||
-  saved.chatId!==row.chatId||saved.accountId!==row.accountId)
+  saved.chatId!==row.chatId||saved.accountId!==row.accountId||saved.telegramGeneration!==row.telegramGeneration)
   throw Error('Preserved outgoing communication differs from its durable source.');
  return saved;
 }
@@ -78,6 +79,14 @@ export async function recoverCommunicationProjections(ctx,onIncident=async()=>{}
    await db.publicContacts.updateOne({id:c.id,activeReplyId:reply.id},{$set:{replyProjectionPending:false}});
    await projectDeliveryOutcome(db,job);
   }catch{await onIncident('communication_projection_error',c.id,'A verified written response requires reconciliation.')}
+ }
+ const messages=await db.telegramMessages.find({direction:'outbound',deliveryProjectionPending:true})
+  .sort({createdAt:1}).limit(100).toArray();
+ for(const m of messages){
+  try{const job=await ensureDeliveryProjection(db,telegramReplyJob(m));
+   await db.telegramMessages.updateOne({id:m.id,deliveryProjectionPending:true},{$set:{deliveryProjectionPending:false}});
+   await projectDeliveryOutcome(db,job);
+  }catch{await onIncident('communication_projection_error',m.id,'A recorded Telegram reply requires queue reconciliation.')}
  }
  const jobs=await db.notificationDeliveries.find({outcomeProjectionPending:true,
   status:{$in:terminalDeliveryStates}}).sort({createdAt:1}).limit(100).toArray();

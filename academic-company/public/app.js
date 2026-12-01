@@ -598,6 +598,9 @@ async function loadTab(activeEpoch){
      form('contact-handoff','<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
       options('Responsible employee','assigneeId',contactCoverage.employees.map(x=>[x.id,x.name+' · '+x.role]))+
       textarea('Reason','reason','Document why this correspondence changes owner'),'Transfer responsibility')+'</details>':'')+
+    (item.replyNeedsResolution&&a.role==='root'?form('contact-delivery-resolution',
+     '<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
+     textarea('Delivery investigation and safe next action','reason','Document the verified provider exception and follow-up decision'),'Review exception without resending'):'')+
     (item.replyPending?'<p class="next-action">A written response is recorded and awaiting delivery reconciliation. Do not resend it.</p>':canRespond?form('contact-reply',
       '<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
       '<input type="hidden" name="requestId" value="'+e(crypto.randomUUID())+'">'+
@@ -949,6 +952,7 @@ async function telegramDetail(accountId){
    empty('No messages recorded yet.'))+'</div>'+
   '<div class="case-actions">'+b('Mark incoming messages read','telegram-read',accountId)+'</div>'+
   (d.linked?form('telegram-reply','<input type="hidden" name="accountId" value="'+e(accountId)+'">'+
+    '<input type="hidden" name="requestId" value="'+e(crypto.randomUUID())+'">'+
     textarea('Non-sensitive written Telegram reply','body','For academic details please sign in to your secure IPS workspace.')+
     '<label class="field full"><span><input type="checkbox" name="privacyConfirmed" required> I confirm this reply contains no confidential case, identity, payment or document information.</span></label>',
     'Queue Telegram reply'):
@@ -1549,7 +1553,7 @@ async function submit(name,formNode){
  }
  if(name==='telegram-reply'){
   await api('/communications/telegram/threads/'+encodeURIComponent(data.accountId)+'/reply',
-   {method:'POST',body:{body:data.body,
+   {method:'POST',body:{body:data.body,requestId:data.requestId,
     privacyConfirmed:!!formNode.querySelector('[name=privacyConfirmed]:checked')}});
   return 'Telegram reply queued. Provider delivery and recipient reading are not yet confirmed.';
  }
@@ -1715,6 +1719,10 @@ async function submit(name,formNode){
   await api('/support/'+encodeURIComponent(data.ticketId)+'/reopen',
    {method:'POST',body:{reason:data.reason}});
   return 'Support case reopened with its previous conversation and history intact.';
+ }
+ if(name==='contact-delivery-resolution'){
+  await api('/administration/public-contacts/'+encodeURIComponent(data.contactId)+'/resolve-delivery',{method:'POST',body:{reason:data.reason}});
+  return 'Delivery exception reviewed. Correspondence reopened without sending or claiming receipt of a new message.';
  }
  if(name==='contact-reply'){
   await api('/administration/public-contacts/'+encodeURIComponent(data.contactId)+'/reply',

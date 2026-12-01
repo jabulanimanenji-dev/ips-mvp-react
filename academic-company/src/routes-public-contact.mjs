@@ -1,3 +1,4 @@
+import {replyResolutionFilter,unresolvedReplyStates} from './communication-identity.mjs';
 // IPS Academic Services: accessible written contact, privacy-rights requests
 // and rejected Specialist appeals without an authenticated account.
 // Contact is activated only after verified ownership of the reply email.
@@ -20,6 +21,7 @@ export function registerPublicContactRoutes(ctx){
  const publicView=d=>({id:d.id,category:d.category,subject:d.subject,
   message:d.message,email:d.email,status:d.status,assignedTo:d.assignedTo||'',
   receivedAt:d.receivedAt||null,createdAt:d.createdAt,updatedAt:d.updatedAt,replyPending:!!d.activeReplyId,
+  replyNeedsResolution:!!d.replies?.length&&!d.replies.at(-1).resolvedAt&&unresolvedReplyStates.includes(d.replies.at(-1).status),
   ...(d.replies?.length?{replies:d.replies}: {})});
  app.post('/api/public/contact',wrap(async(req,res)=>{
   if(await throttle.limited(req,'academic-public-contact',4))
@@ -149,6 +151,27 @@ export function registerPublicContactRoutes(ctx){
   if(!claimed)return res.status(409).json({error:'Another IPS employee already claimed this request.'});
   await audit(req.actor,'academic_public_contact_claimed',item.id,{category:item.category});
   res.json({case:publicView(claimed)});
+ }));
+ app.post('/api/administration/public-contacts/:id/resolve-delivery',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root']))return;
+  const item=await db.publicContacts.findOne({id:req.params.id,contactVerified:true});
+  if(!item)return res.status(404).json({error:'Verified written correspondence not found.'});
+  const reason=String(req.body?.reason||'').trim();
+  if(reason.length<25||reason.length>1200)return res.status(400).json({error:'Record the provider/destination investigation and safe next action in writing.'});
+  const latest=item.replies?.at(-1),job=latest?await db.notificationDeliveries.findOne({publicContactId:item.id,publicReplyId:latest.id}):null;
+  const filter=replyResolutionFilter(item,job);
+  if(!filter)return res.status(409).json({error:'Only the latest unresolved terminal delivery exception may be reviewed.'});
+  // Permanently fence the old outgoing job before reopening correspondence.
+  const fenced=await db.notificationDeliveries.updateOne({id:job.id,status:job.status},
+   {$set:{retryProhibited:true,exceptionReviewedAt:now(),exceptionReviewedBy:req.actor.id}});
+  if(fenced.matchedCount!==1)return res.status(409).json({error:'Delivery state changed; review its current outcome.'});
+  const at=now(),changed=await db.publicContacts.findOneAndUpdate(filter,{$set:{status:'open',updatedAt:at,
+   'replies.$.resolvedAt':at,'replies.$.resolutionReason':reason,'replies.$.resolvedBy':req.actor.id},
+   $unset:{activeReplyId:''},$push:{history:{action:'delivery_exception_reviewed',replyId:latest.id,by:req.actor.id,at,reason}}},
+   {returnDocument:'after'});
+  if(!changed)return res.status(409).json({error:'Correspondence changed; review its current state.'});
+  await audit(req.actor,'academic_public_reply_exception_reviewed',item.id,{replyId:latest.id,providerStatus:job.status,reason});
+  res.json({success:true,case:publicView(changed),recipientRead:false,noAutomaticResend:true});
  }));
  app.post('/api/administration/public-contacts/:id/reply',wrap(async(req,res)=>{
   if(!authorize(req,res,['root','manager','staff']))return;
