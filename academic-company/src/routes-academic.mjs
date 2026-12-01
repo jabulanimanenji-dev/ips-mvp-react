@@ -12,6 +12,7 @@ export function registerAcademicRoutes(ctx){
  const quoteView=q=>{
   const x=publicDocument(q);delete x.verifyHash;delete x.verifyUntil;delete x.internalEvaluation;
   delete x.ownershipHistory;delete x.assignedBy;delete x.ownerAssignedAt;
+  delete x.intakeRetryKey;delete x.intakeRetryPayload;delete x.intakeEmailAccepted;
   return x;
  };
  const commissionView=(p,a)=>{
@@ -123,6 +124,29 @@ export function registerAcademicRoutes(ctx){
   offerVersion:0,offerHistory:[],clarificationHistory:[],
   autoAcknowledged:!!owner
  });
+ // A browser-generated request identity protects retries, not separate intentional
+ // enquiries. The database unique index is authoritative across concurrent workers.
+ // Scope guest identities to the email and signed-in identities to the actual owner.
+ const intakeRetry=(input,q,scope)=>{
+  if(input.requestId===undefined)return null; // compatibility with earlier API clients
+  const id=String(input.requestId);
+  if(!/^[A-Za-z0-9_-]{20,100}$/.test(id))return {error:'Invalid enquiry request identity.'};
+  const key=security.digest('academic-intake:'+JSON.stringify([scope,id]));
+  const payload=security.digest('academic-intake-payload:'+JSON.stringify([
+   q.username,q.contactEmail,q.serviceId,q.academicLevel,q.subject,q.requirements,
+   q.institutionGuidance,q.deadline,q.contactChannel,q.telegramUsername]));
+  return {key,payload};
+ };
+ const insertIntake=async(q,retry)=>{
+  if(retry){q.intakeRetryKey=retry.key;q.intakeRetryPayload=retry.payload}
+  try{await db.quotes.insertOne(q);return {created:true,quote:q}}
+  catch(err){
+   if(!retry||err?.code!==11000)throw err;
+   const existing=await db.quotes.findOne({intakeRetryKey:retry.key});
+   if(!existing)throw err;
+   return {created:false,quote:existing,conflict:existing.intakeRetryPayload!==retry.payload};
+  }
+ };
  app.post('/api/academic/guest-quote',wrap(async(req,res)=>{
   if(await throttle.limited(req,'academic-guest-intake',5))return res.status(429).json({error:'Too many academic requests.'});
   const input=req.body||{},contactEmail=email(input.email),uname=String(input.username||'').trim();
@@ -139,7 +163,18 @@ export function registerAcademicRoutes(ctx){
   const item=quoteBase(input,valid,null),token=strongToken();
   item.verifyHash=security.digest('academic-quote:'+token);
   item.verifyUntil=new Date(Date.now()+20*60000);
-  await db.quotes.insertOne(item);
+  const retry=intakeRetry(input,item,['guest',contactEmail]);
+  if(retry?.error)return res.status(400).json({error:retry.error});
+  const result=await insertIntake(item,retry);
+  if(!result.created){
+   if(result.conflict)return res.status(409).json({error:'This enquiry request identity was used for different instructions.'});
+   const prior=result.quote;
+   if(prior.contactVerified)return res.status(202).json({success:true,reference:prior.id,confirmationRequired:false});
+   if(!(prior.verifyUntil instanceof Date)||prior.verifyUntil<=now())
+    return res.status(409).json({error:'The previous verification link has expired. Start a new enquiry to receive a fresh link.'});
+   if(!prior.intakeEmailAccepted)return res.status(409).json({error:'IPS is still processing this enquiry. Retry the same request shortly.'});
+   return res.status(202).json({success:true,reference:prior.id,confirmationRequired:true});
+  }
   try{
    await sendEmail(contactEmail,'Confirm your confidential IPS Academic Services quotation request',
     'Your private academic enquiry '+item.id+' was received, but IPS must verify your email ownership before processing it.\n'+
@@ -147,6 +182,7 @@ export function registerAcademicRoutes(ctx){
     '\n\nIPS never calls clients. Your chosen reply preference: '+channel+'.\n'+academicIntegrityNotice);
   }catch{await db.quotes.deleteOne({id:item.id,status:'awaiting_contact_verification'});
    return res.status(503).json({error:'IPS could not send your confirmation email. No quotation was activated.'})}
+  if(retry)await db.quotes.updateOne({id:item.id},{$set:{intakeEmailAccepted:true}});
   await audit({id:'guest',role:'guest'},'academic_guest_enquiry',item.id,{serviceId:valid.serviceId});
   res.status(202).json({success:true,reference:item.id,confirmationRequired:true});
  }));
@@ -255,7 +291,13 @@ export function registerAcademicRoutes(ctx){
    return res.status(409).json({error:'Your Telegram chat must be verified through the IPS bot before this private reply option can be used.'});
   const q=quoteBase({...input,contactChannel:channel},valid,req.actor);
   if(req.rootOperatorId){q.rootAssistedBy=req.rootOperatorId;q.synthetic=true}
-  await db.quotes.insertOne(q);
+  const retry=intakeRetry(input,q,['student',req.actor.id,req.rootOperatorId||'']);
+  if(retry?.error)return res.status(400).json({error:retry.error});
+  const result=await insertIntake(q,retry);
+  if(!result.created){
+   if(result.conflict)return res.status(409).json({error:'This enquiry request identity was used for different instructions.'});
+   return res.status(201).json({success:true,quote:quoteView(result.quote)});
+  }
   await audit(req.actor,'academic_quote_created',q.id,{serviceId:q.serviceId});
   await notify(rootEmail,'New academic quotation '+q.id+' requires scope review','intake');
   await notify(req.actor.id,'IPS received your '+q.serviceName+' enquiry '+q.id,'intake');

@@ -292,9 +292,16 @@ try{
  });
  await assertCheck('Guest sends real subject-specific academic quote without supplying legal name',async()=>{
   const guestEmail=studentMail;
-  const q=await call('/academic/guest-quote',{method:'POST',body:{...brief('literature-reviews'),
-   username:'AnonymousResearcher',email:guestEmail,contactChannel:'email',privacyConsent:true}},202);
+  const payload={...brief('literature-reviews'),username:'AnonymousResearcher',
+   email:guestEmail,contactChannel:'email',privacyConsent:true,requestId:crypto.randomUUID()};
+  const q=await call('/academic/guest-quote',{method:'POST',body:payload},202);
   guestReference=q.data.reference;
+  const replay=await call('/academic/guest-quote',{method:'POST',body:payload},202);
+  assert.equal(replay.data.reference,guestReference);
+  assert.equal(await db.collection('academic_quotations').countDocuments({id:guestReference}),1);
+  assert.equal(await db.collection('academic_evaluation_mail').countDocuments({
+   to:guestEmail,subject:'Confirm your confidential IPS Academic Services quotation request'}),1,
+   'Retry must not issue a second verification email');
   const doc=await inbox(guestEmail,'Confirm your confidential IPS Academic Services quotation request');
   const vt=token(doc,'guestconfirm');
   await call('/academic/guest-confirm',{method:'POST',body:{email:guestEmail,reference:guestReference,token:vt}});
@@ -303,6 +310,16 @@ try{
   assert.equal(r.data.quote.serviceId,'literature-reviews');
   assert.equal(r.data.alreadyLinked,true);
   assert.equal(r.data.quote.studentId,(await db.collection('academic_accounts').findOne({email:studentMail})).id);
+ });
+ await assertCheck('Parallel signed-in enquiry retries create one case and reject conflicting reuse',async()=>{
+  const payload={...brief('academic-editing'),subject:'Retry qualification '+random(),requestId:crypto.randomUUID()};
+  const results=await Promise.all(Array.from({length:3},()=>call('/academic/quotes',withAuth(studentCookie,payload),201)));
+  const id=results[0].data.quote.id;
+  assert.ok(results.every(r=>r.data.quote.id===id&&!Object.hasOwn(r.data.quote,'intakeRetryKey')));
+  assert.equal(await db.collection('academic_quotations').countDocuments({subject:payload.subject}),1);
+  await call('/academic/quotes',withAuth(studentCookie,{...payload,subject:'Changed instructions'}),409);
+  const separate=await call('/academic/quotes',withAuth(studentCookie,{...payload,requestId:crypto.randomUUID()}),201);
+  assert.notEqual(separate.data.quote.id,id,'A separate intentional enquiry must be allowed');
  });
  await assertCheck('Academic enquiry cannot be priced before managerial academic-scope approval',async()=>{
   const r=await call('/academic/quotes',withAuth(studentCookie,brief()),201);quoteId=r.data.quote.id;

@@ -1381,7 +1381,16 @@ async function submit(name,formNode){
   if(data.password!==data.confirmPassword)throw Error('Confirm password must match the password exactly.');
   const r=await api('/auth/register',{method:'POST',body:data});state.page='login';return 'IPS sent your verification link. Confirm your mailbox before signing in.';
  }
- if(name==='guest-quote'){const r=await api('/academic/guest-quote',{method:'POST',body:data});state.page='login';return 'Your private academic enquiry '+r.reference+' needs email confirmation. IPS has sent a one-use link.'}
+ if(name==='guest-quote'||name==='student-quote'){
+  // Keep the same request identity for a retry of the same form payload.
+  // An intentional change of instructions starts a different request.
+  const signature=JSON.stringify(data);
+  if(formNode.ipsIntakeSignature!==signature){
+   formNode.ipsIntakeSignature=signature;formNode.ipsIntakeRequestId=crypto.randomUUID();
+  }
+  data.requestId=formNode.ipsIntakeRequestId;
+ }
+ if(name==='guest-quote'){const r=await api('/academic/guest-quote',{method:'POST',body:data});state.page='login';return r.confirmationRequired?'Your private academic enquiry '+r.reference+' needs email confirmation. IPS has sent a one-use link.':'Your private academic enquiry '+r.reference+' is already verified.'}
   if(name==='guest-offer-resend'){
   await api('/academic/guest-offer/resend',{method:'POST',body:data});
   return 'If IPS has an eligible verified quotation under that email, a fresh private link has been queued.';
@@ -1658,6 +1667,13 @@ document.addEventListener('submit',async ev=>{
  try{state.message=await submit(formNode.dataset.form,formNode)}
  catch(ex){state.error=ex.message}
  finally{state.busy=false}
+ // Do not discard an academic brief or its retry identity on a failed submission.
+ if(state.error&&['guest-quote','student-quote'].includes(formNode.dataset.form)&&formNode.isConnected){
+  if(btn)btn.disabled=false;
+  let notice=formNode.querySelector('[data-intake-error]');
+  if(!notice){notice=document.createElement('div');notice.className='notice error';notice.setAttribute('role','alert');notice.dataset.intakeError='';formNode.prepend(notice)}
+  notice.textContent=state.error;return;
+ }
  if(state.account){render()}else{const msg=state.message,err=state.error;render();const container=root.querySelector('.page-intro')||root.querySelector('.hero')||root.querySelector('.auth .page-intro');if(container&&!root.querySelector('.notice.error, .notice.success'))container.insertAdjacentHTML('afterend',err?'<div class="notice error" role="alert">'+e(err)+'</div>':'<div class="notice success" role="status">'+e(msg)+'</div>')}
 });
 function filterDirectory(){

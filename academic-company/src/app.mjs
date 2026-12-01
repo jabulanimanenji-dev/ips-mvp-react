@@ -104,6 +104,7 @@ await Promise.all([
  db.accounts.createIndex({usernameKey:1},{unique:true,partialFilterExpression:{usernameKey:{$type:'string'}}}),
  db.quotes.createIndex({studentId:1,createdAt:-1}),
  db.quotes.createIndex({contactEmail:1}),
+ db.quotes.createIndex({intakeRetryKey:1},{unique:true,partialFilterExpression:{intakeRetryKey:{$type:'string'}}}),
  db.projects.createIndex({studentId:1,createdAt:-1}),
  db.projects.createIndex({specialistId:1}),
  db.projects.createIndex({quoteId:1},{unique:true}),
