@@ -5,14 +5,15 @@ export function createTourContext(roles,control) {
  const ctx={quoteId:'',commissionId:'',subject:'',payment:'synthetic_test_only'};
  const roleMap=new Map(roles.map(x=>[x.key||x.role,x]));
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
- ctx.wait=async(fn,ms=20000)=>{
+ ctx.wait=async(fn,ms=20000,expected='company action')=>{
   const limit=Date.now()+ms;let err;
   while(Date.now()<limit){
    await control.gate();
    try{const item=await fn();if(item)return item}catch(e){err=e}
    await sleep(220);
   }
-  throw Error('Timed out waiting for real IPS result'+(err?': '+String(err.message||err).slice(0,100):''));
+  throw Error('Timed out waiting for real IPS result: '+expected+
+   (err?': '+String(err.message||err).slice(0,100):''));
  };
  ctx.api=async(path,body)=>{
   const res=await fetch('/api'+path,{method:body===undefined?'GET':'POST',
@@ -50,14 +51,30 @@ export function createTourContext(roles,control) {
   f.requestSubmit();
  };
  ctx.go=async(key)=>{
-  const expected=roleMap.get(key);if(!expected)throw Error('Unknown tour role '+key);
+  const expected=roleMap.get(key);
+  if(!expected)throw Error('Unknown tour role '+key);
   const target='button[data-action="review-enter"][data-id="'+key+'"]';
   let last='';
-  // Role entry is explicitly idempotent in the isolated review. Retry only
-  // this safe action if a preceding render detached its button or delayed
-  // cookie/session stabilization. Never auto-retry a business write.
+  // Role entry alone is idempotent in fictional review; NEVER retry a quote,
+  // upload, QA decision, email or other business write. Wait for a chooser
+  // actually to render and safely re-try ignored Switch while a form settles.
   for(let attempt=0;attempt<3;attempt++){
-   if(!document.querySelector(target))await ctx.click('button[data-action="review-switch"]');
+   await ctx.wait(async()=>{
+    const choice=document.querySelector(target);
+    if(choice)return choice;
+    const sw=document.querySelector('button[data-action="review-switch"]');
+    if(!sw||sw.disabled)return false;
+    sw.click();
+    await sleep(150);
+    return document.querySelector(target);
+   },18000,'visible '+key+' review chooser');
+   // Department-specific controls are inside collapsed details: expand them
+   // as a genuine visible in-app interaction before selecting a role.
+   if(expected.department){
+    const details=await ctx.wait(()=>document.querySelector('details.review-dept-roles'),
+     4000,'department selector');
+    if(!details.open)await ctx.click('details.review-dept-roles summary');
+   }
    await ctx.click(target);
    try{
     await ctx.wait(async()=>{
@@ -72,7 +89,7 @@ export function createTourContext(roles,control) {
       expected.role==='manager'?'My team':'My queue';
      return good&&sidebar?.textContent.includes(expectedNav)&&
       document.querySelector('.work-title');
-    },attempt?8500:5000);
+    },attempt?8500:11000,'authenticated '+key+' workroom');
     return;
    }catch(error){
     last=String(error?.message||error).slice(0,200);
@@ -82,7 +99,7 @@ export function createTourContext(roles,control) {
     await sleep(350);
    }
   }
-  throw Error('IPS did not visibly establish the '+key+' role after verified entry attempts: '+last);
+  throw Error('IPS could not visibly establish '+key+' after safe role-only retries: '+last);
  };
  ctx.tab=async(key)=>{
   await ctx.click('.sidebar button[data-tab="'+key+'"]');
@@ -112,7 +129,7 @@ export function createTourContext(roles,control) {
  ctx.case=async(status)=>ctx.wait(async()=>{
   const d=await ctx.api('/academic/commissions');
   return d.commissions.find(x=>x.id===ctx.commissionId&&x.status===status);
- },30000);
+ },30000,'commission '+ctx.commissionId+' reaches '+status);
  ctx.attach=async(name,text)=>{
   const f=await ctx.wait(()=>document.querySelector('form[data-form="case-upload"]'));
   ctx.set(f,'purpose','deliverable');
