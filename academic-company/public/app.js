@@ -591,18 +591,19 @@ async function loadTab(activeEpoch){
     '<p><strong>Reply email:</strong> '+e(item.email)+'</p>'+
     '<h3>'+e(item.subject)+'</h3><p>'+e(item.message)+'</p>'+
     (item.replies||[]).map(x=>'<div class="message"><small>'+date(x.at)+
-     ' · IPS written reply</small><p>'+e(x.message)+'</p></div>').join('')+
+     ' · IPS written reply · '+e(x.status||'historical reply')+'</small><p>'+e(x.message)+'</p></div>').join('')+
     (item.status==='open'&&!item.assignedTo?
      b('Claim this written request','contact-claim',item.id,'primary'):'')+
     (contactCoverage?.employees.length?'<details class="optional-root-tools"><summary>Transfer this written request</summary>'+
      form('contact-handoff','<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
       options('Responsible employee','assigneeId',contactCoverage.employees.map(x=>[x.id,x.name+' · '+x.role]))+
       textarea('Reason','reason','Document why this correspondence changes owner'),'Transfer responsibility')+'</details>':'')+
-    (canRespond?form('contact-reply',
+    (item.replyPending?'<p class="next-action">A written response is recorded and awaiting delivery reconciliation. Do not resend it.</p>':canRespond?form('contact-reply',
       '<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
+      '<input type="hidden" name="requestId" value="'+e(crypto.randomUUID())+'">'+
       textarea('Written response','message',
        'Write a factual reply without copying confidential documents into email'),
-      'Email verified sender'):'<p>Claim this request before responding on behalf of IPS.</p>')+
+      'Queue reply to verified sender'):'<p>Claim this request before responding on behalf of IPS.</p>')+
     '<div class="case-actions">'+b('← Back to written contacts','contact-close')+'</div>');
   }else html=panel('Public written contacts',
    'Verified guest enquiries, Specialist application appeals and data-rights requests belong to accountable departments.',
@@ -902,6 +903,7 @@ async function loadTab(activeEpoch){
     kpi('Bounced',totals.bounced||0,'Hard delivery failure')+
     kpi('Complaints',totals.complained||0,'Consent review required')+
     kpi('Suppressed',totals.suppressed||0,'Address suppressed')+
+    kpi('Uncertain',totals.delivery_uncertain||0,'Do not resend automatically')+
     kpi('Failed',totals.failed||0,'Action needed')+'</div>'+
     (delivery.exceptions.length?'<div class="small-list">'+delivery.exceptions.map(x=>
      record('Undelivered IPS notification',x.kind+' · attempted '+x.attempts+' times',x.id,x.status,
@@ -1716,8 +1718,8 @@ async function submit(name,formNode){
  }
  if(name==='contact-reply'){
   await api('/administration/public-contacts/'+encodeURIComponent(data.contactId)+'/reply',
-   {method:'POST',body:{message:data.message}});
-  return 'IPS sent the response to the verified email address. Provider acceptance is not proof of reading.';
+   {method:'POST',body:{message:data.message,requestId:data.requestId}});
+  return 'Your written response is recorded for delivery to the verified sender. Delivery and reading are not yet confirmed.';
  }
  if(name==='support-assign'){
   const result=await api('/support/'+encodeURIComponent(data.ticketId)+'/assign',

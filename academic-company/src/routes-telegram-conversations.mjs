@@ -77,10 +77,10 @@ export function registerTelegramConversationRoutes(ctx){
     role:1,status:1,telegramChatId:1,telegramConnectionStatus:1}});
   if(!account)return res.status(404).json({error:'Telegram conversation account does not exist.'});
   const messages=await db.telegramMessages.find({accountId:account.id})
-   .sort({createdAt:1}).limit(300).toArray();
+   .sort({createdAt:-1,id:-1}).limit(300).toArray();
   res.json({accountId:account.id,label:account.username||account.name||'IPS account',
    linked:!!(account.telegramChatId&&account.telegramConnectionStatus==='confirmed'),
-   messages:messages.map(summary)});
+   messages:messages.reverse().map(summary),latestLimit:300});
  }));
  app.post('/api/communications/telegram/threads/:accountId/read',wrap(async(req,res)=>{
   if(!guard(req,res))return;

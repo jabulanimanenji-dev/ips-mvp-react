@@ -4,6 +4,7 @@
 import {PRIVACY_NOTICE_VERSION,email,validEmail,strongToken,validToken,publicDocument} from './security.mjs';
 import {exactField} from './case-lifecycle.mjs';
 import {replacementFilter} from './department-handoff.mjs';
+import {ensureDeliveryProjection,publicReplyJob,projectDeliveryOutcome} from './communication-recovery.mjs';
 
 export function registerPublicContactRoutes(ctx){
  const {app,db,config,security,throttle,sendEmail,notify,audit,authorize,
@@ -18,7 +19,7 @@ export function registerPublicContactRoutes(ctx){
   (a.role!=='staff'||!item.assignedTo||item.assignedTo===a.id);
  const publicView=d=>({id:d.id,category:d.category,subject:d.subject,
   message:d.message,email:d.email,status:d.status,assignedTo:d.assignedTo||'',
-  receivedAt:d.receivedAt||null,createdAt:d.createdAt,updatedAt:d.updatedAt,
+  receivedAt:d.receivedAt||null,createdAt:d.createdAt,updatedAt:d.updatedAt,replyPending:!!d.activeReplyId,
   ...(d.replies?.length?{replies:d.replies}: {})});
  app.post('/api/public/contact',wrap(async(req,res)=>{
   if(await throttle.limited(req,'academic-public-contact',4))
@@ -113,7 +114,7 @@ export function registerPublicContactRoutes(ctx){
   if(!authorize(req,res,['root','manager']))return;
   const item=await db.publicContacts.findOne({id:req.params.id,contactVerified:true});
   if(!item||!permitted(req.actor,item.category))return res.status(403).json({error:'Written contact is outside your departmental authority.'});
-  const employees=item.status==='open'?await db.accounts.find(replacementFilter(req.actor,kinds[item.category]),
+  const employees=item.status==='open'&&!item.activeReplyId?await db.accounts.find(replacementFilter(req.actor,kinds[item.category]),
    {projection:{id:1,name:1,role:1,_id:0}}).sort({name:1,id:1}).toArray():[];
   res.json({employees:employees.filter(x=>x.id!==item.assignedTo)});
  }));
@@ -123,11 +124,11 @@ export function registerPublicContactRoutes(ctx){
   if(!item||!permitted(a,item.category))return res.status(403).json({error:'Written contact is outside your departmental authority.'});
   const reason=String(req.body?.reason||'').trim();
   if(reason.length<15||reason.length>900)return res.status(400).json({error:'Document the responsibility transfer.'});
-  if(item.status!=='open')return res.status(409).json({error:'Only open verified written contacts may be transferred.'});
+  if(item.status!=='open'||item.activeReplyId)return res.status(409).json({error:'Only open verified written contacts without a pending reply may be transferred.'});
   const target=await db.accounts.findOne({id:String(req.body?.assigneeId||''),...replacementFilter(a,kinds[item.category])});
   if(!target||target.id===item.assignedTo)return res.status(409).json({error:'Select a different active verified employee in the responsible department.'});
   const at=now(),changed=await db.publicContacts.findOneAndUpdate({id:item.id,status:'open',contactVerified:true,
-   assignedTo:exactField(item,'assignedTo')},{$set:{assignedTo:target.id,assignedAt:at,updatedAt:at},
+   assignedTo:exactField(item,'assignedTo'),activeReplyId:{$exists:false}},{$set:{assignedTo:target.id,assignedAt:at,updatedAt:at},
    $push:{history:{action:'department_handoff',from:item.assignedTo||'',to:target.id,by:a.id,reason,at}}},{returnDocument:'after'});
   if(!changed)return res.status(409).json({error:'The written contact changed during transfer. Refresh and retry.'});
   await audit(a,'academic_public_contact_handoff',item.id,{from:item.assignedTo||'',to:target.id,reason});
@@ -161,18 +162,28 @@ export function registerPublicContactRoutes(ctx){
   const answer=String(req.body?.message||'').trim();
   if(answer.length<25||answer.length>2500)
    return res.status(400).json({error:'Write a substantive, respectful written reply between 25 and 2,500 characters.'});
-  // The person specifically verified and selected this email for a written reply.
-  // Avoid copying confidential academic documents into public email.
-  const response=await sendEmail(item.email,'IPS Academic Services — written response '+item.id,
-   'IPS Academic Services has responded to your verified written request '+item.id+
-   '.\n\n'+answer+
-   '\n\nPlease do not send passwords or confidential academic documents by email. IPS does not make phone calls.');
-  const at=now();
-  await db.publicContacts.updateOne({id:item.id,contactVerified:true},{
-   $set:{status:'replied',lastReplyAt:at,updatedAt:at},
-   $push:{replies:{id:uid('IPS-REPLY'),by:req.actor.id,message:answer,
-    provider:response.provider,providerMessageId:response.id,at}}});
-  await audit(req.actor,'academic_public_contact_replied',item.id,{category:item.category});
-  res.json({success:true,providerAccepted:true,recipientRead:false});
+  const requestId=String(req.body?.requestId||'');
+  if(!/^[A-Za-z0-9_-]{12,100}$/.test(requestId))
+   return res.status(400).json({error:'A stable written reply request identity is required.'});
+  const prior=item.replies?.find(r=>r.requestId===requestId);
+  if(prior){
+   if(prior.by!==req.actor.id||prior.message!==answer)return res.status(409).json({error:'This reply identifier already refers to different correspondence.'});
+   const job=await ensureDeliveryProjection(db,publicReplyJob(item,prior));
+   await projectDeliveryOutcome(db,job);
+   return res.status(202).json({success:true,queued:job.status==='pending'||job.status==='sending',duplicate:true,replyId:prior.id,status:job.status,recipientRead:false});
+  }
+  if(item.activeReplyId)return res.status(409).json({error:'A recorded reply still needs delivery reconciliation. Do not send a duplicate response.'});
+  const at=now(),reply={id:uid('IPS-REPLY'),requestId,by:req.actor.id,message:answer,status:'queued',at};
+  const recorded=await db.publicContacts.findOneAndUpdate({id:item.id,contactVerified:true,
+   status:item.status,assignedTo:exactField(item,'assignedTo'),activeReplyId:{$exists:false},
+   'replies.requestId':{$ne:requestId}},{$set:{activeReplyId:reply.id,replyProjectionPending:true,updatedAt:at,status:'open'},
+   $push:{replies:reply}},{returnDocument:'after'});
+  if(!recorded)return res.status(409).json({error:'The correspondence changed. Refresh before sending another reply.'});
+  // The worker can recover this projection even if the request dies here.
+  const job=await ensureDeliveryProjection(db,publicReplyJob(recorded,reply));
+  await db.publicContacts.updateOne({id:item.id,activeReplyId:reply.id},{$set:{replyProjectionPending:false}});
+  await projectDeliveryOutcome(db,job);
+  await audit(req.actor,'academic_public_contact_reply_queued',item.id,{category:item.category,replyId:reply.id});
+  res.status(202).json({success:true,queued:true,replyId:reply.id,status:job.status,recipientRead:false});
  }));
 }

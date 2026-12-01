@@ -35,21 +35,30 @@ export function verifyResendSignature(raw,headers,secret,clockSeconds=Math.floor
 
 // Reconcile once a provider ID is known. A later bounce or complaint must never
 // be masked by a previously accepted/delivered state or out-of-order events.
-export async function reconcileResendDelivery(db,emailId){
+export async function reconcileResendDelivery(db,emailId,ctx){
  if(typeof emailId!=='string'||!emailId)return {matched:false};
- const history=await db.providerEvents.find({provider:'resend',emailId,
-  status:{$in:Object.keys(severity)}}).sort({receivedAt:-1}).limit(30).toArray();
- if(!history.length)return {matched:false};
- history.sort((a,b)=>(severity[b.status]||0)-(severity[a.status]||0)||
-  new Date(b.receivedAt)-new Date(a.receivedAt));
- const event=history[0],status=event.status;
+ // Search by severity first, not by a bounded window of recent weaker events.
+ let event=null;
+ for(const group of [['complained'],['bounced'],['failed','suppressed'],['delivered'],['delayed']]){
+  event=await db.providerEvents.findOne({provider:'resend',emailId,status:{$in:group}},{sort:{receivedAt:-1,id:-1}});
+  if(event)break;
+ }
+ if(!event)return {matched:false};
+ const status=event.status;
+ const allowed=['provider_accepted',...Object.keys(severity).filter(s=>severity[s]<=severity[status])];
  const result=await db.notificationDeliveries.updateOne({
-  provider:'resend',providerMessageId:emailId,
-  status:{$in:['provider_accepted','delayed','delivered','failed','bounced','complained','suppressed']}
- },{$set:{status,providerEventId:event.id,providerLastEventAt:event.receivedAt,
+  provider:'resend',providerMessageId:emailId,status:{$in:allowed}
+ },{$set:{status,providerEventId:event.id,providerLastEventAt:event.receivedAt,outcomeProjectionPending:true,
   ...(status==='delivered'?{deliveredAt:event.receivedAt}:{}),
   ...(terminal.has(status)?{deliveryFailedAt:event.receivedAt}:{}),
   ...(status==='delayed'?{deliveryDelayedAt:event.receivedAt}:{})}});
+ if(ctx&&terminal.has(status)){
+  const matched=await db.notificationDeliveries.findOne({provider:'resend',providerMessageId:emailId,status:{$in:[...terminal]}});
+  if(matched)await db.notifications.updateOne({accountId:ctx.rootEmail,kind:'communication_failure',ref:'resend:'+emailId},
+   {$setOnInsert:{id:ctx.uid('NT'),accountId:ctx.rootEmail,kind:'communication_failure',
+    ref:'resend:'+emailId,read:false,createdAt:ctx.now(),
+    message:'IPS email provider reported a permanent delivery exception. Review outgoing delivery '+matched.id+'.'}},{upsert:true});
+ }
  return {matched:result.matchedCount>0,status};
 }
 
@@ -59,19 +68,16 @@ export async function recordResendEvent(ctx,payload,eventId){
  const status=eventStates[type]||'';
  const row={id:eventId,provider:'resend',eventType:type.slice(0,100),
   emailId:emailId.slice(0,200),status,receivedAt:now()};
+ let duplicate=false;
  try{await db.providerEvents.insertOne(row)}
- catch(err){if(err?.code===11000)return {accepted:true,duplicate:true};throw err}
- if(status&&emailId){
-  const outcome=await reconcileResendDelivery(db,emailId);
-  if(terminal.has(status)&&outcome.matched){
-   await db.notifications.updateOne({accountId:rootEmail,kind:'communication_failure',
-    ref:'resend:'+emailId},{$setOnInsert:{
-    id:uid('NT'),accountId:rootEmail,kind:'communication_failure',
-    ref:'resend:'+emailId,read:false,createdAt:now(),
-    message:'IPS email provider reported '+status+' for outgoing delivery '+emailId+
-     '. Check the Communications exception queue without exposing account details.'
-   }},{upsert:true});
-  }
+ catch(err){
+  if(err?.code!==11000)throw err;
+  const prior=await db.providerEvents.findOne({id:eventId});
+  if(!prior||prior.emailId!==row.emailId||prior.eventType!==row.eventType)
+   throw Error('Conflicting signed provider event identity.');
+  duplicate=true;
  }
- return {accepted:true,duplicate:false};
+ // A replay repairs a crash after the event insert but before projection.
+ if(status&&emailId)await reconcileResendDelivery(db,emailId,ctx);
+ return {accepted:true,duplicate};
 }

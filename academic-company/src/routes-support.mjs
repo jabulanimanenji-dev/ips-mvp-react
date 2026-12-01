@@ -6,6 +6,7 @@ import {withdrawPendingOffer} from './specialist-continuity.mjs';
 import {ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commission.mjs';
 import {ensureAcceptedFee,recoverSpecialistCapacityBatch} from './assignment-recovery.mjs';
 import {recoverDepartedWorkforceBatch} from './routes-people-governance.mjs';
+import {uncertainDelivery,ensureDeliveryProjection,escalationJob,projectDeliveryOutcome,recoverCommunicationProjections} from './communication-recovery.mjs';
 export function registerSupportRoutes(ctx){
  const {app,db,rootEmail,notify,audit,authorize,department,wrap,now,uid}=ctx;
  const canSee=(a,t)=>a&&(a.role==='root'||a.id===t.ownerId||
@@ -228,7 +229,7 @@ export function registerSupportRoutes(ctx){
    const inbound=await db.telegramMessages.find({direction:'inbound',read:false})
     .sort({createdAt:1}).limit(50).toArray();
    const exceptions=await db.notificationDeliveries.find({
-    status:{$in:['failed','bounced','complained','suppressed']}})
+    status:{$in:['failed','bounced','complained','suppressed','delivery_uncertain']}})
     .sort({createdAt:1}).limit(50).toArray();
    queues.push({department:'communications',name:'Unanswered private Telegram messages',
     count:await db.telegramMessages.countDocuments({direction:'inbound',read:false}),
@@ -237,17 +238,17 @@ export function registerSupportRoutes(ctx){
      createdAt:m.createdAt}))});
    queues.push({department:'communications',name:'Provider delivery exceptions',
     count:await db.notificationDeliveries.countDocuments({
-     status:{$in:['failed','bounced','complained','suppressed']}}),
+     status:{$in:['failed','bounced','complained','suppressed','delivery_uncertain']}}),
     items:exceptions.map(d=>({id:d.id,type:'delivery',service:'Written delivery exception',
      subject:d.kind||'Provider notice',stage:d.status,createdAt:d.createdAt}))});
   }
   if(root||dept==='governance'){
    const overdue=await db.notifications.find({accountId:rootEmail,
-    kind:{$in:['communication_failure','intake_escalation','qa_escalation','workforce_coverage_recovered','workforce_reporting_gap','workforce_recovery_error','capacity_recovery_error','assignment_fee_projection_error','commission_projection_error','withdrawal_projection_error']},read:false})
+    kind:{$in:['communication_failure','communication_projection_error','intake_escalation','qa_escalation','workforce_coverage_recovered','workforce_reporting_gap','workforce_recovery_error','capacity_recovery_error','assignment_fee_projection_error','commission_projection_error','withdrawal_projection_error']},read:false})
     .sort({createdAt:1}).limit(50).toArray();
    queues.push({department:'governance',name:'Security, recovery and operating exceptions',
     count:await db.notifications.countDocuments({accountId:rootEmail,
-     kind:{$in:['communication_failure','intake_escalation','qa_escalation','workforce_coverage_recovered','workforce_reporting_gap','workforce_recovery_error','capacity_recovery_error','assignment_fee_projection_error','commission_projection_error','withdrawal_projection_error']},read:false}),
+     kind:{$in:['communication_failure','communication_projection_error','intake_escalation','qa_escalation','workforce_coverage_recovered','workforce_reporting_gap','workforce_recovery_error','capacity_recovery_error','assignment_fee_projection_error','commission_projection_error','withdrawal_projection_error']},read:false}),
     items:overdue.map(n=>({id:n.id,type:'alert',service:'Governance exception',
      subject:n.message,stage:'unread',createdAt:n.createdAt}))});
   }
@@ -295,65 +296,85 @@ export function beginCompanyAutomation(ctx){
     const job=await claimNotificationDelivery(db.notificationDeliveries,{
      now:new Date(),leaseId:uid('LEASE')});
     if(!job)break;
+    let receipt,attemptStarted=false;
     try{
-     let receipt;
+     if(uncertainDelivery(job,new Date(),config)){
+      const settled=await settleNotificationDelivery(db.notificationDeliveries,job,{
+       $set:{status:'delivery_uncertain',lastError:'Prior transmission may have been accepted; manual reconciliation required.',
+        outcomeProjectionPending:true},$unset:{lockedAt:'',leaseId:''}});
+      if(settled.modifiedCount===1){
+       await projectDeliveryOutcome(db,{...job,status:'delivery_uncertain'});
+       await escalate('communication_failure',job.id,'Outgoing IPS delivery '+job.id+' has an uncertain provider outcome; do not resend automatically.');
+      }
+      continue;
+     }
      if(job.channel==='telegram'){
       const current=await db.accounts.findOne({id:job.accountId,verified:true,status:'active',
        telegramChatId:job.chatId,telegramVerifiedAt:{$exists:true},
        telegramConnectionStatus:'confirmed'});
-      if(!current)throw Error('Telegram destination was revoked or is unverified.');
-      receipt=await sendTelegram(job.chatId,job.text,job.id);
-     }else receipt=await sendEmail(job.to,job.subject,job.text,job.id);
-     const status=config.sandbox?'synthetic_dispatched':'provider_accepted';
-     // Provider API acceptance is not proof of inbox delivery.
-     // Delivery events must be verified independently before marking delivered.
-     const settled=await settleNotificationDelivery(db.notificationDeliveries,job,{
-      $set:{status,provider:receipt.provider,providerMessageId:receipt.id,
-       acceptedAt:new Date()},$unset:{lockedAt:'',leaseId:''}});
-     if(settled.modifiedCount!==1)continue;
-     if(job.telegramMessageId)await db.telegramMessages.updateOne({id:job.telegramMessageId},
-      {$set:{status,provider:receipt.provider,providerMessageId:receipt.id,acceptedAt:new Date()}});
-     if(receipt.provider==='resend')await reconcileResendDelivery(db,receipt.id);
+      if(!current){
+       const cancelled=await settleNotificationDelivery(db.notificationDeliveries,job,{
+        $set:{status:'cancelled',lastError:'Verified Telegram destination revoked',outcomeProjectionPending:true},
+        $unset:{lockedAt:'',leaseId:''}});
+       if(cancelled.modifiedCount===1)await projectDeliveryOutcome(db,{...job,status:'cancelled'});
+       continue;
+      }
+     }
+     // Mark the potential external side effect BEFORE calling the provider.
+     // A stale lease holder may not transmit once it has lost this fence.
+     const stamp=job.providerAttemptStartedAt||new Date();
+     const marked=await settleNotificationDelivery(db.notificationDeliveries,job,{
+      $set:{providerAttemptStartedAt:stamp,lastTransmissionLease:job.leaseId}});
+     if(marked.matchedCount!==1)continue;
+     attemptStarted=true;
+     if(job.channel==='telegram')receipt=await sendTelegram(job.chatId,job.text,job.id);
+     else receipt=await sendEmail(job.to,job.subject,job.text,job.id);
     }catch(e){
-     const attempts=(job.attempts||0)+1,failed=attempts>=4;
+     const attempts=(job.attempts||0)+1;
+     const uncertain=!config.sandbox&&job.channel==='telegram'&&attemptStarted;
+     const failed=attempts>=4, status=uncertain?'delivery_uncertain':failed?'failed':'pending';
      const delay=Math.min(180000,4000*(2**(attempts-1)));
+     const error=uncertain?'Transmission may have been accepted; manual reconciliation required.':'Provider delivery failed';
      const settled=await settleNotificationDelivery(db.notificationDeliveries,job,{
-      $set:{status:failed?'failed':'pending',attempts,
-       nextAttemptAt:new Date(Date.now()+delay),lastError:'Provider delivery failed'},
-      $unset:{lockedAt:'',leaseId:''}});
+      $set:{status,attempts,nextAttemptAt:new Date(Date.now()+delay),lastError:error,
+       outcomeProjectionPending:status!=='pending'},$unset:{lockedAt:'',leaseId:''}});
      if(settled.modifiedCount!==1)continue;
-     if(job.telegramMessageId)await db.telegramMessages.updateOne({id:job.telegramMessageId},
-      {$set:{status:failed?'failed':'pending',attempts,lastError:'Provider delivery failed'}});
-     if(failed)await db.notifications.insertOne({
-      id:uid('NT'),accountId:rootEmail,kind:'communication_failure',
-      message:'An opted-in IPS '+(job.channel==='telegram'?'Telegram':'email')+
-       ' notice could not be delivered after retries: '+job.id,
-      read:false,createdAt:new Date()});
+     if(status!=='pending'){
+      await projectDeliveryOutcome(db,{...job,status,lastError:error});
+      await escalate('communication_failure',job.id,'An outgoing IPS notice requires delivery reconciliation: '+job.id);
+     }
+     continue;
     }
+    // A provider receipt is durable independently of conversation projection.
+    // Projection errors cannot send the message again.
+    const status=config.sandbox?'synthetic_dispatched':'provider_accepted',acceptedAt=new Date();
+    const settled=await settleNotificationDelivery(db.notificationDeliveries,job,{
+     $set:{status,provider:receipt.provider,providerMessageId:receipt.id,acceptedAt,
+      outcomeProjectionPending:true},$unset:{lockedAt:'',leaseId:'',lastError:''}});
+    if(settled.modifiedCount!==1)continue;
+    await projectDeliveryOutcome(db,{...job,status,provider:receipt.provider,providerMessageId:receipt.id,acceptedAt});
+    if(receipt.provider==='resend')await reconcileResendDelivery(db,receipt.id,ctx);
    }
   }catch(err){console.error('IPS academic notification delivery incident',err?.name||'Error')}
   finally{mailBusy=false}
  };
  const escalate=async(kind,ref,message)=>{
   const at=new Date();
-  const result=await db.notifications.updateOne({accountId:rootEmail,kind,ref},
+  try{await db.notifications.updateOne({accountId:rootEmail,kind,ref},
    {$setOnInsert:{id:uid('NT'),accountId:rootEmail,kind,ref,message,
-    read:false,createdAt:at}},{upsert:true});
-  if(result.upsertedCount){
-   const notice=await db.notifications.findOne({accountId:rootEmail,kind,ref},
-    {projection:{id:1}});
-   await db.notificationDeliveries.insertOne({
-   id:uid('OUT'),notificationId:notice.id,accountId:rootEmail,to:rootEmail,kind,
-   subject:'IPS Academic Services — company action requires attention',
-   text:'A company responsibility requires action in Nyoro Root Administration.\n'+
-     'Sign in securely: '+config.origin+'\n'+
-     'Academic details remain in the IPS workspace.',
-   status:'pending',attempts:0,nextAttemptAt:at,createdAt:at});
+    read:false,createdAt:at,deliveryProjectionPending:kind!=='communication_failure'&&kind!=='communication_projection_error'}},{upsert:true})}
+  catch(e){if(e?.code!==11000)throw e}
+  // Do not recursively email the on-call mailbox about its own failed delivery.
+  const notice=await db.notifications.findOne({accountId:rootEmail,kind,ref});
+  if(notice?.deliveryProjectionPending){
+   await ensureDeliveryProjection(db,escalationJob(ctx,notice));
+   await db.notifications.updateOne({id:notice.id},{$set:{deliveryProjectionPending:false}});
   }
  };
  const tick=async()=>{
   if(busy)return;busy=true;
   try{
+   await recoverCommunicationProjections(ctx,escalate);
    // A recorded decision survives loss of a web response or a restart between
    // the quote, commission and billing writes. Recovery never invents consent.
    for(const q of await db.quotes.find({status:'accepted',commissionProjectionPending:true})

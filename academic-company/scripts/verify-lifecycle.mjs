@@ -534,8 +534,11 @@ try{
   const valid=await webhook(deliveredId,delivered);
   assert.equal(valid.status,200);assert.equal(valid.data.duplicate,false);
   assert.equal((await queue.findOne({id:jobId})).status,'delivered');
+  // Simulate process loss after signed event recording and before delivery projection.
+  await queue.updateOne({id:jobId},{$set:{status:'provider_accepted'}});
   const duplicate=await webhook(deliveredId,delivered);
   assert.equal(duplicate.status,200);assert.equal(duplicate.data.duplicate,true);
+  assert.equal((await queue.findOne({id:jobId})).status,'delivered','Duplicate signed event repairs interrupted projection');
   assert.equal(await db.collection('academic_provider_delivery_events').countDocuments({id:deliveredId}),1);
   await webhook('msg_delayed-'+random(),{type:'email.delivery_delayed',data:{email_id:emailId}});
   assert.equal((await queue.findOne({id:jobId})).status,'delivered',
@@ -1976,8 +1979,19 @@ try{
   const own=await call('/administration/public-contacts/'+reference+'/claim',
    withAuth(rootCookie,{}));
   assert.equal(own.data.case.assignedTo,vars.ROOT_EMAIL);
-  await call('/administration/public-contacts/'+reference+'/reply',
-   withAuth(rootCookie,{message:'IPS received your request for a documented Specialist application review. Please provide any additional qualifications through our verified written process.'}));
+  const replyPayload={requestId:'IPS-REPLY-'+random(),message:'IPS received your request for a documented Specialist application review. Please provide any additional qualifications through our verified written process.'};
+  const queued=await call('/administration/public-contacts/'+reference+'/reply',withAuth(rootCookie,replyPayload),202);
+  const replay=await call('/administration/public-contacts/'+reference+'/reply',withAuth(rootCookie,replyPayload),202);
+  assert.equal(replay.data.replyId,queued.data.replyId);assert.equal(replay.data.duplicate,true);
+  await call('/administration/public-contacts/'+reference+'/reply',withAuth(rootCookie,{...replyPayload,message:'Different written response must not reuse the identity.'}),409);
+  let responseRecord;
+  for(let i=0;i<35;i++){
+   responseRecord=await db.collection('academic_public_contacts').findOne({id:reference});
+   if(responseRecord.status==='replied')break;await sleep(300);
+  }
+  assert.equal(responseRecord.status,'replied');
+  assert.equal(await db.collection('academic_notification_deliveries').countDocuments({publicReplyId:queued.data.replyId}),1);
+  assert.equal(await db.collection('academic_evaluation_mail').countDocuments({idempotencyKey:'OUT-'+queued.data.replyId}),1);
   const reply=await inbox(mail,'IPS Academic Services — written response '+reference);
   assert.ok(reply.text.includes('additional qualifications'));
   const record=await db.collection('academic_public_contacts').findOne({id:reference});

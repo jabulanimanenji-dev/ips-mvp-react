@@ -95,11 +95,11 @@ export function registerOperationsRoutes(ctx){
  const quoteMessageFilter=(a,q)=>a.role==='student'?{audience:{$in:['student','shared']}}:{};
  app.get('/api/operations/delivery-status',wrap(async(req,res)=>{
   if(!authorize(req,res,['root']))return;
-  const statuses=['pending','sending','provider_accepted','synthetic_dispatched','delayed','delivered','bounced','complained','suppressed','failed','cancelled'];
+  const statuses=['pending','sending','provider_accepted','synthetic_dispatched','delayed','delivered','bounced','complained','suppressed','failed','cancelled','delivery_uncertain'];
   const [counts,exceptions]=await Promise.all([
    Promise.all(statuses.map(async status=>[status,
     await db.notificationDeliveries.countDocuments({status})])),
-   db.notificationDeliveries.find({status:{$in:['failed','bounced','complained','suppressed']}},
+   db.notificationDeliveries.find({status:{$in:['failed','bounced','complained','suppressed','delivery_uncertain']}},
     {projection:{_id:0,id:1,kind:1,status:1,attempts:1,createdAt:1,lastError:1}})
     .sort({createdAt:-1}).limit(40).toArray()
   ]);
@@ -108,7 +108,8 @@ export function registerOperationsRoutes(ctx){
  app.post('/api/operations/delivery/:id/retry',wrap(async(req,res)=>{
   if(!authorize(req,res,['root']))return;
   const job=await db.notificationDeliveries.findOneAndUpdate({
-   id:req.params.id,status:'failed'},{
+   id:req.params.id,status:'failed',
+   $or:[{providerAttemptStartedAt:{$exists:false}},{channel:{$ne:'telegram'},providerAttemptStartedAt:{$gt:new Date(Date.now()-12*3600000)}}]},{
     $set:{status:'pending',attempts:0,nextAttemptAt:now()},
     $unset:{lockedAt:'',lastError:''}
    },{returnDocument:'after'});
