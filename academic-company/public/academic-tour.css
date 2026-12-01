@@ -21,3 +21,11 @@
 }
 
 #ips-company-tour.collapsed .state{display:none}
+
+/* Expanded tour owns a visual right rail instead of obscuring real workroom
+   messages, files, company forms or test evidence on desktop screens. */
+@media(min-width:1200px){
+ body.ips-tour-expanded .workspace .workmain{padding-right:390px}
+ body.ips-tour-expanded .page{padding-right:max(390px,27vw)}
+ body.ips-tour-expanded .foot{padding-right:390px}
+}

@@ -116,7 +116,11 @@ import {createTourStages} from './academic-tour-stages.js';
  dock.addEventListener('click',e=>{
   const b=e.target.closest('button[data-tour-control]');if(!b)return;
   const act=b.dataset.tourControl;
-  if(act==='collapse'){dock.classList.toggle('collapsed');return}
+  if(act==='collapse'){
+   const collapsed=dock.classList.toggle('collapsed');
+   document.body.classList.toggle('ips-tour-expanded',!collapsed);
+   return;
+  }
   if(act==='start'&&mode==='IDLE'){void start();return}
   if(act==='pause'&&mode==='RUNNING'){paused=true;mode='PAUSED';render();return}
   if(act==='resume'&&mode==='PAUSED'){paused=false;mode='RUNNING';render();return}
