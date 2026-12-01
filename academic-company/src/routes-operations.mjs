@@ -10,6 +10,7 @@ import {studentDocumentVisible,exactField,updatedMilestones} from './case-lifecy
 import {syncSpecialistCapacity,acceptedAgreement,ensureAcceptedFee} from './assignment-recovery.mjs';
 import {departments,caseCoveragePolicy,managerMayTransfer,replacementFilter,caseTransferPlan} from './department-handoff.mjs';
 import {deliveryRetryFilter,mayRetryDelivery} from './communication-identity.mjs';
+import {holdAuthority,holdTransition} from './commission-hold.mjs';
 
 export function registerOperationsRoutes(ctx){
  const {app,db,documentBucket,inspectAcademicUpload,config,rootEmail,notify,notifyQuotation,audit,authorize,throttle,wrap,now,uid}=ctx;
@@ -166,6 +167,23 @@ export function registerOperationsRoutes(ctx){
    {department:a.department,ownerId:a.id});
   await notify(rootEmail,'IPS '+a.department+' accepted responsibility for '+assigned.id,'workforce');
   res.json({success:true,commissionId:assigned.id,department:a.department,ownerId:a.id});
+ }));
+ app.post('/api/operations/:id/hold',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root','manager']))return;
+  const p=await db.projects.findOne({id:req.params.id}),a=req.actor;
+  if(!p||!holdAuthority(a,p))return deny(res);
+  const decision=String(req.body?.decision||''),reason=String(req.body?.reason||'').trim();
+  if(!['pause','resume'].includes(decision)||reason.length<15||reason.length>1200)
+   return res.status(400).json({error:'Document a valid pause or resume decision and its business reason.'});
+  const plan=holdTransition(p,a,decision,reason,now(),uid('HOLD'),
+   String(req.body?.expectedStatus||''),String(req.body?.holdId||''));
+  if(!plan)return res.status(409).json({error:'The commission state changed, or it is not eligible for this decision. Withdraw an unaccepted offer before pausing.'});
+  const updated=await db.projects.findOneAndUpdate(plan.filter,plan.update,{returnDocument:'after'});
+  if(!updated)return res.status(409).json({error:'Another operation changed the job. Review the current stage.'});
+  await audit(a,'academic_commission_'+decision,p.id,{reason,from:p.status,to:updated.status});
+  await notify(p.studentId,'IPS academic commission '+p.id+(decision==='pause'?' is temporarily paused for review.':' has resumed at its authorized stage.'),'academic_work');
+  if(p.specialistId)await notify(p.specialistId,'IPS academic commission '+p.id+(decision==='pause'?' has been paused. Preserve existing work.':' has resumed.'),'academic_work');
+  res.json({success:true,status:updated.status,holdId:updated.operationalHold?.id||'',paymentChanged:false});
  }));
  app.get('/api/operations/:id/coverage',wrap(async(req,res)=>{
   if(!authorize(req,res,['root','manager']))return;

@@ -37,6 +37,7 @@ export async function ensureAcceptedCommission(ctx,q){
   const proposed={id:uid('IPS-A'),quoteId:q.id,studentId:q.studentId,specialistId:'',
    acceptedOfferVersion:version,acceptedTerms:q.terms||'',acceptedQuoteAt:q.clientDecisionAt,
    serviceId:q.serviceId,serviceName:q.serviceName,academicLevel:q.academicLevel,
+   ...(q.priorCommissionId?{priorCommissionId:q.priorCommissionId,engagementType:q.engagementType}:{}),
    subject:q.subject,requirements:q.requirements,deliverables:q.deliverables,
    deadline:q.deadline,priceMinor:q.priceMinor,currency:q.currency,
    status:'awaiting_payment_integration',paymentStatus:'not_collected',

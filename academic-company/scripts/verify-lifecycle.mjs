@@ -205,6 +205,30 @@ try{
    specialistAgreementAccepted:true,specialistSignature:'Evaluation Academic Nursing Editor'}));
   assert.equal(receipt.data.agreementVersion,SPECIALIST_AGREEMENT.version);
  });
+ await assertCheck('Authorized operational pause/resume preserves unpaid stage and rejects stale or unauthorized changes',async()=>{
+  const student=await db.collection('academic_accounts').findOne({email:studentMail});
+  const id='IPS-A-HOLD-'+random(),at=new Date();
+  await db.collection('academic_commissions').insertOne({id,quoteId:'IPS-Q-HOLD-'+random(),studentId:student.id,
+   specialistId:'',status:'awaiting_payment_integration',paymentStatus:'not_collected',
+   serviceId:'academic-editing',subject:'Synthetic hold test',revisionCount:0,createdAt:at,updatedAt:at});
+  const reason='Investigate an outstanding academic scope concern before permitting work.';
+  await call('/operations/'+id+'/hold',withAuth(studentCookie,{decision:'pause',reason,expectedStatus:'awaiting_payment_integration'}),403);
+  const held=await call('/operations/'+id+'/hold',withAuth(rootCookie,{decision:'pause',reason,expectedStatus:'awaiting_payment_integration'}));
+  assert.equal(held.data.status,'on_hold');assert.ok(held.data.holdId);
+  await call('/evaluation/confirm-synthetic-payment/'+id,withAuth(rootCookie,{}),409);
+  await call('/operations/'+id+'/hold',withAuth(rootCookie,{decision:'resume',reason,expectedStatus:'on_hold',holdId:'stale'}),409);
+  const resumed=await call('/operations/'+id+'/hold',withAuth(rootCookie,{decision:'resume',reason,expectedStatus:'on_hold',holdId:held.data.holdId}));
+  assert.equal(resumed.data.status,'awaiting_payment_integration');
+  const record=await db.collection('academic_commissions').findOne({id});
+  assert.equal(record.paymentStatus,'not_collected');assert.equal(record.holdHistory.length,2);
+  assert.equal(record.operationalHold,undefined);
+  await call('/operations/'+id+'/hold',withAuth(rootCookie,{decision:'resume',reason,expectedStatus:'on_hold',holdId:held.data.holdId}),409);
+  const linked=await call('/academic/quotes',withAuth(studentCookie,{...brief(),priorCommissionId:id}),201);
+  assert.equal(linked.data.quote.priorCommissionId,id);
+  assert.equal(linked.data.quote.status,'received');
+  await db.collection('academic_quotations').deleteOne({id:linked.data.quote.id});
+  await db.collection('academic_commissions').deleteOne({id});
+ });
  await assertCheck('Root appoints manager, manager invites department staff, staff cannot invite',async()=>{
   managerMail=emailFor('clientrelations-manager');
   const m=await call('/administration/invite',withAuth(rootCookie,{name:'Academic Client Relations Manager',

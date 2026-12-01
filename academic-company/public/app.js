@@ -229,7 +229,8 @@ function contact(){
  const mail=root.querySelector('input[name=email]');if(mail&&state.account?.email)mail.value=state.account.email;
 }
 function quoteFields(guest){
- const info=options('Academic service needed','serviceId',selectService())+
+ const info=(state.linkedCommission&&!guest?'<input type="hidden" name="priorCommissionId" value="'+e(state.linkedCommission)+'"><p class="next-action">This is a new written scope linked to '+e(state.linkedCommission)+'. Existing accepted terms and payment status will not change.</p>':'')+
+ options('Academic service needed','serviceId',selectService())+
  '<section class="service-scoping" data-service-guidance aria-live="polite"></section>'+
  options('Your academic level','academicLevel',chooseLevel())+
  field('Academic subject / discipline','subject','text','e.g. Nursing, Economics, Psychology')+
@@ -1186,6 +1187,17 @@ async function commissionDetail(p,a){
  const canQuality=directRoot||a.role==='manager'&&a.department==='quality_assurance';
  const operator=directRoot||['manager','staff'].includes(a.role);
  let actions='';
+ const holdable=['awaiting_payment_integration','ready_for_assignment','specialist_assigned','root_in_progress','qa_pending','client_delivery','correction_requested','student_revision_requested'];
+ if(!assisted&&(a.role==='root'||a.role==='manager'&&['client_relations','academic_delivery','quality_assurance'].includes(a.department))&&(holdable.includes(p.status)||p.status==='on_hold'))
+  actions+='<details class="optional-root-tools"><summary>'+(p.status==='on_hold'?'Review and resume paused work':'Pause work for documented review')+'</summary>'+
+   form('commission-hold','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
+    '<input type="hidden" name="decision" value="'+(p.status==='on_hold'?'resume':'pause')+'">'+
+    '<input type="hidden" name="expectedStatus" value="'+e(p.status)+'">'+
+    '<input type="hidden" name="holdId" value="'+e(p.operationalHold?.id||'')+'">'+
+    textarea('Reason and operational review','reason','Document why work is being paused or the issue has been resolved'),
+    p.status==='on_hold'?'Resume original stage':'Pause academic work')+'</details>';
+ if(student&&!assisted)actions+=panel('Additional or future academic support','A new reviewed written scope will not change this accepted contract.',
+  '<div class="case-actions">'+b('Request linked additional scope','linked-engagement',p.id,'small')+'</div>');
  if(!assisted&&['root','manager'].includes(a.role)){
   const coverage=await api('/operations/'+encodeURIComponent(p.id)+'/coverage');
   if(coverage.choices.length)actions+='<details class="optional-root-tools"><summary>Department responsibility and handoff</summary>'+
@@ -1238,7 +1250,7 @@ async function commissionDetail(p,a){
    '</strong><small>'+e((f.purpose||'academic file').replaceAll('_',' '))+' · Uploaded '+date(f.createdAt)+
    ' · '+e(f.sha256?.slice(0,12)||'')+'</small></div>'+
    '<a href="/api/academic/files/'+encodeURIComponent(f.id)+'" download>Download ↓</a></article>').join('');
- if(student&&p.status==='awaiting_payment_integration'&&!assisted)
+ if(student&&!assisted&&(p.status==='awaiting_payment_integration'||p.status==='on_hold'&&p.operationalHold?.previousStatus==='awaiting_payment_integration'))
   actions+=panel('Accepted quotation · commissioning not yet open',
    'You have not been charged. IPS will not begin paid work before verified commissioning. You may withdraw this request without a refund process because no payment was collected.',
    form('withdraw-unpaid',
@@ -1323,6 +1335,7 @@ async function commissionDetail(p,a){
   correction_requested:'The responsible Specialist or IPS coordinator must correct QA findings.',
   student_revision_requested:p.fulfilmentMode==='root'?'Nyoro must address the Student’s permitted revision request.':'The Specialist must address the Student’s permitted revision request.',
   client_delivery:'The Student reviews the approved delivery and may accept or request an included revision.',
+  on_hold:'IPS has paused work for a documented review. Existing terms, files and payment status are retained.',
   completed:'The Student accepted delivery. The academic work history remains available.',
   cancelled:'This request was withdrawn or closed without a completed commission.'
  };
@@ -1525,7 +1538,7 @@ async function submit(name,formNode){
   history.replaceState(null,'',location.pathname+location.search);
   state.page='home';return r.message;
  }
- if(name==='student-quote'){const r=await api('/academic/quotes',{method:'POST',body:data});state.page='workspace';state.tab='quotes';return 'IPS received your academic enquiry '+r.quote.id+'. A qualified team member will review its scope.'}
+ if(name==='student-quote'){const r=await api('/academic/quotes',{method:'POST',body:data});state.linkedCommission='';state.page='workspace';state.tab='quotes';return 'IPS received your academic enquiry '+r.quote.id+'. A qualified team member will review its scope.'}
  if(name==='guestconfirm'){const result=await api('/academic/guest-confirm',{method:'POST',body:data});history.replaceState(null,'',location.pathname+location.search);state.guestVerifiedEmail=data.email;state.page='home';return result.message;}
  if(name==='verify'){const r=await api('/auth/verify',{method:'POST',body:data});history.replaceState(null,'',location.pathname+location.search);if(r.account){state.account=r.account;state.page='workspace';state.firstLogin=true;state.tab='overview'}else state.page='login';return r.reviewRequired?'Your specialist email is verified. IPS must approve your professional application.':'Your email is verified. Welcome to IPS.'}
  if(name==='recovery'){await api('/auth/recovery/request',{method:'POST',body:data});state.page=state.account?'workspace':'login';if(state.account)state.tab='profile';return 'If this account is verified, a one-use recovery link is being emailed now.'}
@@ -1606,6 +1619,10 @@ async function submit(name,formNode){
   await api('/finance/work-logs',{method:'POST',body:{commissionId:data.commissionId,
    workDate:data.workDate,minutes:Number(data.minutes),summary:data.summary,requestId:data.requestId}});
   return 'Your genuine academic time record is submitted for Finance review. No payout has been issued.';
+ }
+ if(name==='commission-hold'){
+  const r=await api('/operations/'+encodeURIComponent(data.commissionId)+'/hold',{method:'POST',body:{decision:data.decision,reason:data.reason,expectedStatus:data.expectedStatus,holdId:data.holdId}});
+  return r.status==='on_hold'?'Academic work paused. Existing agreed terms and records remain intact.':'Academic work resumed at its prior authorized stage.';
  }
  if(name==='department-handoff'){
   await api('/operations/'+encodeURIComponent(data.commissionId)+'/handoff',{method:'POST',body:{department:data.department,assigneeId:data.assigneeId,reason:data.reason}});
@@ -1862,11 +1879,12 @@ document.addEventListener('click',async ev=>{
  if(category){remember();state.category=category.dataset.category;services();return}
  if(route){ev.preventDefault();const tokenParams=new URLSearchParams(location.hash.slice(1));
   if(['recover','verify','invite','guestconfirm','contactverify'].some(k=>tokenParams.has(k)))history.replaceState(null,'',location.pathname+location.search);
-  remember();const dest=route.dataset.nav;state.error='';state.message='';state.opened='';
+  remember();const dest=route.dataset.nav;state.error='';state.message='';state.opened='';state.linkedCommission='';
   if(state.account&&['home','services','quote','how','privacy','contact'].includes(dest)){if(state.rootLens&&dest==='quote'&&!state.isEvaluation){state.error='Real client quote authorization must come from the account holder.';render();return}state.page=dest==='home'?'services':dest;render();return}
   state.page=dest;state.registerRole=dest==='specialist'?'specialist':dest==='register'?'student':state.registerRole;render();return}
  if(tab){remember();state.workPage=0;state.tab=tab.dataset.tab;state.opened='';state.message='';state.error='';render();return}
  if(!action||state.busy)return;const act=action.dataset.action,id=action.dataset.id;
+ if(act==='linked-engagement'){remember();state.linkedCommission=id;state.page='quote';state.opened='';state.message='';state.error='';render();return}
  if(act==='tour-fictional-commission'){
    try{
     const result=await api('/review/tour/fictional-commission',{

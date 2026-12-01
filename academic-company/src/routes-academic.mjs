@@ -127,7 +127,7 @@ export function registerAcademicRoutes(ctx){
   const key=security.digest('academic-intake:'+JSON.stringify([scope,id]));
   const payload=security.digest('academic-intake-payload:'+JSON.stringify([
    q.username,q.contactEmail,q.serviceId,q.academicLevel,q.subject,q.requirements,
-   q.institutionGuidance,q.deadline,q.contactChannel,q.telegramUsername]));
+   q.institutionGuidance,q.deadline,q.contactChannel,q.telegramUsername,q.priorCommissionId||'']));
   return {key,payload};
  };
  const insertIntake=async(q,retry)=>{
@@ -306,6 +306,12 @@ export function registerAcademicRoutes(ctx){
   if(channel==='telegram'&&!req.actor.telegramLinked)
    return res.status(409).json({error:'Your Telegram chat must be verified through the IPS bot before this private reply option can be used.'});
   const q=quoteBase({...input,contactChannel:channel},valid,req.actor);
+  if(input.priorCommissionId){
+   const prior=await db.projects.findOne({id:String(input.priorCommissionId),studentId:req.actor.id});
+   if(!prior)return denial(res);
+   q.priorCommissionId=prior.id;
+   q.engagementType=['completed','cancelled','closed'].includes(prior.status)?'returning_engagement':'additional_scope';
+  }
   if(req.rootOperatorId){q.rootAssistedBy=req.rootOperatorId;q.synthetic=true}
   const retry=intakeRetry(input,q,['student',req.actor.id,req.rootOperatorId||'']);
   if(retry?.error)return res.status(400).json({error:retry.error});
@@ -534,9 +540,10 @@ export function registerAcademicRoutes(ctx){
   if(reason.length<12||reason.length>1000)
    return res.status(400).json({error:'Explain briefly why you are withdrawing this unpaid academic commission.'});
   let p=await db.projects.findOneAndUpdate({id:req.params.id,
-   studentId:req.actor.id,status:'awaiting_payment_integration',paymentStatus:'not_collected'},
+   studentId:req.actor.id,paymentStatus:'not_collected',$or:[{status:'awaiting_payment_integration'},
+    {status:'on_hold','operationalHold.previousStatus':'awaiting_payment_integration'}]},
    {$set:{status:'cancelled',cancelledAt:now(),cancelledBy:req.actor.id,
-    cancelReason:reason,withdrawalProjectionPending:true,updatedAt:now()}},{returnDocument:'after'});
+    cancelReason:reason,withdrawalProjectionPending:true,updatedAt:now()},$unset:{operationalHold:''}},{returnDocument:'after'});
   const won=!!p;
   if(!p)p=await db.projects.findOne({id:req.params.id,studentId:req.actor.id,status:'cancelled',
    paymentStatus:'not_collected',cancelledBy:req.actor.id,cancelReason:reason});

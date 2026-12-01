@@ -1,6 +1,7 @@
 // Departmental responsibility is separate from fulfilment and payment.
 import {exactField} from './case-lifecycle.mjs';
 import {caseStaffScope} from './case-access.mjs';
+import {visibleHoldStage} from './commission-hold.mjs';
 const terminal=new Set(['completed','cancelled','closed']);
 const deliveryStates=new Set(['ready_for_assignment','awaiting_specialist_acceptance',
  'specialist_assigned','root_in_progress','qa_pending','client_delivery',
@@ -13,8 +14,9 @@ export const departments=Object.freeze({
 });
 export function caseCoveragePolicy(job,department){
  if(!job||!Object.hasOwn(departments,department)||terminal.has(job.status))return null;
- if(department==='academic_delivery'&&(!deliveryStates.has(job.status)||job.paymentStatus==='not_collected'))return null;
- if(department==='quality_assurance'&&(!qualityStates.has(job.status)||job.paymentStatus==='not_collected'))return null;
+ const stage=visibleHoldStage(job);
+ if(department==='academic_delivery'&&(!deliveryStates.has(stage)||job.paymentStatus==='not_collected'))return null;
+ if(department==='quality_assurance'&&(!qualityStates.has(stage)||job.paymentStatus==='not_collected'))return null;
  return departments[department];
 }
 export function managerMayTransfer(actor,job,department){
