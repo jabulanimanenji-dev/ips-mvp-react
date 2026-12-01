@@ -32,7 +32,7 @@ jobs:
         run: npm audit --omit=dev --audit-level=high --no-fund
       - name: Confirm IPS is an academic services company and not rejected product
         run: |
-          node --check src/app.mjs
+          for file in src/*.mjs public/*.js scripts/*.mjs; do node --check "$file"; done
           node --check src/catalogue.mjs
           node --check src/specialist-agreement.mjs
           node --check src/security.mjs
@@ -97,6 +97,8 @@ jobs:
         run: node scripts/verify-encrypted-archive.mjs
       - name: Verify real backup runner encryption and private offsite read-back with disposable providers
         run: node scripts/verify-offsite-backup.mjs
+      - name: Prove non-destructive Telegram migration preflight against MongoDB 7
+        run: node scripts/verify-migration-preflight.mjs
       - name: Exercise actual isolated academic service workflows against MongoDB 7
         run: node scripts/verify-lifecycle.mjs
       - name: Reject stale notification worker settlements against real MongoDB 7

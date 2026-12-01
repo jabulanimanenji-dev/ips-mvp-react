@@ -42,7 +42,8 @@ try{
  assert.equal(list.status,200);
  assert.ok(list.json.files.length>=1,'Student needs at least one QA-approved release after restoration');
  assert.ok(list.json.files.some(f=>f.id===project.releasedFileId),'Final QA-approved file is unavailable after restore');
- const authorizedIds=new Set([project.releasedFileId,...(project.releasedFileHistory||[])]);
+ const referenceIds=(await db.collection('academic_private_files').find({commissionId:project.id,$or:[{purpose:'reference'},{kind:'client_reference'}]},{projection:{id:1}}).toArray()).map(f=>f.id);
+ const authorizedIds=new Set([project.releasedFileId,...(project.releasedFileHistory||[]),...referenceIds]);
  assert.ok(list.json.files.every(f=>authorizedIds.has(f.id)),
   'QA-rejected drafts must not be readable after independent restoration');
  assert.ok(await db.collection('academic_private_files').countDocuments({commissionId:project.id})>=2,
@@ -144,6 +145,16 @@ try{
  assert.equal(caseCopy.status,200);
  assert.equal(crypto.createHash('sha256')
   .update(Buffer.from(await caseCopy.arrayBuffer())).digest('hex'),caseReference.sha256);
+ const credential=specialist.credentialFiles?.[0];
+ assert.ok(credential?.blobId&&credential.sha256,'Restored credential evidence missing');
+ const credentialRoute='/api/administration/people/'+specialist.id+'/application/credentials/'+credential.id;
+ const restoredCredential=await fetch(base+credentialRoute,{headers:{Cookie:rootCookie}});
+ assert.equal(restoredCredential.status,200);
+ const credentialBytes=Buffer.from(await restoredCredential.arrayBuffer());
+ assert.equal(credentialBytes.length,credential.byteLength);
+ assert.equal(crypto.createHash('sha256').update(credentialBytes).digest('hex'),credential.sha256);
+ assert.equal((await fetch(base+credentialRoute,{headers:{Cookie:studentCookie}})).status,403);
+ assert.ok(await db.collection('academic_audit_events').findOne({action:'academic_private_document_download_authorized',ref:project.id}),'Authorized document access was not audited');
  const rootAudit=await request('/administration/audit',{cookie:rootCookie});
  assert.equal(rootAudit.status,200);assert.ok(rootAudit.json.events.length>10);
  const index=await db.collection('academic_accounts').indexes();assert.ok(index.some(i=>i.name==='email_1'));

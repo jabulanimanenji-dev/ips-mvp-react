@@ -127,7 +127,7 @@ export function registerAcademicRoutes(ctx){
   const key=security.digest('academic-intake:'+JSON.stringify([scope,id]));
   const payload=security.digest('academic-intake-payload:'+JSON.stringify([
    q.username,q.contactEmail,q.serviceId,q.academicLevel,q.subject,q.requirements,
-   q.institutionGuidance,q.deadline,q.contactChannel,q.telegramUsername,q.priorCommissionId||'']));
+   q.institutionGuidance,q.deadline,q.contactChannel,q.telegramUsername,...(q.priorCommissionId?[q.priorCommissionId]:[])]));
   return {key,payload};
  };
  const insertIntake=async(q,retry)=>{
@@ -769,7 +769,7 @@ export function registerAcademicRoutes(ctx){
   const rows=await db.files.find({commissionId:p.id}).sort({createdAt:-1}).toArray();
   // Failed QA submissions and Specialist working drafts are never released to Students.
   const accessible=studentOwner(req.actor,p)?rows.filter(x=>studentDocumentVisible(p,x)):rows;
-  res.json({files:accessible.map(x=>({id:x.id,filename:x.filename,mime:x.mime,sha256:x.sha256,createdAt:x.createdAt,revision:x.revision}))});
+  res.json({files:accessible.map(x=>({id:x.id,filename:x.filename,mime:x.mime,sha256:x.sha256,createdAt:x.createdAt,revision:x.revision,purpose:x.purpose||x.kind,byteLength:x.byteLength,scanStatus:x.scanStatus}))});
  }));
  app.get('/api/academic/files/:id',wrap(async(req,res)=>{
   const file=await db.files.findOne({id:req.params.id});
@@ -777,6 +777,7 @@ export function registerAcademicRoutes(ctx){
   const p=await db.projects.findOne({id:file.commissionId});
   if(!p||!canSee(req.actor,p))return denial(res);
   if(studentOwner(req.actor,p)&&!studentDocumentVisible(p,file))return denial(res);
+  await audit(req.actor,'academic_private_document_download_authorized',p.id,{fileId:file.id,sha256:file.sha256});
   res.setHeader('Cache-Control','private,no-store');
   res.setHeader('Content-Type',file.mime);
   res.setHeader('Content-Disposition','attachment; filename="'+file.filename+'"');

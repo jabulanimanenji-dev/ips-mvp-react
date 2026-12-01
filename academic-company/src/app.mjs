@@ -21,6 +21,7 @@ import {isPublicFictionalReview,DEMO_ROLES} from './review-access-gate.mjs';
 import {registerPeopleGovernanceRoutes} from './routes-people-governance.mjs';
 import {assertProductionAdmission} from './release-admission.mjs';
 import {inspectAcademicFile,scanConfiguration} from './document-scan.mjs';
+import {assertTelegramUniquenessPreflight} from './migration-preflight.mjs';
 import {verifyResendSignature,recordResendEvent} from './routes-resend-webhook.mjs';
 
 const env=process.env;
@@ -99,6 +100,7 @@ const db={
  billingDisputes:raw.collection('academic_billing_disputes'),
  rateLimits:raw.collection('academic_abuse_rate_windows')
 };
+await assertTelegramUniquenessPreflight(db.accounts);
 await Promise.all([
  db.accounts.createIndex({email:1},{unique:true}),
  db.accounts.createIndex({'verificationDelivery.status':1,'verificationDelivery.nextAttemptAt':1}),

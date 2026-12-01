@@ -379,6 +379,7 @@ export function registerOperationsRoutes(ctx){
   if(!file)return res.status(404).json({error:'Quotation document not found.'});
   const q=await db.quotes.findOne({id:file.quoteId});
   if(!q||!quoteAccess(req.actor,q)||req.actor.role==='student'&&file.audience!=='student')return deny(res);
+  await audit(req.actor,'academic_enquiry_document_download_authorized',q.id,{fileId:file.id,sha256:file.sha256});
   res.set('Content-Type',file.mime).set('Content-Disposition','attachment; filename="'+file.filename+'"')
    .set('Cache-Control','private,no-store').set('X-Content-Type-Options','nosniff')
    .set('X-Content-SHA256',file.sha256);
@@ -733,6 +734,7 @@ export function registerOperationsRoutes(ctx){
   if(!authorize(req,res,['root','student','specialist','manager','staff']))return;
   const f=await db.directFiles.findOne({id:req.params.id});
   if(!f||req.actor.role!=='root'&&f.toId!==req.actor.id)return deny(res);
+  await audit(req.actor,'academic_direct_document_download_authorized',f.id,{sha256:f.sha256});
   res.set('Content-Type',f.mime).set('Content-Disposition','attachment; filename="'+f.filename+'"')
    .set('Cache-Control','private,no-store').set('X-Content-Type-Options','nosniff')
    .set('X-Content-SHA256',f.sha256);
