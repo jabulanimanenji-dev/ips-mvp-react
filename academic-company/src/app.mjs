@@ -391,6 +391,8 @@ app.get('/api/health',wrap(async(_req,res)=>{
  return res.status(databaseReady?200:503).json({
  ready:databaseReady,
  product:'IPS Academic Services',identity:'academic-services-only',release:'academic-company-2026-v1',
+ // Source-bound proof only. No secret values or production feature flags.
+ sourceCommit:config.sandbox?String(env.RENDER_GIT_COMMIT||''):undefined,
  environment:config.sandbox?'ISOLATED_ACADEMIC_REVIEW':config.staging?'STAGING_REAL_PROVIDER_VALIDATION':'PRODUCTION',
  payments:'integration-pending',
  documentScreening:scanConfiguration(env).host?'configured_not_proven':
