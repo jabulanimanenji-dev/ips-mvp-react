@@ -400,14 +400,14 @@ function departmentsForRole(a){
   ['commissions','Academic jobs'],['quality','Quality review'],['root-students','Student workspace'],
   ['root-specialists','Specialist workspace'],['workforce','Team & managers'],
   ['finance','Finance'],['audit','Audit']];
- const t=[['overview','Overview'],['inbox','Inbox & messages'],['notifications','Updates'],['queues','My queue']];
+ const t=[['overview','Overview'],['inbox','Inbox & messages'],['notifications',a.department==='communications'?'Updates & delivery':'Updates'],['queues','My queue']];
  if(['client_relations','specialist_network','governance'].includes(a.department))t.push(['contacts','Public contacts']);
  if(a.department==='client_relations')t.push(['quotes','Enquiries'],['students','Students'],['support','Support']);
  if(a.department==='academic_delivery')t.push(['commissions','Academic jobs']);
  if(a.department==='specialist_network')t.push(['specialists','Specialists']);
  if(a.department==='quality_assurance')t.push(['quality','Quality review']);
  if(a.department==='finance')t.push(['finance','Finance']);
- if(a.department==='governance')t.push(['audit','Audit']);
+ if(a.department==='governance'&&a.role==='manager')t.push(['audit','Audit']);
  if(a.role==='manager')t.push(['workforce','My team']);
  return t;
 }
@@ -943,10 +943,10 @@ async function loadTab(activeEpoch){
    d.notifications.length?'<div class="small-list">'+d.notifications.map(n=>
    record(n.message,date(n.createdAt),n.id,n.kind,n.read||rootAssisted?'':b('Mark read','notification-read',n.id))).join('')+'</div>':
    empty('No updates.'));
-  if(a.role==='root'){
+  if(a.role==='root'||['manager','staff'].includes(a.role)&&a.department==='communications'){
    const delivery=await api('/operations/delivery-status',{operator:true});
    const totals=delivery.counts;
-   html+=panel('Email delivery operations','Non-sensitive delivery status. Email notices are sent only when users have selected email updates.',
+   html+=panel('Email delivery operations','Non-sensitive written delivery status. Ordinary notices follow current channel consent; verification and explicit correspondence have separate authority.',
     '<div class="metrics">'+kpi('Pending',totals.pending||0,'Waiting to send')+
     kpi('Sending',totals.sending||0,'In progress')+
     kpi('Provider accepted',totals.provider_accepted||0,'Not yet verified delivered')+

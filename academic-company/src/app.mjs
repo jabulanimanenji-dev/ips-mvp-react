@@ -138,6 +138,7 @@ await Promise.all([
  db.notifications.createIndex({accountId:1,kind:1,ref:1},{unique:true,
   partialFilterExpression:{ref:{$type:'string'}}}),
  db.notificationDeliveries.createIndex({status:1,nextAttemptAt:1,createdAt:1}),
+ db.notificationDeliveries.createIndex({to:1,status:1}),
  db.notificationDeliveries.createIndex({projectionKey:1},{unique:true,partialFilterExpression:{projectionKey:{$type:'string'}}}),
  db.notificationDeliveries.createIndex({outcomeProjectionPending:1,status:1,createdAt:1}),
  db.notifications.createIndex({deliveryProjectionPending:1,createdAt:1}),
@@ -268,11 +269,11 @@ async function audit(actor,action,ref='',details={}){
 }
 // Every non-transactional notice uses the same durable delivery queue. Provider acceptance
 // is not a read receipt; no academic subject, name, price, file or message is emailed.
-async function queuePrivateNotice(to,kind,notificationId,accountId='',actionText=''){
+async function queuePrivateNotice(to,kind,notificationId,accountId='',actionText='',consent={}){
  const recipient=email(to);
  if(!validEmail(recipient))throw Error('A verified email address is required for private notices.');
  await db.notificationDeliveries.insertOne({
-  id:uid('OUT'),notificationId,accountId,to:recipient,
+  id:uid('OUT'),notificationId,accountId,to:recipient,channel:'email',...consent,
   subject:'IPS Academic Services — new private update',
   text:(accountId?'A private IPS Academic Services update is ready in your secure workspace.\n':
    'Your verified IPS Academic Services enquiry has a private update.\n')+
@@ -280,9 +281,9 @@ async function queuePrivateNotice(to,kind,notificationId,accountId='',actionText
   kind,status:'pending',attempts:0,nextAttemptAt:now(),createdAt:now()
  });
 }
-async function queueTelegramNotice(accountId,chatId,kind,notificationId,generation){
+async function queueTelegramNotice(accountId,chatId,kind,notificationId,generation,consent={}){
  await db.notificationDeliveries.insertOne({id:uid('OUT'),notificationId,
-  accountId,channel:'telegram',chatId:Number(chatId),telegramGeneration:generation,
+  accountId,channel:'telegram',chatId:Number(chatId),telegramGeneration:generation,...consent,
   text:'A private IPS Academic Services update is ready in your secure workspace.\\n'+
        'Sign in: '+config.origin+'\\nNo academic case details are sent in Telegram.',
   kind,status:'pending',attempts:0,nextAttemptAt:now(),createdAt:now()});
@@ -305,10 +306,10 @@ async function notify(accountId,message,kind='academic_work',options={}){
  // that verified quote owner. All unrelated messages keep the chosen profile preference.
  const channel=options.channel||owner?.contactPreference;
  if(owner?.email&&channel==='email')
-  await queuePrivateNotice(owner.email,kind,item.id,accountId);
+  await queuePrivateNotice(owner.email,kind,item.id,accountId,'',options.quoteId?{quoteId:options.quoteId}:{});
  else if(channel==='telegram'&&owner?.telegramChatId&&owner?.telegramVerifiedAt&&
   owner?.telegramConnectionStatus==='confirmed'&&owner.telegramGeneration)
-  await queueTelegramNotice(accountId,owner.telegramChatId,kind,item.id,owner.telegramGeneration);
+  await queueTelegramNotice(accountId,owner.telegramChatId,kind,item.id,owner.telegramGeneration,options.quoteId?{quoteId:options.quoteId}:{});
  else if(channel==='telegram')
   await db.notifications.updateOne({accountId:rootEmail,kind:'communication_failure',ref:item.id},
    {$setOnInsert:{id:uid('NT'),accountId:rootEmail,kind:'communication_failure',
@@ -321,7 +322,7 @@ async function notifyQuotation(q,message,kind='quotation'){
  // Claimed quotes notify their verified owner; verified guests receive only generic
  // email notices, and never academic detail, price, terms or private correspondence.
  if(q.studentId){
-  await notify(q.studentId,message,kind,{channel:q.contactChannel||'workspace'});
+  await notify(q.studentId,message,kind,{channel:q.contactChannel||'workspace',quoteId:q.id});
  }else if(q.contactVerified&&q.contactChannel==='email'){
   if(q.status==='offered'){
    // HMAC-link stays valid for its reviewed version across delayed email notices.
@@ -344,13 +345,13 @@ async function notifyQuotation(q,message,kind='quotation'){
      const link=config.origin+'/#guestoffer='+token+'&ref='+encodeURIComponent(current.id);
      await queuePrivateNotice(current.contactEmail,kind,uid('GUEST-NOTICE'),'',
       'Read your written quotation securely, without creating an account (link expires on '+
-       current.guestOfferUntil.toISOString().slice(0,10)+'): '+link);
+       current.guestOfferUntil.toISOString().slice(0,10)+'): '+link,{quoteId:current.id,guestOfferVersion:current.offerVersion});
      return;
     }
    }
   }
   await queuePrivateNotice(q.contactEmail,kind,uid('GUEST-NOTICE'),'',
-   'IPS has updated your verified enquiry. If you need a new private quotation link, request one through IPS: '+config.origin);
+   'IPS has updated your verified enquiry. If you need a new private quotation link, request one through IPS: '+config.origin,{quoteId:q.id});
  }
  if(q.contactChannel==='telegram'&&!q.studentId){
   // A Telegram username alone is not a verified bot chat destination. Do not

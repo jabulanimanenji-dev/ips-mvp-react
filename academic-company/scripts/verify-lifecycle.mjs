@@ -1470,6 +1470,7 @@ try{
  });
  await assertCheck('Root sees provider failures without private recipient disclosure and can retry without manual email drafting',async()=>{
   const student=await db.collection('academic_accounts').findOne({email:studentMail});
+  await call('/profile',{method:'PATCH',cookie:studentCookie,body:{contactPreference:'email'}});
   const id='OUT-EVAL-FAILED-'+random().toUpperCase();
   await db.collection('academic_notification_deliveries').insertOne({
    id,notificationId:'NT-EVAL-RETRY-'+random(),accountId:student.id,to:studentMail,
@@ -1482,13 +1483,24 @@ try{
   assert.ok(view.data.exceptions.some(x=>x.id===id));
   assert.ok(!JSON.stringify(view.data).includes(studentMail),'Root dashboard must not expose raw recipient addresses');
   await call('/operations/delivery-status',{cookie:studentCookie},403);
+  await call('/operations/delivery-status',{cookie:managerCookie},403);
   await call('/operations/delivery/'+id+'/retry',withAuth(studentCookie,{}),403);
-  const retried=await call('/operations/delivery/'+id+'/retry',withAuth(rootCookie,{}));
+  const commMail=emailFor('communications-manager');
+  await call('/administration/invite',withAuth(rootCookie,{name:'Evaluation Communications Manager',email:commMail,department:'communications'}),201);
+  const commCookie=(await call('/auth/invitation/accept',{method:'POST',body:{email:commMail,token:token(await inbox(commMail,'Your IPS Academic Services department invitation'),'invite'),password:'CommunicationsAcademic2026!',confirmPassword:'CommunicationsAcademic2026!'}})).cookie;
+  const staffMail2=emailFor('communications-staff');
+  await call('/administration/invite',withAuth(commCookie,{name:'Evaluation Communications Associate',email:staffMail2}),201);
+  const commStaffCookie=(await call('/auth/invitation/accept',{method:'POST',body:{email:staffMail2,token:token(await inbox(staffMail2,'Your IPS Academic Services department invitation'),'invite'),password:'CommunicationsStaff2026!',confirmPassword:'CommunicationsStaff2026!'}})).cookie;
+  const commView=await call('/operations/delivery-status',{cookie:commCookie});assert.ok(commView.data.exceptions.some(x=>x.id===id&&x.retryAllowed));
+  assert.ok(!JSON.stringify(commView.data).includes(studentMail));
+  const commStaffView=await call('/operations/delivery-status',{cookie:commStaffCookie});assert.ok(commStaffView.data.exceptions.some(x=>x.id===id&&!x.retryAllowed));
+  await call('/operations/delivery/'+id+'/retry',withAuth(commStaffCookie,{}),403);
+  const retried=await call('/operations/delivery/'+id+'/retry',withAuth(commCookie,{}));
   assert.equal(retried.data.status,'pending');
   let status;
   for(let i=0;i<35;i++){
    status=await db.collection('academic_notification_deliveries').findOne({id});
-   if(status?.status==='delivered')break;
+   if(status?.status==='synthetic_dispatched')break;
    await sleep(300);
   }
   assert.equal(status?.status,'synthetic_dispatched','Sandbox retry must record synthetic dispatch, not external delivery');
@@ -1512,6 +1524,13 @@ try{
   assert.equal(await db.collection('academic_notification_deliveries').countDocuments({
    id,status:'delivered'}),0,'External delivery must not be falsely asserted in isolated testing');
   assert.ok(await db.collection('academic_audit_events').findOne({action:'academic_notification_retry_requested',ref:id}));
+  const revokedId='OUT-REVOKED-'+random();
+  await db.collection('academic_notification_deliveries').insertOne({id:revokedId,accountId:student.id,to:studentMail,channel:'email',kind:'communications',subject:'Private notice',text:'Generic update',status:'pending',attempts:0,createdAt:new Date(),nextAttemptAt:new Date(Date.now()+60000)});
+  await call('/profile',{method:'PATCH',cookie:studentCookie,body:{contactPreference:'workspace'}});
+  await db.collection('academic_notification_deliveries').updateOne({id:revokedId},{$set:{nextAttemptAt:new Date(0)}});
+  for(let i=0;i<35;i++){if((await db.collection('academic_notification_deliveries').findOne({id:revokedId})).status==='cancelled')break;await sleep(300)}
+  assert.equal((await db.collection('academic_notification_deliveries').findOne({id:revokedId})).status,'cancelled');
+  assert.equal(await db.collection('academic_evaluation_mail').countDocuments({idempotencyKey:revokedId}),0);
  });
  await assertCheck('Student uploads and privately retrieves a 7 MB pre-commission enquiry attachment',async()=>{
   const student=await db.collection('academic_accounts').findOne({email:studentMail});

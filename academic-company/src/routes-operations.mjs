@@ -10,6 +10,7 @@ import {studentDocumentVisible,exactField,updatedMilestones} from './case-lifecy
 import {syncSpecialistCapacity,acceptedAgreement,ensureAcceptedFee} from './assignment-recovery.mjs';
 import {departments,caseCoveragePolicy,managerMayTransfer,replacementFilter,caseTransferPlan} from './department-handoff.mjs';
 import {deliveryRetryFilter,mayRetryDelivery} from './communication-identity.mjs';
+import {canInspectDelivery,canRetryDelivery,currentDeliveryAuthority} from './communication-consent.mjs';
 import {holdAuthority,holdTransition} from './commission-hold.mjs';
 import {persistNewDocument,uncertainDocumentIncident} from './document-persistence.mjs';
 
@@ -97,7 +98,8 @@ export function registerOperationsRoutes(ctx){
  };
  const quoteMessageFilter=(a,q)=>a.role==='student'?{audience:{$in:['student','shared']}}:{};
  app.get('/api/operations/delivery-status',wrap(async(req,res)=>{
-  if(!authorize(req,res,['root']))return;
+  if(!authorize(req,res,['root','manager','staff']))return;
+  if(!canInspectDelivery(req.actor))return deny(res);
   const statuses=['pending','sending','provider_accepted','synthetic_dispatched','delayed','delivered','bounced','complained','suppressed','failed','cancelled','delivery_uncertain'];
   const [counts,exceptions]=await Promise.all([
    Promise.all(statuses.map(async status=>[status,
@@ -109,11 +111,15 @@ export function registerOperationsRoutes(ctx){
   ]);
   res.json({counts:Object.fromEntries(counts),exceptions:exceptions.map(x=>({id:x.id,kind:x.kind,
    status:x.status,attempts:x.attempts,createdAt:x.createdAt,lastError:x.lastError,
-   retryAllowed:mayRetryDelivery(x,now(),config.sandbox)}))});
+   retryAllowed:canRetryDelivery(req.actor)&&mayRetryDelivery(x,now(),config.sandbox)}))});
  }));
  app.post('/api/operations/delivery/:id/retry',wrap(async(req,res)=>{
-  if(!authorize(req,res,['root']))return;
-  const job=await db.notificationDeliveries.findOneAndUpdate(deliveryRetryFilter(req.params.id,now(),config.sandbox),{
+  if(!authorize(req,res,['root','manager']))return;
+  if(!canRetryDelivery(req.actor))return deny(res);
+  const filter=deliveryRetryFilter(req.params.id,now(),config.sandbox);
+  const current=await db.notificationDeliveries.findOne(filter);
+  if(!current||!await currentDeliveryAuthority(ctx,current))return res.status(409).json({error:'Delivery is not eligible for retry under current consent or destination authority.'});
+  const job=await db.notificationDeliveries.findOneAndUpdate(filter,{
     $set:{status:'pending',attempts:0,nextAttemptAt:now()},
     $unset:{lockedAt:'',lastError:''}
    },{returnDocument:'after'});

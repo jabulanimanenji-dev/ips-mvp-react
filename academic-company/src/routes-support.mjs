@@ -1,4 +1,4 @@
-import {telegramDestinationFilter} from './communication-identity.mjs';
+import {currentDeliveryAuthority} from './communication-consent.mjs';
 import {recoverChallengeDeliveries} from './challenge-delivery.mjs';
 // Central IPS communications, support ownership, academic queues and safe automation.
 import {publicDocument} from './security.mjs';
@@ -310,16 +310,15 @@ export function beginCompanyAutomation(ctx){
       }
       continue;
      }
-     if(job.channel==='telegram'){
-      const destination=telegramDestinationFilter(job);
-      const current=destination?await db.accounts.findOne(destination):null;
-      if(!current){
-       const cancelled=await settleNotificationDelivery(db.notificationDeliveries,job,{
-        $set:{status:'cancelled',lastError:'Verified Telegram destination revoked',outcomeProjectionPending:true},
-        $unset:{lockedAt:'',leaseId:''}});
-       if(cancelled.modifiedCount===1)await projectDeliveryOutcome(db,{...job,status:'cancelled'});
-       continue;
+     if(!await currentDeliveryAuthority(ctx,job)){
+      const cancelled=await settleNotificationDelivery(db.notificationDeliveries,job,{
+       $set:{status:'cancelled',lastError:'Current delivery authority or destination is unavailable',outcomeProjectionPending:true},
+       $unset:{lockedAt:'',leaseId:''}});
+      if(cancelled.modifiedCount===1){
+       await projectDeliveryOutcome(db,{...job,status:'cancelled'});
+       await escalate('communication_failure',job.id,'Outgoing IPS delivery '+job.id+' requires consent or destination review. The private workspace record is retained.');
       }
+      continue;
      }
      // Mark the potential external side effect BEFORE calling the provider.
      // A stale lease holder may not transmit once it has lost this fence.
@@ -327,13 +326,15 @@ export function beginCompanyAutomation(ctx){
      const marked=await settleNotificationDelivery(db.notificationDeliveries,job,{
       $set:{providerAttemptStartedAt:stamp,lastTransmissionLease:job.leaseId}});
      if(marked.matchedCount!==1)continue;
-     attemptStarted=true;
-     if(job.channel==='telegram'){
-      // Recheck after the transmission fence; revocation before this check
-      // prevents sending. A provider call already in flight cannot be recalled.
-      if(!await db.accounts.findOne(telegramDestinationFilter(job)))throw Error('Verified destination changed before provider invocation');
-      receipt=await sendTelegram(job.chatId,job.text,job.id);
+     // Recheck after acquiring the transmission fence. An already in-flight
+     // provider call cannot be recalled; a revocation before this check can.
+     if(!await currentDeliveryAuthority(ctx,job)){
+      const cancelled=await settleNotificationDelivery(db.notificationDeliveries,job,{$set:{status:'cancelled',lastError:'Delivery authority changed before transmission',outcomeProjectionPending:true},$unset:{lockedAt:'',leaseId:''}});
+      if(cancelled.modifiedCount===1)await projectDeliveryOutcome(db,{...job,status:'cancelled'});
+      continue;
      }
+     attemptStarted=true;
+     if(job.channel==='telegram')receipt=await sendTelegram(job.chatId,job.text,job.id);
      else receipt=await sendEmail(job.to,job.subject,job.text,job.id);
     }catch(e){
      const attempts=(job.attempts||0)+1;

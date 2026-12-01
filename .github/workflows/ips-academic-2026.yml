@@ -97,6 +97,8 @@ jobs:
         run: node scripts/verify-encrypted-archive.mjs
       - name: Verify real backup runner encryption and private offsite read-back with disposable providers
         run: node scripts/verify-offsite-backup.mjs
+      - name: Verify current communication consent and departmental delivery authority
+        run: node scripts/verify-communication-consent.mjs
       - name: Verify private document persistence under ambiguous database acknowledgements
         run: node scripts/verify-document-persistence.mjs
       - name: Prove non-destructive Telegram migration preflight against MongoDB 7
