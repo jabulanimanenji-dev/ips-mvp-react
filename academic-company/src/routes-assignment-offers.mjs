@@ -37,7 +37,7 @@ export function registerAssignmentOfferRoutes(ctx){
    deliverables:p.deliverables,deadline:p.deadline,
    feeMinor:p.assignmentOffer.feeMinor,currency:p.currency||'PLN',
    terms:p.assignmentOffer.terms,expiresAt:p.assignmentOffer.expiresAt,
-   status:p.status,offeredAt:p.assignmentOffer.createdAt
+   status:p.status,offerVersion:p.assignmentOffer.version,offeredAt:p.assignmentOffer.createdAt
   }))});
  }));
  app.post('/api/academic/commissions/:id/assignment-offer',wrap(async(req,res)=>{
@@ -80,7 +80,7 @@ export function registerAssignmentOfferRoutes(ctx){
   await audit(req.actor,'academic_specialist_offer_issued',p.id,{specialistId:id,version,feeMinor});
   await notify(id,'IPS has offered scoped '+p.serviceName+' work '+p.id+
    '. Review the deadline, fee and terms in your Specialist workspace.','assignment_offer');
-  res.status(201).json({offered:true,commissionId:p.id,status:updated.status,expiresAt});
+  res.status(201).json({offered:true,commissionId:p.id,status:updated.status,offerVersion:version,expiresAt});
  }));
  app.post('/api/academic/commissions/:id/assignment-withdraw',wrap(async(req,res)=>{
   if(!requireOffer(req,res))return;
@@ -97,6 +97,9 @@ export function registerAssignmentOfferRoutes(ctx){
  app.post('/api/academic/commissions/:id/assignment-decision',wrap(async(req,res)=>{
   if(!authorize(req,res,['specialist']))return;
   const decision=String(req.body?.decision||''),reason=String(req.body?.reason||'').trim();
+  const offerVersion=req.body?.offerVersion;
+  if(!Number.isSafeInteger(offerVersion)||offerVersion<1)
+   return res.status(400).json({error:'Review the current written assignment offer before recording your decision.'});
   if(!['accept','decline'].includes(decision)||
    decision==='decline'&&(reason.length<12||reason.length>1000))
    return res.status(400).json({error:'Accept the stated terms or document why the work must be declined.'});
@@ -105,6 +108,8 @@ export function registerAssignmentOfferRoutes(ctx){
    'assignmentOffer.specialistId':req.actor.id});
   if(!p)return res.status(409).json({error:'No current assignment offer exists for your verified Specialist account.'});
   const offered=p.assignmentOffer;
+  if(offered.version!==offerVersion||p.assignmentVersion!==offerVersion)
+   return res.status(409).json({error:'The written assignment offer has changed. Review the current scope and fee before deciding.'});
   if(new Date(offered.expiresAt)<=now())
    return res.status(409).json({error:'This offer has expired. IPS Academic Delivery must review a new allocation.'});
   if(decision==='decline'){

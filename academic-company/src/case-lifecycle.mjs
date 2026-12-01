@@ -10,6 +10,8 @@ export function studentDocumentVisible(row,file){
   (file.purpose==='reference'||file.kind==='client_reference'||
    [row.releasedFileId,...(row.releasedFileHistory||[])].filter(Boolean).includes(file.id));
 }
+// A decision must name the actual immutable document presented to the reviewer.
+export const reviewedArtifactMatches=(requested,current)=>typeof requested==='string'&&requested.length>0&&requested===current;
 export function deliverableMatches(row,file,sandbox){
  return !!row&&!!file&&typeof row.pendingFileId==='string'&&row.pendingFileId.length>0&&
   file.id===row.pendingFileId&&file.commissionId===row.id&&

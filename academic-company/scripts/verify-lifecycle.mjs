@@ -912,11 +912,15 @@ try{
  });
  await assertCheck('Root QA returns substantive corrections; Specialist resubmits with actual bytes',async()=>{
   const q=await call('/academic/commissions/'+commissionId+'/quality',withAuth(rootCookie,{
-   decision:'return_for_correction',note:'Citation consistency must be corrected before academic client delivery.'}));
+   fileId:academicFileId,decision:'return_for_correction',note:'Citation consistency must be corrected before academic client delivery.'}));
   assert.equal(q.data.commission.status,'correction_requested');
   const corrected=await upload('Corrected nursing academic editing notes: citations are consistent and methodological limitations are clearly marked.');
+  await call('/academic/commissions/'+commissionId+'/quality',withAuth(rootCookie,{
+   fileId:academicFileId,decision:'approve',note:'A stale quality form must not release a replacement document.'}),409);
+  await call('/academic/commissions/'+commissionId+'/quality',withAuth(rootCookie,{
+   decision:'approve',note:'A missing reviewed file must not authorize delivery.'}),409);
   const approved=await call('/academic/commissions/'+commissionId+'/quality',withAuth(rootCookie,{
-   decision:'approve',note:'Second editorial review confirmed consistency and correct ownership boundaries.'}));
+   fileId:corrected.data.submissionId,decision:'approve',note:'Second editorial review confirmed consistency and correct ownership boundaries.'}));
   assert.equal(approved.data.commission.status,'client_delivery');
   assert.equal(approved.data.commission.releasedFileId,corrected.data.submissionId);
   const atomic=await db.collection('academic_commissions').findOne({id:commissionId});
@@ -929,16 +933,19 @@ try{
   assert.equal(released.status,200);assert.ok((await released.text()).startsWith('Corrected nursing'));
  });
  await assertCheck('Student requests revision; Specialist returns final file; Root QA approves; student accepts',async()=>{
+  const initialDelivery=(await db.collection('academic_commissions').findOne({id:commissionId})).releasedFileId;
   await call('/academic/commissions/'+commissionId+'/student-decision',withAuth(studentCookie,{
-   decision:'request_revision',note:'Please clarify the editorial explanation of qualitative sampling limitations.'}));
+   fileId:initialDelivery,decision:'request_revision',note:'Please clarify the editorial explanation of qualitative sampling limitations.'}));
   const duringRevision=await call('/academic/commissions/'+commissionId+'/files',{cookie:studentCookie});
   assert.equal(duringRevision.data.files.length,1,'Retain already approved delivery during a revision');
   await call('/academic/files/'+duringRevision.data.files[0].id,{cookie:studentCookie});
   await call('/academic/files/'+academicFileId,{cookie:studentCookie},403);
   const doc=await upload('Final corrected academic editing feedback: nursing literature citations checked and qualitative sampling limitations explained.');
-  await call('/academic/commissions/'+commissionId+'/quality',withAuth(rootCookie,{decision:'approve',
+  await call('/academic/commissions/'+commissionId+'/quality',withAuth(rootCookie,{fileId:doc.data.submissionId,decision:'approve',
    note:'IPS independent academic QA confirms corrected feedback and appropriate client release.'}));
-  const final=await call('/academic/commissions/'+commissionId+'/student-decision',withAuth(studentCookie,{decision:'accept'}));
+  await call('/academic/commissions/'+commissionId+'/student-decision',withAuth(studentCookie,{fileId:initialDelivery,decision:'accept'}),409);
+  await call('/academic/commissions/'+commissionId+'/student-decision',withAuth(studentCookie,{decision:'accept'}),409);
+  const final=await call('/academic/commissions/'+commissionId+'/student-decision',withAuth(studentCookie,{fileId:doc.data.submissionId,decision:'accept'}));
   assert.equal(final.data.commission.status,'completed');
   const finalFiles=await call('/academic/commissions/'+commissionId+'/files',{cookie:studentCookie});
   assert.equal(finalFiles.data.files.length,2,'Student should retain both independently QA-approved delivery versions');
@@ -1188,7 +1195,7 @@ try{
   const preApproved=await call('/operations/'+job.id+'/files',{cookie:studentCookie});
   assert.equal(preApproved.data.files.length,1,'Student cannot see Root draft prior to independent QA');
   const rootQa=await call('/academic/commissions/'+job.id+'/quality',withAuth(rootCookie,{
-   decision:'approve',note:'Root has reviewed the internally sourced editing feedback for academic integrity and final delivery.'}));
+   decision:'approve',fileId:submitted.data.file.id,note:'Root has reviewed the internally sourced editing feedback for academic integrity and final delivery.'}));
   assert.equal(rootQa.data.commission.qaMode,'root_supervised_exception',
    'Nyoro emergency release of its own delivery must never be falsely labeled independent QA');
   const released=await call('/operations/'+job.id+'/files',{cookie:studentCookie});
@@ -1242,7 +1249,7 @@ try{
   const tooLate=await post(rootCookie);
   assert.equal(tooLate.status,409,'Root cannot submit a second competing deliverable during QA');
   const qa=await call('/academic/commissions/'+id+'/quality',withAuth(rootCookie,{
-   decision:'approve',note:'A documented supervised Root release reviewed the permitted academic editing feedback.'}));
+   decision:'approve',fileId:file.id,note:'A documented supervised Root release reviewed the permitted academic editing feedback.'}));
   assert.equal(qa.data.commission.qaMode,'root_supervised_exception');
   const after=await fetch(url+'/api/academic/files/'+file.id,{headers:{Cookie:studentCookie}});
   assert.equal(after.status,200);
@@ -1309,7 +1316,7 @@ try{
   const pending=await call('/operations/'+jobId+'/files',{cookie:studentCookie});
   assert.ok(!pending.data.files.some(f=>f.id===qa.data.fileId));
   const qaDone=await call('/academic/commissions/'+jobId+'/quality',withAuth(rootCookie,{
-   decision:'approve',note:'Root-supervised exceptional QA confirms the sourced editing is lawful and accurately attributed.'}));
+   decision:'approve',fileId:qa.data.fileId,note:'Root-supervised exceptional QA confirms the sourced editing is lawful and accurately attributed.'}));
   assert.equal(qaDone.data.commission.qaMode,'root_supervised_exception');
   const accessible=await call('/operations/'+jobId+'/files',{cookie:studentCookie});
   assert.ok(accessible.data.files.some(f=>f.id===qa.data.fileId));
@@ -1514,7 +1521,7 @@ try{
   assert.equal(crypto.createHash('sha256').update(Buffer.from(await rootDoc.arrayBuffer())).digest('hex'),checksum);
   const qa=await call('/academic/commissions/'+secondCommissionId+'/quality',
    withAuth(rootCookie,{decision:'approve',
-    note:'Verified confidential academic guidance content and reviewed the full uploaded file.'}));
+    fileId:record.id,note:'Verified confidential academic guidance content and reviewed the full uploaded file.'}));
   assert.equal(qa.data.commission.status,'client_delivery');
   const studentDoc=await fetch(url+'/api/academic/files/'+record.id,{headers:{Cookie:studentCookie}});
   assert.equal(studentDoc.status,200);
@@ -1741,7 +1748,7 @@ try{
   assert.equal(withdrawn.assignmentHistory.at(-1).decision,'withdrawn_by_root');
   assert.equal(withdrawn.assignmentHistory.at(-1).specialistId,specialist.id);
   await call('/academic/commissions/'+pendingId+'/assignment-decision',
-   withAuth(specialistCookie,{decision:'accept'}),409);
+   withAuth(specialistCookie,{decision:'accept',offerVersion:1}),409);
   assert.equal((await db.collection('academic_accounts').findOne({id:specialist.id})).activeAssignments,
    previous.activeAssignments,'Revoking an unaccepted offer cannot consume Specialist capacity');
   assert.ok(!(await call('/academic/assignment-offers',{cookie:specialistCookie}))
@@ -1756,7 +1763,7 @@ try{
    withAuth(rootCookie,{reason:'Specialist leave coverage pauses new allocations and preserves accepted obligations.'}));
   assert.equal(paused.data.withdrawn,1);
   assert.equal((await db.collection('academic_commissions').findOne({id:coverageId})).status,'ready_for_assignment');
-  await call('/academic/commissions/'+coverageId+'/assignment-decision',withAuth(specialistCookie,{decision:'accept'}),409);
+  await call('/academic/commissions/'+coverageId+'/assignment-decision',withAuth(specialistCookie,{decision:'accept',offerVersion:1}),409);
   await call('/administration/people/'+specialist.id+'/offboard',
    withAuth(rootCookie,{reason:'Offboarding must not orphan the earlier accepted academic commission.'}),409);
   const continuity=await call('/administration/people/'+specialist.id+'/specialist-continuity',{cookie:rootCookie});
@@ -1767,7 +1774,7 @@ try{
   await call('/academic/commissions/'+coverageId+'/assignment-offer',withAuth(rootCookie,offerBody),201);
   await call('/academic/commissions/'+coverageId+'/assignment-withdraw',
    withAuth(rootCookie,{reason:'Confirmed withdrawal of the unaccepted offer following changed coverage.'}));
-  await call('/academic/commissions/'+coverageId+'/assignment-decision',withAuth(specialistCookie,{decision:'accept'}),409);
+  await call('/academic/commissions/'+coverageId+'/assignment-decision',withAuth(specialistCookie,{decision:'accept',offerVersion:2}),409);
   await db.collection('academic_commissions').deleteOne({id:coverageId});
   await call('/academic/commissions/'+id+'/assignment-offer',
    withAuth(staffCookie,offerBody),403);
@@ -1779,13 +1786,16 @@ try{
   assert.equal((await db.collection('academic_accounts').findOne({id:specialist.id})).activeAssignments,
    previous.activeAssignments,'Sending offer must not reserve capacity');
   const offered=await call('/academic/assignment-offers',{cookie:specialistCookie});
-  assert.ok(offered.data.offers.some(x=>x.id===id&&x.feeMinor===12000));
+  assert.ok(offered.data.offers.some(x=>x.id===id&&x.feeMinor===12000&&x.offerVersion===1));
   await call('/academic/commissions/'+id+'/assignment-decision',withAuth(specialistCookie,{
-   decision:'decline',reason:'I cannot meet this required time frame.'}));
+   decision:'decline',offerVersion:1,reason:'I cannot meet this required time frame.'}));
   assert.equal((await db.collection('academic_commissions').findOne({id})).status,'ready_for_assignment');
   await call('/academic/commissions/'+id+'/assignment-offer',withAuth(rootCookie,offerBody),201);
+  await call('/academic/commissions/'+id+'/assignment-decision',withAuth(specialistCookie,{decision:'accept'}),400);
+  await call('/academic/commissions/'+id+'/assignment-decision',withAuth(specialistCookie,{decision:'accept',offerVersion:1}),409);
+  await call('/academic/commissions/'+id+'/assignment-decision',withAuth(specialistCookie,{decision:'decline',offerVersion:1,reason:'Stale offer must not change the new assignment.'}),409);
   const accept=await call('/academic/commissions/'+id+'/assignment-decision',
-   withAuth(specialistCookie,{decision:'accept'}));
+   withAuth(specialistCookie,{decision:'accept',offerVersion:2}));
   assert.equal(accept.data.accepted,true);
   const job=await db.collection('academic_commissions').findOne({id});
   assert.equal(job.specialistId,specialist.id);
@@ -1800,7 +1810,7 @@ try{
   assert.ok(!JSON.stringify(client.data).includes('12000'),
    'Student must not see confidential Specialist fees');
   await call('/academic/commissions/'+id+'/assignment-decision',
-   withAuth(specialistCookie,{decision:'accept'}),409);
+   withAuth(specialistCookie,{decision:'accept',offerVersion:2}),409);
   assert.equal((await db.collection('academic_accounts').findOne({id:specialist.id})).activeAssignments,
    previous.activeAssignments+1);
   // Remove synthetic fixture only. Preserve all company tests and their owned records.

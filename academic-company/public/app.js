@@ -639,6 +639,7 @@ async function loadTab(activeEpoch){
      '<p>'+e(o.deliverables)+'</p><p><strong>Terms:</strong> '+e(o.terms)+'</p>'+
      form('assignment-decision',
       '<input type="hidden" name="commissionId" value="'+e(o.id)+'">'+
+      '<input type="hidden" name="offerVersion" value="'+e(o.offerVersion)+'">'+
       options('Your response','decision',[['accept','Accept assignment and stated fee'],['decline','Decline without a penalty']])+
       field('Reason if declining','reason','text','Provide a brief reason when declining',false),
       'Send my decision'))).join(''):'')+
@@ -1150,16 +1151,21 @@ async function commissionDetail(p,a){
   actions+=panel('Pending Specialist offer','Withdrawal leaves the commission available for a new allocation and does not change accepted fees.',
    form('assignment-withdraw','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
     textarea('Reason for withdrawal','reason','Document the availability or scope change'),'Withdraw unaccepted offer'));
- if(canQuality&&p.status==='qa_pending')
+ const pendingReview=(fileData.files||[]).find(f=>f.id===p.pendingFileId);
+ const releasedReview=(fileData.files||[]).find(f=>f.id===p.releasedFileId);
+ const reviewDocument=f=>'<p class="muted">Decision document: <strong>'+e(f.filename)+'</strong> · '+e(f.id)+'</p>';
+ if(canQuality&&p.status==='qa_pending'&&pendingReview)
   actions+=panel(p.fulfilmentMode==='root'?'Root-supervised release review':'Academic quality review',
    p.fulfilmentMode==='root'?'If Nyoro prepared this deliverable, the release is recorded as a supervised exception—not independent QA.':'Approve or request corrections before Student delivery.',
-   form('quality','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
+   reviewDocument(pendingReview)+form('quality','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
+    '<input type="hidden" name="fileId" value="'+e(pendingReview.id)+'">'+
     options('Decision','decision',[['approve','Approve for release'],['return_for_correction','Request corrections']])+
     textarea('Review note','note','Specify the results of your academic review'),
     'Record QA decision'));
- if(student&&canSimulate&&p.status==='client_delivery')
+ if(student&&canSimulate&&p.status==='client_delivery'&&releasedReview)
   actions+=panel('Review delivered work','The approved file is ready to download.',
-   form('student-decision','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
+   reviewDocument(releasedReview)+form('student-decision','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
+    '<input type="hidden" name="fileId" value="'+e(releasedReview.id)+'">'+
     options('Decision','decision',[['accept',assisted?'Simulate Student acceptance':'Accept completed support'],
      ['request_revision',assisted?'Simulate revision request':'Request revision']])+
     textarea('Revision details, if needed','note','What needs adjusting?',false),
@@ -1654,7 +1660,7 @@ async function submit(name,formNode){
  }
  if(name==='assignment-decision'){
   await api('/academic/commissions/'+encodeURIComponent(data.commissionId)+'/assignment-decision',
-   {method:'POST',body:{decision:data.decision,reason:data.reason||''}});
+   {method:'POST',body:{decision:data.decision,offerVersion:Number(data.offerVersion),reason:data.reason||''}});
   return data.decision==='accept'?'You accepted the assignment and fee. IPS has reserved your available capacity.':
    'You declined this offer; IPS can select another Specialist.';
  }

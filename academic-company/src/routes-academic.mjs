@@ -6,7 +6,7 @@ import {SERVICES,SERVICE_MAP,ACADEMIC_LEVELS,academicIntegrityNotice} from './ca
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {reviewedVersion,quoteDecisionPlan,sameQuoteDecision,ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commission.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
-import {qualityTransition,clientDecisionTransition,studentDocumentVisible,exactField} from './case-lifecycle.mjs';
+import {qualityTransition,clientDecisionTransition,studentDocumentVisible,exactField,reviewedArtifactMatches} from './case-lifecycle.mjs';
 
 export function registerAcademicRoutes(ctx){
  const {app,db,documentBucket,inspectAcademicUpload,config,env,security,throttle,sendEmail,rootEmail,notify,notifyQuotation,audit,authorize,department,wrap,now,uid}=ctx;
@@ -735,6 +735,8 @@ export function registerAcademicRoutes(ctx){
   if(!current)return res.status(409).json({error:'No submitted academic work awaits QA.'});
   if(req.actor.role==='manager'&&!caseStaffScope(req.actor,current))
    return res.status(403).json({error:'Claim or be assigned this Quality Assurance review before authorizing a client release.'});
+  if(!reviewedArtifactMatches(req.body?.fileId,current.pendingFileId))
+   return res.status(409).json({error:'The submitted document changed or was not selected. Review the current document before authorizing release.'});
   const file=typeof current.pendingFileId==='string'&&current.pendingFileId?
    await db.files.findOne({id:current.pendingFileId,commissionId:current.id}):null;
   const planned=qualityTransition(current,file,req.actor,decision,note,now(),config.sandbox);
@@ -757,6 +759,8 @@ export function registerAcademicRoutes(ctx){
   if(!current)return res.status(409).json({error:'No academic delivery is awaiting your decision.'});
   if(decision==='request_revision'&&(current.revisionCount||0)>=(current.revisionAllowance??1))
    return res.status(409).json({error:'The agreed revision allowance is exhausted. Contact IPS for an updated written scope.'});
+  if(!reviewedArtifactMatches(req.body?.fileId,current.releasedFileId))
+   return res.status(409).json({error:'The approved delivery changed or was not selected. Review the current delivered document before deciding.'});
   const file=typeof current.releasedFileId==='string'&&current.releasedFileId?
    await db.files.findOne({id:current.releasedFileId,commissionId:current.id}):null;
   const planned=clientDecisionTransition(current,file,req.actor,decision,note,now(),req.rootOperatorId);
