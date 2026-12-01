@@ -25,6 +25,8 @@ function duties(db,target){
  if(target.department==='client_relations')list.push(
   {key:'quotations',collection:db.quotes,field:'assignedTo',filter:openQuote,history:'ownershipHistory'},
   {key:'support',collection:db.support,field:'assignedTo',filter:openSupport,history:'ownershipHistory'});
+ if(target.department==='finance')list.push({key:'billingDisputes',collection:db.billingDisputes,
+  field:'assignedTo',filter:{status:{$in:['open','reviewing']}},history:'ownershipHistory'});
  const fields=ownerFields[target.department];
  if(fields)list.push({key:'commissions',collection:db.projects,field:fields[0],managerField:fields[1],
   filter:openCommission,history:'caseOwnershipHistory'});
@@ -205,7 +207,7 @@ export function registerPeopleGovernanceRoutes(ctx){
   if(Object.values(counts).some(Boolean))
    return res.status(409).json({error:'Transfer every active academic responsibility before offboarding this employee.',counts});
   const changed=await db.accounts.updateOne({id:target.id,status:target.status,sessionVersion:target.sessionVersion,
-   ...(specialist?{availabilityStatus:'unavailable',$expr:{$eq:[{$ifNull:['$activeAssignments',0]},0]}}:{})},{$set:{
+   ...(specialist?{availabilityStatus:'unavailable','allocationReservations.0':{$exists:false},$expr:{$eq:[{$ifNull:['$activeAssignments',0]},0]}}:{})},{$set:{
    status:'disabled',offboardedAt:now(),offboardedBy:req.actor.id,
    accountDisableReason:reason},$inc:{sessionVersion:1}});
   if(!changed.modifiedCount)return res.status(409).json({error:'Employee state changed. Refresh before offboarding.'});

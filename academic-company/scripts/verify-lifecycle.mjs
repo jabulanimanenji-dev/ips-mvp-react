@@ -1804,6 +1804,20 @@ try{
   const terms=await db.collection('academic_specialist_compensation').findOne({commissionId:id});
   assert.equal(terms.status,'accepted');
   assert.equal(terms.proposedFeeMinor,12000);
+  assert.equal(job.acceptedAssignment.version,2);
+  assert.equal(job.acceptedAssignment.terms,offerBody.terms);
+  assert.equal(job.assignmentFeeProjectionPending,false);
+  // Synthetic CI only: interrupt the accepted fee projection and let the real worker recover it.
+  await db.collection('academic_specialist_compensation').deleteOne({commissionId:id});
+  await db.collection('academic_commissions').updateOne({id},{$set:{assignmentFeeProjectionPending:true}});
+  let recoveredFee;
+  for(let i=0;i<30;i++){
+   recoveredFee=await db.collection('academic_specialist_compensation').findOne({commissionId:id});
+   if(recoveredFee)break;await sleep(300);
+  }
+  assert.equal(recoveredFee?.proposedFeeMinor,12000);
+  assert.equal(recoveredFee?.specialistId,specialist.id);
+  assert.equal(await db.collection('academic_specialist_compensation').countDocuments({commissionId:id}),1);
   await call('/finance/compensation/'+id+'/propose',withAuth(rootCookie,{
    feeMinor:10000,reason:'Unauthorized attempt to rewrite an accepted contract.'}),409);
   const client=await call('/academic/commissions/'+id,{cookie:studentCookie});
@@ -1813,6 +1827,31 @@ try{
    withAuth(specialistCookie,{decision:'accept',offerVersion:2}),409);
   assert.equal((await db.collection('academic_accounts').findOne({id:specialist.id})).activeAssignments,
    previous.activeAssignments+1);
+  // Simulate process loss after a reserved slot but before the exact offer acceptance.
+  const interruptedId='IPS-A-CI-INTERRUPTED-'+random();
+  await db.collection('academic_commissions').insertOne({...baseJob,id:interruptedId,
+   quoteId:'IPS-Q-CI-INTERRUPTED-'+random()});
+  // Temporarily raise capacity to permit a pending test offer without touching existing jobs.
+  await call('/specialist/availability',{method:'PATCH',cookie:specialistCookie,body:{
+   availabilityStatus:'available',maxConcurrentCases:Math.max(3,(previous.activeAssignments||0)+2),turnaroundDays:7}});
+  await call('/academic/commissions/'+interruptedId+'/assignment-offer',withAuth(rootCookie,offerBody),201);
+  const oldReservation={id:'RES-TEST-'+random(),commissionId:interruptedId,
+   specialistId:specialist.id,mode:'offer',version:1,createdAt:new Date(Date.now()-180000),
+   expiresAt:new Date(Date.now()-60000)};
+  await db.collection('academic_accounts').updateOne({id:specialist.id},{
+   $inc:{activeAssignments:1,capacityRevision:1},$push:{allocationReservations:oldReservation}});
+  let recovered;
+  for(let i=0;i<35;i++){
+   recovered=await db.collection('academic_accounts').findOne({id:specialist.id});
+   if(!recovered.allocationReservations?.some(r=>r.id===oldReservation.id)&&
+    recovered.activeAssignments===previous.activeAssignments+1)break;
+   await sleep(350);
+  }
+  assert.ok(!recovered.allocationReservations?.some(r=>r.id===oldReservation.id));
+  assert.equal(recovered.activeAssignments,previous.activeAssignments+1);
+  assert.equal((await db.collection('academic_commissions').findOne({id:interruptedId})).status,'ready_for_assignment');
+  await call('/academic/commissions/'+interruptedId+'/assignment-decision',withAuth(specialistCookie,{decision:'accept',offerVersion:1}),409);
+  await db.collection('academic_commissions').deleteOne({id:interruptedId});
   // Remove synthetic fixture only. Preserve all company tests and their owned records.
   await db.collection('academic_commissions').deleteOne({id});
   await db.collection('academic_specialist_compensation').deleteOne({commissionId:id});

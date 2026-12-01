@@ -7,6 +7,7 @@ import {publicDocument,normalizeFilename,validEmail,email} from './security.mjs'
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
 import {studentDocumentVisible,exactField} from './case-lifecycle.mjs';
+import {syncSpecialistCapacity,acceptedAgreement,ensureAcceptedFee} from './assignment-recovery.mjs';
 
 export function registerOperationsRoutes(ctx){
  const {app,db,documentBucket,inspectAcademicUpload,config,rootEmail,notify,notifyQuotation,audit,authorize,throttle,wrap,now,uid}=ctx;
@@ -482,8 +483,10 @@ export function registerOperationsRoutes(ctx){
   const offerFilter=offered?{assignmentVersion:offered.version,
    'assignmentOffer.specialistId':offered.specialistId}:{};
   const at=now();
+  const preserved=p.acceptedAssignment|| (p.assignmentTermsAcceptedAt&&p.assignmentOffer?.specialistId===before?
+   acceptedAgreement(p,p.assignmentOffer,p.assignmentTermsAcceptedAt):null);
   const change={$set:{status:'root_in_progress',specialistId:'',managedBy:rootEmail,
-    fulfilmentMode:'root',updatedAt:at},$unset:{assignmentOffer:''},
+    fulfilmentMode:'root',updatedAt:at,...(preserved?{acceptedAssignment:preserved,assignmentFeeProjectionPending:true}:{})},$unset:{assignmentOffer:''},
    ...(offered?{$push:{assignmentHistory:{specialistId:offered.specialistId,
     version:offered.version,decision:'withdrawn_by_root',reason:note,at}}}:{})};
   // CAS on status, specialist and offered-version prevents a pending Specialist
@@ -493,8 +496,8 @@ export function registerOperationsRoutes(ctx){
    change,{returnDocument:'after'});
   if(!u)return res.status(409).json({error:'The case changed while Root took responsibility.'});
   // Reassignment immediately releases the former Specialist's reserved capacity.
-  if(before)await db.accounts.updateOne({id:before,activeAssignments:{$gt:0}},
-   {$inc:{activeAssignments:-1}});
+  if(before)await syncSpecialistCapacity(ctx,before);
+  if(preserved)await ensureAcceptedFee(ctx,u);
   await db.projects.updateOne({id:p.id,'milestones.name':'Specialist assignment'},
    {$set:{'milestones.$.status':'complete','milestones.$.at':now()}});
   await db.rootOperations.updateOne({commissionId:p.id},

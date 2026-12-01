@@ -108,6 +108,8 @@ await Promise.all([
  db.quotes.createIndex({status:1,commissionProjectionPending:1,clientDecisionAt:1}),
  db.projects.createIndex({status:1,withdrawalProjectionPending:1,cancelledAt:1}),
  db.projects.createIndex({status:1,'assignmentOffer.specialistId':1}),
+ db.projects.createIndex({assignmentFeeProjectionPending:1,updatedAt:1}),
+ db.accounts.createIndex({role:1,id:1}),
  db.accounts.createIndex({id:1}),
  db.quotes.createIndex({intakeRetryKey:1},{unique:true,partialFilterExpression:{intakeRetryKey:{$type:'string'}}}),
  db.projects.createIndex({studentId:1,createdAt:-1}),
@@ -153,6 +155,16 @@ await db.quotes.updateMany({status:'accepted',scopeDecision:'approved',
 await db.projects.updateMany({status:'cancelled',paymentStatus:'not_collected',
  cancelledAt:{$type:'date'},withdrawalProjectionPending:{$exists:false}},
  {$set:{withdrawalProjectionPending:true}});
+// Preserve the authentic legacy accepted-offer snapshot before any Root
+// takeover clears assignmentOffer. No fee is reconstructed without consent.
+await db.projects.updateMany({assignmentTermsAcceptedAt:{$type:'date'},
+ acceptedAssignment:{$exists:false},'assignmentOffer.version':{$gt:0},
+ 'assignmentOffer.specialistId':{$type:'string'}},[
+ {$set:{acceptedAssignment:{specialistId:'$assignmentOffer.specialistId',
+  version:'$assignmentOffer.version',feeMinor:'$assignmentOffer.feeMinor',
+  currency:'$currency',terms:'$assignmentOffer.terms',offeredBy:'$assignmentOffer.createdBy',
+  acceptedAt:'$assignmentTermsAcceptedAt'},assignmentFeeProjectionPending:true}}
+]);
 throttle.attach(db.rateLimits,{production:config.prod,secret:env.SESSION_SECRET});
 const rootEmail=email(env.ROOT_EMAIL);
 // The immutable Root identity is intentionally not a user-directory account.

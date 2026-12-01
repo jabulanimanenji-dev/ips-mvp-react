@@ -6,7 +6,8 @@ import {SERVICES,SERVICE_MAP,ACADEMIC_LEVELS,academicIntegrityNotice} from './ca
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {reviewedVersion,quoteDecisionPlan,sameQuoteDecision,ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commission.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
-import {qualityTransition,clientDecisionTransition,studentDocumentVisible,exactField,reviewedArtifactMatches} from './case-lifecycle.mjs';
+import {qualityTransition,clientDecisionTransition,studentDocumentVisible,exactField,reviewedArtifactMatches,updatedMilestones} from './case-lifecycle.mjs';
+import {reserveSpecialistCapacity,releaseReservation,reservationFilter,syncSpecialistCapacity} from './assignment-recovery.mjs';
 
 export function registerAcademicRoutes(ctx){
  const {app,db,documentBucket,inspectAcademicUpload,config,env,security,throttle,sendEmail,rootEmail,notify,notifyQuotation,audit,authorize,department,wrap,now,uid}=ctx;
@@ -24,7 +25,8 @@ export function registerAcademicRoutes(ctx){
   if(a?.role==='student'){
    delete x.assignmentOffer;delete x.assignmentHistory;delete x.specialistFeeMinor;
    if(x.pendingFileId!==x.releasedFileId)delete x.pendingFileId;
-   delete x.caseOwnershipHistory;
+   delete x.caseOwnershipHistory;delete x.acceptedAssignment;
+   delete x.assignmentFeeProjectionPending;delete x.allocationReservationId;delete x.allocationFence;
   }else if(a?.role==='specialist'){
    delete x.studentId;delete x.priceMinor;delete x.coordinatorId;
    if(x.assignmentOffer)delete x.assignmentOffer.createdBy;
@@ -596,35 +598,17 @@ export function registerAcademicRoutes(ctx){
    return res.status(409).json({error:'The Specialist is not approved for this academic service.'});
   if(!['available','limited'].includes(specialist.availabilityStatus)||!specialist.maxConcurrentCases)
    return res.status(409).json({error:'This Specialist has not declared available capacity.'});
-  const actual=await db.projects.countDocuments({specialistId:specialist.id,
-   status:{$nin:['completed','cancelled','closed']}});
-  await db.accounts.updateOne({id:specialist.id},{$max:{activeAssignments:actual}});
-  // Atomic reservation prevents simultaneous managers assigning more jobs than the
-  // Specialist declared. Failed commission updates release the reserved slot.
-  const claim=await db.accounts.findOneAndUpdate({
-   id:specialist.id,role:'specialist',status:'active',verified:true,approved:true,
-   availabilityStatus:{$in:['available','limited']},
-   $expr:{$lt:[{$ifNull:['$activeAssignments',0]},'$maxConcurrentCases']}
-  },{$inc:{activeAssignments:1}},{returnDocument:'after'});
-  if(!claim)return res.status(409).json({error:'Specialist capacity is full. Choose another available academic professional.'});
-  let updated;
-  try{
-   updated=await db.projects.findOneAndUpdate({id:p.id,status:'ready_for_assignment',specialistId:'',
+  const reservation=await reserveSpecialistCapacity(ctx,p,specialist.id,'legacy_sandbox');
+  if(!reservation)return res.status(409).json({error:'Specialist capacity is full. Choose another available academic professional.'});
+  const at=now();
+  const updated=await db.projects.findOneAndUpdate({...reservationFilter(p,reservation),
     paymentStatus:{$ne:'not_collected'},...(req.actor.role==='manager'?caseFilter(req.actor):{})},
-    {$set:{specialistId:specialist.id,status:'specialist_assigned',assignedBy:req.actor.id,updatedAt:now()}},
+    {$set:{specialistId:specialist.id,status:'specialist_assigned',assignedBy:req.actor.id,
+     allocationReservationId:reservation.id,updatedAt:at,
+     milestones:updatedMilestones(p,{'Specialist assignment':'complete'},at)}},
     {returnDocument:'after'});
-  }catch(err){
-   await db.accounts.updateOne({id:specialist.id,activeAssignments:{$gt:0}},
-    {$inc:{activeAssignments:-1}});
-   throw err;
-  }
-  if(!updated){
-   await db.accounts.updateOne({id:specialist.id,activeAssignments:{$gt:0}},
-    {$inc:{activeAssignments:-1}});
-   return res.status(409).json({error:'Another manager changed this academic assignment.'});
-  }
-  await db.projects.updateOne({id:p.id,'milestones.name':'Specialist assignment'},
-   {$set:{'milestones.$.status':'complete','milestones.$.at':now()}});
+  await releaseReservation(ctx,reservation);
+  if(!updated)return res.status(409).json({error:'Another manager changed this academic assignment.'});
   await notify(specialist.id,'IPS assigned an academic '+p.serviceName+' commission '+p.id,'assignment');
   await notify(p.studentId,'Your academic commission '+p.id+' was assigned to an IPS Specialist','assignment');
   await audit(req.actor,'academic_specialist_assigned',p.id,{serviceId:p.serviceId});
@@ -767,8 +751,7 @@ export function registerAcademicRoutes(ctx){
   if(!planned)return res.status(409).json({error:'A complete approved delivery is required before recording your decision.'});
   const p=await db.projects.findOneAndUpdate(planned.filter,planned.update,{returnDocument:'after'});
   if(!p)return res.status(409).json({error:'The delivery or revision state changed. Refresh before deciding.'});
-  if(decision==='accept'&&p.specialistId)
-   await db.accounts.updateOne({id:p.specialistId,activeAssignments:{$gt:0}},{$inc:{activeAssignments:-1}});
+  if(decision==='accept'&&p.specialistId)await syncSpecialistCapacity(ctx,p.specialistId);
   await audit(req.actor,'academic_client_'+decision,p.id,{releasedFileId:file.id});
   await notify(p.specialistId||rootEmail,'Student '+decision+' on academic commission '+p.id,'client_decision');
   res.json({commission:commissionView(p,req.actor)});

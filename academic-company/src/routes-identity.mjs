@@ -378,8 +378,14 @@ export function registerIdentityRoutes(ctx){
  app.post('/api/auth/invitation/accept',wrap(async(req,res)=>{
   const mail=email(req.body?.email),token=String(req.body?.token||''),password=String(req.body?.password||'');
   if(!validEmail(mail)||!validToken(token)||!validPassword(password)||req.body?.confirmPassword!==password)return res.status(400).json({error:'Invitation or confirmed password is invalid.'});
-  const a=await db.accounts.findOneAndUpdate({email:mail,status:'invited',
-    invitationHash:security.digest('invitation:'+token),invitationUntil:{$gt:now()}},
+  const pending=await db.accounts.findOne({email:mail,status:'invited',
+   invitationHash:security.digest('invitation:'+token),invitationUntil:{$gt:now()}});
+  if(!pending)return res.status(400).json({error:'The one-use invitation has expired or already been accepted.'});
+  if(pending.role==='staff'&&!await db.accounts.findOne({id:pending.managerId,role:'manager',
+    department:pending.department,verified:true,status:'active'}))
+   return res.status(409).json({error:'IPS must assign an active departmental manager before accepting this invitation.'});
+  const a=await db.accounts.findOneAndUpdate({id:pending.id,email:mail,status:'invited',
+    managerId:pending.managerId,invitationHash:security.digest('invitation:'+token),invitationUntil:{$gt:now()}},
    {$set:{verified:true,status:'active',passwordHash:hashPassword(password)},
     $unset:{invitationHash:'',invitationUntil:''}},{returnDocument:'after'});
   if(!a)return res.status(400).json({error:'The one-use invitation has expired or already been accepted.'});

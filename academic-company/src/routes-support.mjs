@@ -4,6 +4,7 @@ import {reconcileResendDelivery} from './routes-resend-webhook.mjs';
 import {caseFilter} from './case-access.mjs';
 import {withdrawPendingOffer} from './specialist-continuity.mjs';
 import {ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commission.mjs';
+import {ensureAcceptedFee,recoverSpecialistCapacityBatch} from './assignment-recovery.mjs';
 export function registerSupportRoutes(ctx){
  const {app,db,rootEmail,notify,audit,authorize,department,wrap,now,uid}=ctx;
  const canSee=(a,t)=>a&&(a.role==='root'||a.id===t.ownerId||
@@ -285,7 +286,7 @@ export async function settleNotificationDelivery(collection,job,update){
 }
 export function beginCompanyAutomation(ctx){
  const {db,rootEmail,notify,notifyQuotation,audit,sendEmail,sendTelegram,uid,config}=ctx;
- let busy=false,mailBusy=false;
+ let busy=false,mailBusy=false,capacityCursor='',lastCapacitySweep=0;
  const deliveryTick=async()=>{
   if(mailBusy)return;mailBusy=true;
   try{
@@ -363,6 +364,16 @@ export function beginCompanyAutomation(ctx){
     .sort({cancelledAt:1}).limit(100).toArray()){
     try{await reconcileUnpaidWithdrawal(ctx,p)}
     catch{await escalate('withdrawal_projection_error',p.id,'Recorded unpaid withdrawal '+p.id+' requires billing reconciliation.')}
+   }
+   for(const p of await db.projects.find({assignmentFeeProjectionPending:true})
+    .sort({updatedAt:1}).limit(100).toArray()){
+    try{await ensureAcceptedFee(ctx,p)}
+    catch{await escalate('assignment_fee_projection_error',p.id,'Accepted Specialist fee '+p.id+' requires governance reconciliation.')}
+   }
+   if(Date.now()-lastCapacitySweep>=(config.sandbox?1200:60000)){
+    lastCapacitySweep=Date.now();
+    try{capacityCursor=await recoverSpecialistCapacityBatch(ctx,capacityCursor)}
+    catch{await escalate('capacity_recovery_error','specialist-capacity','Specialist reservation reconciliation needs operational review.')}
    }
    const cutoff=new Date(Date.now()-10*60000);
    for(const q of await db.quotes.find({status:'received',createdAt:{$lt:cutoff}}).limit(100).toArray())

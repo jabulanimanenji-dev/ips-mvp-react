@@ -5,6 +5,8 @@
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
 import {allocationEligible,withdrawPendingOffer} from './specialist-continuity.mjs';
+import {reserveSpecialistCapacity,releaseReservation,reservationFilter,acceptedAgreement,ensureAcceptedFee} from './assignment-recovery.mjs';
+import {updatedMilestones} from './case-lifecycle.mjs';
 
 export function registerAssignmentOfferRoutes(ctx){
  const {app,db,authorize,wrap,audit,notify,now,uid,rootEmail}=ctx;
@@ -128,44 +130,23 @@ export function registerAssignmentOfferRoutes(ctx){
   }
   const specialist=await checkCandidate({specialistId:req.actor.id,serviceId:p.serviceId});
   if(!specialist)return res.status(409).json({error:'Current service eligibility and capacity must be confirmed before acceptance.'});
-  // Avoid allocating the same Specialist slot to two simultaneous approvals.
-  await db.accounts.updateOne({id:specialist.id},{$max:{activeAssignments:
-   await db.projects.countDocuments({specialistId:specialist.id,
-    status:{$nin:['completed','cancelled','closed']}})}});
-  const capacity=await db.accounts.findOneAndUpdate({
-   id:specialist.id,role:'specialist',verified:true,approved:true,status:'active',
-   specialistAgreementVersion:SPECIALIST_AGREEMENT_VERSION,
-   availabilityStatus:{$in:['available','limited']},
-   $expr:{$lt:[{$ifNull:['$activeAssignments',0]},'$maxConcurrentCases']}
-  },{$inc:{activeAssignments:1}},{returnDocument:'after'});
-  if(!capacity)return res.status(409).json({error:'All available capacity has been assigned. This offer cannot be accepted.'});
-  let next;
-  try{
-   const at=now();
-   next=await db.projects.findOneAndUpdate({id:p.id,
-    status:'awaiting_specialist_acceptance',assignmentVersion:offered.version,
-    'assignmentOffer.specialistId':req.actor.id,'assignmentOffer.expiresAt':{$gt:at}},
+  const reservation=await reserveSpecialistCapacity(ctx,p,specialist.id,'offer');
+  if(!reservation)return res.status(409).json({error:'All available capacity has been assigned or an acceptance is already in progress.'});
+  const at=now(),agreement=acceptedAgreement(p,offered,at);
+  // Do not undo an ambiguous database write: the reservation journal is the
+  // recovery authority if the server loses the result of this operation.
+  const next=await db.projects.findOneAndUpdate({...reservationFilter(p,reservation),
+    'assignmentOffer.expiresAt':{$gt:at},paymentStatus:{$ne:'not_collected'}},
     {$set:{status:'specialist_assigned',specialistId:specialist.id,
-     specialistFeeMinor:offered.feeMinor,assignmentTermsAcceptedAt:at,
-     assignedBy:offered.createdBy,updatedAt:at},
+     allocationReservationId:reservation.id,acceptedAssignment:agreement,
+     assignmentFeeProjectionPending:true,specialistFeeMinor:offered.feeMinor,
+     assignmentTermsAcceptedAt:at,assignedBy:offered.createdBy,updatedAt:at,
+     milestones:updatedMilestones(p,{'Specialist assignment':'complete'},at)},
      $push:{assignmentHistory:{specialistId:specialist.id,version:offered.version,
       decision:'accepted',feeMinor:offered.feeMinor,at}}},{returnDocument:'after'});
-  }catch(err){
-   await db.accounts.updateOne({id:specialist.id,activeAssignments:{$gt:0}},
-    {$inc:{activeAssignments:-1}});throw err;
-  }
-  if(!next){
-   await db.accounts.updateOne({id:specialist.id,activeAssignments:{$gt:0}},
-    {$inc:{activeAssignments:-1}});
-   return res.status(409).json({error:'Another actor changed the assignment. No capacity was allocated.'});
-  }
-  await db.compensation.updateOne({commissionId:p.id},{$setOnInsert:{
-   id:uid('IPS-COMP'),commissionId:p.id,specialistId:specialist.id,
-   proposedFeeMinor:offered.feeMinor,currency:p.currency||'PLN',
-   status:'accepted',reason:offered.terms,proposedBy:offered.createdBy,
-   acceptedAt:now(),respondedAt:now(),createdAt:now(),updatedAt:now()}},{upsert:true});
-  await db.projects.updateOne({id:p.id,'milestones.name':'Specialist assignment'},
-   {$set:{'milestones.$.status':'complete','milestones.$.at':now()}});
+  await releaseReservation(ctx,reservation);
+  if(!next)return res.status(409).json({error:'Another actor changed the assignment. No accepted allocation was created.'});
+  await ensureAcceptedFee(ctx,next);
   await audit(req.actor,'academic_specialist_offer_accepted',p.id,
    {feeMinor:offered.feeMinor,version:offered.version});
   await notify(rootEmail,'Specialist accepted the scoped assignment and fee for '+p.id,'assignment');
