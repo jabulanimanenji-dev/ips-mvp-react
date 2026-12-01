@@ -386,38 +386,6 @@ app.post('/api/review/enter',wrap(async(req,res)=>{
  await audit(a,'academic_public_fictional_review_entry',a.id,{role:a.role});
  return res.json({fictionalOnly:true,account:publicAccount(a)});
 }));
-// Evaluation-only exception: proves the other academic operating workflows
-// without charging, issuing a receipt or weakening the actual payment gate.
-app.post('/api/review/tour/fictional-commission',wrap(async(req,res)=>{
- if(!fictionalReviewEntry)return res.status(404).json({error:'Fictional tour unavailable.'});
- if(!authorize(req,res,['root']))return;
- if(await throttle.limited(req,'academic-review-tour-commission',8))
-  return res.status(429).json({error:'Too many fictional commissioning attempts.'});
- const id=String(req.body?.commissionId||'');
- if(!/^IPS-A-[A-F0-9]{18}$/.test(id))
-  return res.status(400).json({error:'A real test commission reference is required.'});
- const p=await db.projects.findOne({id,studentId:'STU-DEMO-2026',
-  status:'awaiting_payment_integration',paymentStatus:'not_collected'});
- if(!p||!String(p.subject||'').startsWith('[IPS-TOUR] '))
-  return res.status(409).json({error:'Only a fresh, accepted fictional tour enquiry may be advanced.'});
- const q=await db.quotes.findOne({id:p.quoteId,studentId:'STU-DEMO-2026',
-  status:'accepted',subject:p.subject,scopeDecision:'approved'});
- if(!q||Date.now()-new Date(q.createdAt).getTime()>120*60000||
-  !Number.isInteger(q.priceMinor)||q.priceMinor<1)
-  return res.status(409).json({error:'A recently accepted, actually reviewed tour quotation is required.'});
- const updated=await db.projects.findOneAndUpdate({id:p.id,
-  status:'awaiting_payment_integration',paymentStatus:'not_collected'},
-  {$set:{status:'ready_for_assignment',paymentStatus:'synthetic_test_only',
-   evaluationPayment:true,fictionalTourOnly:true,updatedAt:now()}},
-  {returnDocument:'after'});
- if(!updated)return res.status(409).json({error:'The tour commissioning boundary changed concurrently.'});
- await db.projects.updateOne({id:p.id,'milestones.name':'Commission/payment verification'},
-  {$set:{'milestones.$.status':'synthetic_test_only','milestones.$.at':now()}});
- await audit(req.actor,'academic_review_tour_fictional_commission',p.id,
-  {fictionalOnly:true,realPayment:false});
- res.json({success:true,fictionalOnly:true,realPayment:false,commissionId:p.id,
-  status:'ready_for_assignment'});
-}));
 app.get('/api/health',wrap(async(_req,res)=>{
  const databaseReady=mongoose.connection.readyState===1;
  return res.status(databaseReady?200:503).json({
@@ -478,6 +446,40 @@ app.use('/api',async(req,res,next)=>{
   next();
  }catch{res.status(503).json({error:'Root workspace authorization could not be verified.'})}
 });
+// The fictional commissioning route must be AFTER the real /api authentication
+// middleware. Mounting it earlier leaves req.actor unset and always returns 401.
+// Evaluation-only exception: proves the other academic operating workflows
+// without charging, issuing a receipt or weakening the actual payment gate.
+app.post('/api/review/tour/fictional-commission',wrap(async(req,res)=>{
+ if(!fictionalReviewEntry)return res.status(404).json({error:'Fictional tour unavailable.'});
+ if(!authorize(req,res,['root']))return;
+ if(await throttle.limited(req,'academic-review-tour-commission',8))
+  return res.status(429).json({error:'Too many fictional commissioning attempts.'});
+ const id=String(req.body?.commissionId||'');
+ if(!/^IPS-A-[A-F0-9]{18}$/.test(id))
+  return res.status(400).json({error:'A real test commission reference is required.'});
+ const p=await db.projects.findOne({id,studentId:'STU-DEMO-2026',
+  status:'awaiting_payment_integration',paymentStatus:'not_collected'});
+ if(!p||!String(p.subject||'').startsWith('[IPS-TOUR] '))
+  return res.status(409).json({error:'Only a fresh, accepted fictional tour enquiry may be advanced.'});
+ const q=await db.quotes.findOne({id:p.quoteId,studentId:'STU-DEMO-2026',
+  status:'accepted',subject:p.subject,scopeDecision:'approved'});
+ if(!q||Date.now()-new Date(q.createdAt).getTime()>120*60000||
+  !Number.isInteger(q.priceMinor)||q.priceMinor<1)
+  return res.status(409).json({error:'A recently accepted, actually reviewed tour quotation is required.'});
+ const updated=await db.projects.findOneAndUpdate({id:p.id,
+  status:'awaiting_payment_integration',paymentStatus:'not_collected'},
+  {$set:{status:'ready_for_assignment',paymentStatus:'synthetic_test_only',
+   evaluationPayment:true,fictionalTourOnly:true,updatedAt:now()}},
+  {returnDocument:'after'});
+ if(!updated)return res.status(409).json({error:'The tour commissioning boundary changed concurrently.'});
+ await db.projects.updateOne({id:p.id,'milestones.name':'Commission/payment verification'},
+  {$set:{'milestones.$.status':'synthetic_test_only','milestones.$.at':now()}});
+ await audit(req.actor,'academic_review_tour_fictional_commission',p.id,
+  {fictionalOnly:true,realPayment:false});
+ res.json({success:true,fictionalOnly:true,realPayment:false,commissionId:p.id,
+  status:'ready_for_assignment'});
+}));
 app.get('/api/session',wrap(async(req,res)=>{
  if(!req.actor)return res.status(401).json({error:'Not signed in.'});
  res.json({account:req.actor});
