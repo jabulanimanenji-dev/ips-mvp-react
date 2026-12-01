@@ -296,6 +296,10 @@ try{
    email:guestEmail,contactChannel:'email',privacyConsent:true,requestId:crypto.randomUUID()};
   const q=await call('/academic/guest-quote',{method:'POST',body:payload},202);
   guestReference=q.data.reference;
+  // Model an accepted provider call whose worker lost the acknowledgment. The
+  // original stored token, reference and stable provider key must be reused.
+  await db.collection('academic_quotations').updateOne({id:guestReference},
+   {$unset:{intakeEmailAccepted:''},$set:{intakeEmailLease:'expired-test-lease',intakeEmailLeaseUntil:new Date(0)}});
   const replay=await call('/academic/guest-quote',{method:'POST',body:payload},202);
   assert.equal(replay.data.reference,guestReference);
   assert.equal(await db.collection('academic_quotations').countDocuments({id:guestReference}),1);
@@ -317,6 +321,8 @@ try{
   const id=results[0].data.quote.id;
   assert.ok(results.every(r=>r.data.quote.id===id&&!Object.hasOwn(r.data.quote,'intakeRetryKey')));
   assert.equal(await db.collection('academic_quotations').countDocuments({subject:payload.subject}),1);
+  assert.equal(await db.collection('academic_audit_events').countDocuments({action:'academic_quote_created',ref:id}),1);
+  assert.equal(await db.collection('academic_notifications').countDocuments({kind:'intake',message:{$regex:id}}),2);
   await call('/academic/quotes',withAuth(studentCookie,{...payload,subject:'Changed instructions'}),409);
   const separate=await call('/academic/quotes',withAuth(studentCookie,{...payload,requestId:crypto.randomUUID()}),201);
   assert.notEqual(separate.data.quote.id,id,'A separate intentional enquiry must be allowed');

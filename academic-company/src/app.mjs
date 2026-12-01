@@ -149,8 +149,8 @@ await db.rootCredentials.updateOne({id:rootEmail},{$setOnInsert:{
  createdAt:now(),updatedAt:now()
 }},{upsert:true});
 async function sendEmail(to,subject,text,deliveryKey=''){
- // Only queued notices use a stable provider idempotency key. Verification and
- // password-recovery challenges continue to carry their own single-use tokens.
+ // Queued notices and keyed guest intake retries use stable provider identities.
+ // All verification and password-recovery challenges still carry single-use tokens.
  const idempotencyKey=String(deliveryKey||'');
  if(idempotencyKey&&!/^[A-Za-z0-9_-]{1,128}$/.test(idempotencyKey))
   throw Error('Invalid outgoing delivery identity.');

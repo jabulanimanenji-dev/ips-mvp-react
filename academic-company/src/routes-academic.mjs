@@ -13,6 +13,7 @@ export function registerAcademicRoutes(ctx){
   const x=publicDocument(q);delete x.verifyHash;delete x.verifyUntil;delete x.internalEvaluation;
   delete x.ownershipHistory;delete x.assignedBy;delete x.ownerAssignedAt;
   delete x.intakeRetryKey;delete x.intakeRetryPayload;delete x.intakeEmailAccepted;
+  delete x.intakeEmailLease;delete x.intakeEmailLeaseUntil;
   return x;
  };
  const commissionView=(p,a)=>{
@@ -160,31 +161,54 @@ export function registerAcademicRoutes(ctx){
    return res.status(400).json({error:'Guest quotations require an email or verified Telegram reply destination.'});
   if(channel==='telegram')
    return res.status(409).json({error:'A Telegram username alone is not a verified reply destination. Create and verify your private IPS account to connect your Telegram bot chat.'});
-  const item=quoteBase(input,valid,null),token=strongToken();
-  item.verifyHash=security.digest('academic-quote:'+token);
-  item.verifyUntil=new Date(Date.now()+20*60000);
+  const item=quoteBase(input,valid,null);
   const retry=intakeRetry(input,item,['guest',contactEmail]);
   if(retry?.error)return res.status(400).json({error:retry.error});
+  // A scoped retry can reconstruct the SAME secret challenge after a worker crash
+  // without retaining the plaintext token. The stable provider idempotency key
+  // also covers a lost HTTP acknowledgment after the provider accepted the mail.
+  const retryToken=q=>Buffer.from(security.digest('academic-guest-verify:'+q.id+':'+q.intakeRetryKey),'hex').toString('base64url');
+  const token=retry?retryToken({...item,intakeRetryKey:retry.key}):strongToken();
+  item.verifyHash=security.digest('academic-quote:'+token);
+  item.verifyUntil=new Date(Date.now()+20*60000);
   const result=await insertIntake(item,retry);
-  if(!result.created){
-   if(result.conflict)return res.status(409).json({error:'This enquiry request identity was used for different instructions.'});
-   const prior=result.quote;
-   if(prior.contactVerified)return res.status(202).json({success:true,reference:prior.id,confirmationRequired:false});
-   if(!(prior.verifyUntil instanceof Date)||prior.verifyUntil<=now())
-    return res.status(409).json({error:'The previous verification link has expired. Start a new enquiry to receive a fresh link.'});
-   if(!prior.intakeEmailAccepted)return res.status(409).json({error:'IPS is still processing this enquiry. Retry the same request shortly.'});
-   return res.status(202).json({success:true,reference:prior.id,confirmationRequired:true});
+  if(result.conflict)return res.status(409).json({error:'This enquiry request identity was used for different instructions.'});
+  const prior=result.quote;
+  if(prior.contactVerified)return res.status(202).json({success:true,reference:prior.id,confirmationRequired:false});
+  if(!(prior.verifyUntil instanceof Date)||prior.verifyUntil<=now())
+   return res.status(409).json({error:'The previous verification link has expired. Start a new enquiry to receive a fresh link.'});
+  if(prior.intakeEmailAccepted)return res.status(202).json({success:true,reference:prior.id,confirmationRequired:true});
+  if(result.created)await audit({id:'guest',role:'guest'},'academic_guest_enquiry',item.id,{serviceId:valid.serviceId});
+  let lease='';
+  if(retry){
+   lease=uid('INTAKE');
+   const claimed=await db.quotes.findOneAndUpdate({id:prior.id,status:'awaiting_contact_verification',
+    intakeEmailAccepted:{$ne:true},verifyUntil:{$gt:now()},
+    $or:[{intakeEmailLeaseUntil:{$exists:false}},{intakeEmailLeaseUntil:{$lte:now()}}]},
+    {$set:{intakeEmailLease:lease,intakeEmailLeaseUntil:new Date(Date.now()+30000)}},
+    {returnDocument:'after'});
+   if(!claimed){
+    const current=await db.quotes.findOne({id:prior.id});
+    if(current?.contactVerified)return res.status(202).json({success:true,reference:prior.id,confirmationRequired:false});
+    if(current?.intakeEmailAccepted)return res.status(202).json({success:true,reference:prior.id,confirmationRequired:true});
+    return res.status(409).json({error:'IPS is still processing this enquiry. Retry the same request shortly.'});
+   }
   }
   try{
-   await sendEmail(contactEmail,'Confirm your confidential IPS Academic Services quotation request',
-    'Your private academic enquiry '+item.id+' was received, but IPS must verify your email ownership before processing it.\n'+
-    'Verify within 20 minutes: '+config.origin+'/#guestconfirm='+token+'&email='+encodeURIComponent(contactEmail)+'&ref='+encodeURIComponent(item.id)+
-    '\n\nIPS never calls clients. Your chosen reply preference: '+channel+'.\n'+academicIntegrityNotice);
-  }catch{await db.quotes.deleteOne({id:item.id,status:'awaiting_contact_verification'});
-   return res.status(503).json({error:'IPS could not send your confirmation email. No quotation was activated.'})}
-  if(retry)await db.quotes.updateOne({id:item.id},{$set:{intakeEmailAccepted:true}});
-  await audit({id:'guest',role:'guest'},'academic_guest_enquiry',item.id,{serviceId:valid.serviceId});
-  res.status(202).json({success:true,reference:item.id,confirmationRequired:true});
+   await sendEmail(prior.contactEmail,'Confirm your confidential IPS Academic Services quotation request',
+    'Your private academic enquiry '+prior.id+' was received, but IPS must verify your email ownership before processing it.\n'+
+    'Verify within 20 minutes: '+config.origin+'/#guestconfirm='+(retry?retryToken(prior):token)+'&email='+encodeURIComponent(prior.contactEmail)+'&ref='+encodeURIComponent(prior.id)+
+    '\n\nIPS never calls clients. Your chosen reply preference: '+channel+'.\n'+academicIntegrityNotice,
+    retry?'GUEST-VERIFY-'+prior.id:'');
+  }catch{
+   if(retry)await db.quotes.updateOne({id:prior.id,intakeEmailLease:lease},
+    {$unset:{intakeEmailLease:'',intakeEmailLeaseUntil:''}});
+   else await db.quotes.deleteOne({id:prior.id,status:'awaiting_contact_verification'});
+   return res.status(503).json({error:'IPS could not confirm sending your verification email. Your enquiry cannot be activated without email verification. Please retry.'});
+  }
+  if(retry)await db.quotes.updateOne({id:prior.id,intakeEmailLease:lease},
+   {$set:{intakeEmailAccepted:true},$unset:{intakeEmailLease:'',intakeEmailLeaseUntil:''}});
+  res.status(202).json({success:true,reference:prior.id,confirmationRequired:true});
  }));
  app.post('/api/academic/guest-confirm',wrap(async(req,res)=>{
   if(await throttle.limited(req,'academic-guest-confirm',12))return res.status(429).json({error:'Too many confirmation attempts.'});

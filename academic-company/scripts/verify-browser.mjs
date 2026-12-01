@@ -175,8 +175,33 @@ try{
    'Please review my independently authored methodology section for clarity and reference-format consistency.');
   await publicPage.locator('input[name=privacyConsent]').check();
   await publicPage.locator('input[name=integrityAcknowledged]').check();
+  // Deliver the first real request to MongoDB, then simulate losing the browser
+  // response. This is not a mocked business result: the server actually writes
+  // and sends the synthetic verification message before the connection fails.
+  const endpoint='**/api/academic/guest-quote';
+  let firstRequestId='',firstReference='';
+  const loseResponse=async route=>{
+   firstRequestId=route.request().postDataJSON().requestId;
+   const response=await route.fetch();
+   assert.equal(response.status(),202);
+   firstReference=(await response.json()).reference;
+   await route.abort('failed');
+  };
+  await publicPage.route(endpoint,loseResponse,{times:1});
   await publicPage.locator('form[data-form=guest-quote]').getByRole('button',{name:'Send request'}).click();
+  await publicPage.locator('[data-intake-error]').waitFor();
+  assert.ok(firstRequestId&&firstReference);
+  assert.equal(await publicPage.locator('input[name=email]').inputValue(),guestMail);
+  assert.equal(await publicPage.locator('textarea[name=requirements]').inputValue(),
+   'Please review my independently authored methodology section for clarity and reference-format consistency.');
+  const retryRequest=publicPage.waitForRequest(r=>r.url().endsWith('/api/academic/guest-quote')&&r.method()==='POST');
+  await publicPage.locator('form[data-form=guest-quote]').getByRole('button',{name:'Send request'}).click();
+  assert.equal((await retryRequest).postDataJSON().requestId,firstRequestId);
   await publicPage.getByText('needs email confirmation',{exact:false}).waitFor();
+  assert.ok((await publicPage.locator('body').innerText()).includes(firstReference));
+  assert.equal(await mongo.db.collection('academic_quotations').countDocuments({contactEmail:guestMail}),1);
+  assert.equal(await mongo.db.collection('academic_evaluation_mail').countDocuments({
+   to:guestMail,subject:'Confirm your confidential IPS Academic Services quotation request'}),1);
   const verification=await mongo.db.collection('academic_evaluation_mail').findOne({
    to:guestMail,subject:'Confirm your confidential IPS Academic Services quotation request'});
   assert.ok(verification?.text);
