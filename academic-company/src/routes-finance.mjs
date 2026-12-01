@@ -13,13 +13,24 @@ const eligibleWork=new Set(['specialist_assigned','qa_pending','correction_reque
 export async function ensureBillingRecord(db,p,now,uid){
  if(!p?.id||!p?.quoteId||!p?.studentId||!Number.isSafeInteger(p.priceMinor)||
   p.priceMinor<1||p.currency!=='PLN')throw Error('Accepted scoped quotation is required for billing preparation.');
- await db.billing.updateOne({commissionId:p.id},{$setOnInsert:{
+ const cancelled=p.status==='cancelled'&&p.paymentStatus==='not_collected';
+ try{await db.billing.updateOne({commissionId:p.id},{$setOnInsert:{
   id:uid('IPS-B'),commissionId:p.id,quoteId:p.quoteId,studentId:p.studentId,
   amountMinor:p.priceMinor,currency:p.currency,
-  state:'payment_provider_pending',paymentStatus:'not_collected',
+  state:cancelled?'cancelled_before_payment':'payment_provider_pending',paymentStatus:'not_collected',
   receiptIssued:false,invoiceNumber:null,createdAt:now(),updatedAt:now()
- }},{upsert:true});
- return db.billing.findOne({commissionId:p.id});
+ }},{upsert:true})}catch(err){if(err?.code!==11000)throw err}
+ let bill=await db.billing.findOne({commissionId:p.id});
+ if(!bill||bill.quoteId!==p.quoteId||bill.studentId!==p.studentId||
+  bill.amountMinor!==p.priceMinor||bill.currency!==p.currency)
+  throw Error('Preserved billing preparation disagrees with the accepted academic commission.');
+ if(cancelled&&bill.state!=='cancelled_before_payment'){
+  await db.billing.updateOne({commissionId:p.id,paymentStatus:'not_collected'},
+   {$set:{state:'cancelled_before_payment',updatedAt:now()}});
+  bill=await db.billing.findOne({commissionId:p.id});
+  if(bill?.state!=='cancelled_before_payment')throw Error('Unpaid cancellation cannot overwrite a settled billing record.');
+ }
+ return bill;
 }
 export function registerFinanceRoutes(ctx){
  const {app,db,authorize,wrap,audit,now,uid,notify,rootEmail,config}=ctx;

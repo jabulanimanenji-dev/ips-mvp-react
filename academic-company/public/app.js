@@ -36,6 +36,7 @@ const date=d=>d?new Date(d).toLocaleDateString(undefined,{year:'numeric',month:'
 const price=c=>Number.isInteger(c)?(c/100).toLocaleString('en-PL',{style:'currency',currency:'PLN'}):'Reviewed quote pending';
 const short=t=>String(t||'').length>150?String(t).slice(0,150)+'…':String(t||'');
 const b=(label,action,id='',klass='')=>'<button type="button" data-action="'+e(action)+'" data-id="'+e(id)+'" class="'+e(klass)+'">'+e(label)+'</button>';
+const quoteDecisionButton=(label,action,q,klass='')=>'<button type="button" data-action="'+e(action)+'" data-id="'+e(q.id)+'" data-offer-version="'+e(q.offerVersion??1)+'" class="'+e(klass)+'">'+e(label)+'</button>';
 const buttonRoute=(label,route,klass='')=>'<button type="button" data-nav="'+e(route)+'" class="'+e(klass)+'">'+e(label)+'</button>';
 const field=(label,name,type='text',placeholder='',required=true,help='')=>'<label class="field">'+e(label)+(help?'<small>'+e(help)+'</small>':'')+'<input name="'+e(name)+'" type="'+e(type)+'" placeholder="'+e(placeholder)+'"'+(required?' required':'')+'></label>';
 const textarea=(label,name,placeholder='',required=true)=>'<label class="field full">'+e(label)+'<textarea name="'+e(name)+'" placeholder="'+e(placeholder)+'"'+(required?' required':'')+'></textarea></label>';
@@ -618,7 +619,7 @@ async function loadTab(activeEpoch){
     d.quotes.length?'<div class="small-list">'+d.quotes.map(q=>
      record(q.subject+' · '+q.serviceName,q.requirements,q.id,q.status,
       (a.role==='student'&&q.status==='offered'&&canSimulate?
-       b('Accept quotation','quote-accept',q.id,'primary')+b('Decline','quote-decline',q.id):
+       b('Review written quotation','quote-detail',q.id,'primary'):
        b(q.status==='received'&&['root','manager'].includes(a.role)?
           'Review enquiry':q.status==='scoped'&&['root','manager'].includes(a.role)?
           'Prepare quotation':'Open enquiry',
@@ -1044,8 +1045,8 @@ async function quoteDetail(q,a){
     textarea('Revised requirements (optional)','requirements','Replace the original brief if its scope changed',false),
     'Resubmit for academic scope review')):'';
  const decisionActions=a.role==='student'&&q.status==='offered'&&(!state.rootLens||state.isEvaluation)?
-  '<div class="case-actions">'+b('Accept quotation','quote-accept',q.id,'primary')+
-   b('Decline quotation','quote-decline',q.id)+'</div>':'';
+  '<div class="case-actions">'+quoteDecisionButton('Accept quotation','quote-accept',q,'primary')+
+   quoteDecisionButton('Decline quotation','quote-decline',q)+'</div>':'';
  const adminActions=authorizedQuoteManager&&q.status==='received'?
   panel('Review academic scope','',
    form('scope',options('Decision','decision',[['approved','Approve appropriate support'],
@@ -1101,6 +1102,7 @@ async function quoteDetail(q,a){
    '<div class="case-flow"><span>'+e(q.academicLevel)+'</span><span>'+e(q.serviceName)+'</span>'+
    stat(q.status)+'</div><p><strong>Deadline:</strong> '+e(q.deadline||'To be agreed')+'</p>'+
    (q.offerVersion?'<p><strong>Quotation version:</strong> '+e(q.offerVersion)+'</p>':'')+
+   (q.status==='accepted'&&q.commissionProjectionPending?'<p class="next-action">Your acceptance is recorded. IPS is preparing the academic commission; no payment has been collected.</p>':'')+
    (q.expires?'<p><strong>Offer valid until (UTC):</strong> '+e(q.expires)+'</p>':'')+
    (q.scopeNote?'<p><strong>Reviewed scope:</strong> '+e(q.scopeNote)+'</p>':'')+
    (q.deliverables?'<p><strong>Deliverables:</strong> '+e(q.deliverables)+'</p>':'')+
@@ -1930,7 +1932,9 @@ if(act==='service'){remember();state.service=id;state.page='service';serviceDeta
   }
   else if(['quote-accept','quote-decline'].includes(act)){
    const decision=act==='quote-accept'?'accept':'decline';
-   const r=await api('/academic/quotes/'+encodeURIComponent(id)+'/decision',{method:'POST',body:{decision}});
+   const offerVersion=Number(action.dataset.offerVersion);
+   if(!Number.isSafeInteger(offerVersion)||offerVersion<1)throw Error('Open the written quotation before deciding.');
+   const r=await api('/academic/quotes/'+encodeURIComponent(id)+'/decision',{method:'POST',body:{decision,offerVersion}});
    state.message=decision==='accept'?'Your quotation is accepted. IPS will tell you when verified payment commissioning becomes available.':'Your quotation has been declined.';}
   else if(act==='external-qa'){
    const [commissionId,fileId]=id.split('::');

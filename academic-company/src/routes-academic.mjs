@@ -4,7 +4,7 @@ import express from 'express';
 import {PRIVACY_NOTICE_VERSION,ACADEMIC_INTEGRITY_VERSION,email,validEmail,validUsername,publicDocument,normalizeFilename,strongToken,validToken} from './security.mjs';
 import {SERVICES,SERVICE_MAP,ACADEMIC_LEVELS,academicIntegrityNotice} from './catalogue.mjs';
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
-import {ensureBillingRecord} from './routes-finance.mjs';
+import {reviewedVersion,quoteDecisionPlan,sameQuoteDecision,ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commission.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
 import {qualityTransition,clientDecisionTransition,studentDocumentVisible,exactField} from './case-lifecycle.mjs';
 
@@ -16,6 +16,7 @@ export function registerAcademicRoutes(ctx){
   delete x.ownershipHistory;delete x.assignedBy;delete x.ownerAssignedAt;
   delete x.intakeRetryKey;delete x.intakeRetryPayload;delete x.intakeEmailAccepted;
   delete x.intakeEmailLease;delete x.intakeEmailLeaseUntil;
+  if(x.status==='offered')x.offerVersion=reviewedVersion(q);
   return x;
  };
  const commissionView=(p,a)=>{
@@ -504,47 +505,25 @@ export function registerAcademicRoutes(ctx){
  }));
  app.post('/api/academic/quotes/:id/decision',wrap(async(req,res)=>{
   if(!authorize(req,res,['student']))return;
-  const decision=String(req.body?.decision||'');
-  if(!['accept','decline'].includes(decision))return res.status(400).json({error:'Choose accept or decline.'});
-  const q=await db.quotes.findOneAndUpdate({id:req.params.id,studentId:req.actor.id,
-   status:'offered',
-   $or:[{expires:{$gte:utcDate()}},{expires:''},{expires:{$exists:false}}]
-  },{$set:{status:decision==='accept'?'accepted':'declined',clientDecisionAt:now(),
-   updatedAt:now(),
-   ...(req.rootOperatorId?{rootEvaluationDecision:true,decisionActorId:req.rootOperatorId}:{} )}},
-   {returnDocument:'after'});
-  if(!q)return res.status(409).json({error:'Only a valid, unexpired reviewed quotation can be accepted or declined. Request a revised offer from IPS.'});
-  if(decision==='accept')
-   await db.quotes.updateOne({id:q.id,status:'accepted'},
-    {$set:{acceptedOfferVersion:q.offerVersion||1}});
-  await audit(req.actor,'academic_quote_'+decision,q.id);
-  if(decision==='decline')return res.json({success:true,quote:quoteView(q)});
-  const owner=await db.accounts.findOne({id:q.assignedTo||''},
-   {projection:{id:1,role:1,managerId:1}});
-  const coordManagerId=owner?.role==='staff'?owner.managerId:
-   owner?.role==='manager'?owner.id:'';
-  const project={id:uid('IPS-A'),quoteId:q.id,studentId:q.studentId,specialistId:'',
-   serviceId:q.serviceId,serviceName:q.serviceName,academicLevel:q.academicLevel,
-   subject:q.subject,requirements:q.requirements,deliverables:q.deliverables,
-   deadline:q.deadline,priceMinor:q.priceMinor,currency:q.currency,
-   status:'awaiting_payment_integration',paymentStatus:'not_collected',
-   milestones:[{name:'Academic scope and quotation',status:'complete',at:now()},
-    {name:'Commission/payment verification',status:'blocked',at:now()},
-    {name:'Specialist assignment',status:'pending',at:now()},
-    {name:'Academic quality assurance',status:'pending',at:now()},
-    {name:'Secure final delivery',status:'pending',at:now()}],
-   revisionCount:0,revisionAllowance:q.revisionAllowance??1,
-   coordinatorId:q.assignedTo||rootEmail,coordinatorManagerId:coordManagerId||'',
-   deliveryOwnerId:'',deliveryManagerId:'',qaOwnerId:'',qaManagerId:'',
-   assignedBy:'',qaReviewer:'',createdAt:now(),updatedAt:now()};
-  try{await db.projects.insertOne(project)}
-  catch(e){if(e.code===11000){const existing=await db.projects.findOne({quoteId:q.id});
-    if(existing)await ensureBillingRecord(db,existing,now,uid);
-    return res.json({success:true,commission:commissionView(existing),paymentsEnabled:false})}throw e}
-  await ensureBillingRecord(db,project,now,uid);
-  await notify(rootEmail,'Accepted academic quotation '+q.id+' awaits commissioned payment capability','finance');
-  res.json({success:true,commission:commissionView(project),paymentsEnabled:false});
+  const decision=String(req.body?.decision||''),version=req.body?.offerVersion;
+  if(!['accept','decline'].includes(decision)||!Number.isSafeInteger(version)||version<1)
+   return res.status(400).json({error:'Open the written quotation and decide on its displayed version.'});
+  const current=await db.quotes.findOne({id:req.params.id,studentId:req.actor.id});
+  const plan=quoteDecisionPlan(current,req.actor,decision,version,now(),req.rootOperatorId);
+  let q=plan?await db.quotes.findOneAndUpdate(plan.filter,plan.update,{returnDocument:'after'}):null;
+  const won=!!q;
+  if(!q){
+   const latest=await db.quotes.findOne({id:req.params.id,studentId:req.actor.id});
+   if(!sameQuoteDecision(latest,req.actor,decision,version))
+    return res.status(409).json({error:'This quotation is expired, changed or no longer available. Review its current written terms before deciding.'});
+   q=latest;
+  }
+  if(won)await audit(req.actor,'academic_quote_'+decision,q.id,{offerVersion:version});
+  if(decision==='decline')return res.json({success:true,quote:quoteView(q),duplicate:!won});
+  const project=await ensureAcceptedCommission(ctx,q);
+  res.json({success:true,commission:commissionView(project,req.actor),duplicate:!won,paymentsEnabled:false});
  }));
+
  // Students may withdraw an uncommissioned, unpaid service rather than waiting
  // indefinitely for a payment provider that IPS has not activated.
  app.post('/api/academic/commissions/:id/withdraw',wrap(async(req,res)=>{
@@ -552,18 +531,20 @@ export function registerAcademicRoutes(ctx){
   const reason=String(req.body?.reason||'').trim();
   if(reason.length<12||reason.length>1000)
    return res.status(400).json({error:'Explain briefly why you are withdrawing this unpaid academic commission.'});
-  const p=await db.projects.findOneAndUpdate({id:req.params.id,
+  let p=await db.projects.findOneAndUpdate({id:req.params.id,
    studentId:req.actor.id,status:'awaiting_payment_integration',paymentStatus:'not_collected'},
    {$set:{status:'cancelled',cancelledAt:now(),cancelledBy:req.actor.id,
-    cancelReason:reason,updatedAt:now()}},{returnDocument:'after'});
+    cancelReason:reason,withdrawalProjectionPending:true,updatedAt:now()}},{returnDocument:'after'});
+  const won=!!p;
+  if(!p)p=await db.projects.findOne({id:req.params.id,studentId:req.actor.id,status:'cancelled',
+   paymentStatus:'not_collected',cancelledBy:req.actor.id,cancelReason:reason});
   if(!p)return res.status(409).json({error:'Only your unpaid, not-yet-started commission can be withdrawn here.'});
-  await db.quotes.updateOne({id:p.quoteId,status:'accepted'},{$set:{status:'withdrawn',
-   withdrawalAt:now(),withdrawalReason:reason,updatedAt:now()}});
-  await db.billing.updateOne({commissionId:p.id,paymentStatus:'not_collected'},
-   {$set:{state:'cancelled_before_payment',updatedAt:now()}});
-  await notify(rootEmail,'Student withdrew unpaid academic commission '+p.id,'intake');
-  await audit(req.actor,'academic_unpaid_commission_withdrawn',p.id);
-  res.json({success:true,commission:commissionView(p),refundRequired:false});
+  await reconcileUnpaidWithdrawal(ctx,p);
+  if(won){
+   await audit(req.actor,'academic_unpaid_commission_withdrawn',p.id);
+   await notify(rootEmail,'Student withdrew unpaid academic commission '+p.id,'intake');
+  }
+  res.json({success:true,commission:commissionView(p,req.actor),duplicate:!won,refundRequired:false});
  }));
  const listAllowed=a=>a.role==='root'||a.role==='student'||a.role==='specialist'
   ||(['manager','staff'].includes(a.role)&&['client_relations','academic_delivery','quality_assurance'].includes(a.department));

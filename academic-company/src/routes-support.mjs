@@ -3,6 +3,7 @@ import {publicDocument} from './security.mjs';
 import {reconcileResendDelivery} from './routes-resend-webhook.mjs';
 import {caseFilter} from './case-access.mjs';
 import {withdrawPendingOffer} from './specialist-continuity.mjs';
+import {ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commission.mjs';
 export function registerSupportRoutes(ctx){
  const {app,db,rootEmail,notify,audit,authorize,department,wrap,now,uid}=ctx;
  const canSee=(a,t)=>a&&(a.role==='root'||a.id===t.ownerId||
@@ -351,6 +352,18 @@ export function beginCompanyAutomation(ctx){
  const tick=async()=>{
   if(busy)return;busy=true;
   try{
+   // A recorded decision survives loss of a web response or a restart between
+   // the quote, commission and billing writes. Recovery never invents consent.
+   for(const q of await db.quotes.find({status:'accepted',commissionProjectionPending:true})
+    .sort({clientDecisionAt:1}).limit(100).toArray()){
+    try{await ensureAcceptedCommission(ctx,q)}
+    catch{await escalate('commission_projection_error',q.id,'Recorded academic acceptance '+q.id+' requires commission reconciliation.')}
+   }
+   for(const p of await db.projects.find({status:'cancelled',paymentStatus:'not_collected',withdrawalProjectionPending:true})
+    .sort({cancelledAt:1}).limit(100).toArray()){
+    try{await reconcileUnpaidWithdrawal(ctx,p)}
+    catch{await escalate('withdrawal_projection_error',p.id,'Recorded unpaid withdrawal '+p.id+' requires billing reconciliation.')}
+   }
    const cutoff=new Date(Date.now()-10*60000);
    for(const q of await db.quotes.find({status:'received',createdAt:{$lt:cutoff}}).limit(100).toArray())
     await escalate('intake_escalation',q.id,'Academic enquiry has been waiting for review: '+q.id);

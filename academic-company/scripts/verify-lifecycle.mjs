@@ -693,7 +693,7 @@ try{
    terms:'The recorded scope and fee expire on the stated UTC calendar date.'}));
   const yesterday=new Date(Date.now()-2*86400000).toISOString().slice(0,10);
   await db.collection('academic_quotations').updateOne({id:q.id},{$set:{expires:yesterday}});
-  await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept'}),409);
+  await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept',offerVersion:1}),409);
   let expired;
   for(let i=0;i<24;i++){
    expired=await db.collection('academic_quotations').findOne({id:q.id});
@@ -707,10 +707,23 @@ try{
    reason:'Original quotation expired before the Student gave a decision.'}));
   assert.equal(reopened.data.quote.status,'offered');
   assert.equal(reopened.data.quote.offerVersion,2);
-  const accepted=await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept'}));
+  await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept',offerVersion:1}),409);
+  await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept'}),400);
+  const accepted=await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept',offerVersion:2}));
   assert.equal(accepted.data.commission.paymentStatus,'not_collected');
   const saved=await db.collection('academic_quotations').findOne({id:q.id});
   assert.equal(saved.acceptedOfferVersion,2);
+  const projected=accepted.data.commission;
+  assert.equal(projected.acceptedOfferVersion,2);
+  // Model a worker interruption after the commission write but before billing.
+  await db.collection('academic_billing_records').deleteOne({commissionId:projected.id});
+  await db.collection('academic_quotations').updateOne({id:q.id},{$set:{commissionProjectionPending:true}});
+  const retries=await Promise.all(Array.from({length:3},()=>call('/academic/quotes/'+q.id+'/decision',
+   withAuth(studentCookie,{decision:'accept',offerVersion:2}))));
+  assert.ok(retries.every(x=>x.data.commission.id===projected.id&&x.data.duplicate===true));
+  assert.equal(await db.collection('academic_commissions').countDocuments({quoteId:q.id}),1);
+  assert.equal(await db.collection('academic_billing_records').countDocuments({commissionId:projected.id}),1);
+  assert.equal(await db.collection('academic_audit_events').countDocuments({ref:q.id,action:'academic_quote_accept'}),1);
  });
  await assertCheck('Approaching quote expiry creates exactly one timely private reminder',async()=>{
   const q=(await call('/academic/quotes',withAuth(studentCookie,brief('academic-editing')),201)).data.quote;
@@ -738,7 +751,7 @@ try{
    message:{$regex:q.id}}),one);
  });
  await assertCheck('Student accepts actual reviewed quotation; production payment remains blocked',async()=>{
-  const r=await call('/academic/quotes/'+quoteId+'/decision',withAuth(studentCookie,{decision:'accept'}));
+  const r=await call('/academic/quotes/'+quoteId+'/decision',withAuth(studentCookie,{decision:'accept',offerVersion:1}));
   commissionId=r.data.commission.id;assert.equal(r.data.commission.status,'awaiting_payment_integration');
   assert.equal(r.data.commission.paymentStatus,'not_collected');
   const specialist=(await db.collection('academic_accounts').findOne({email:specialistMail}));
@@ -754,7 +767,7 @@ try{
    priceMinor:35000,deliverables:'One supervised feedback round on student-authored research.',
    terms:'One revision within seven days; no authorship or final grades guaranteed.'}));
   const accepted=await call('/academic/quotes/'+original.id+'/decision',
-   withAuth(studentCookie,{decision:'accept'}));
+   withAuth(studentCookie,{decision:'accept',offerVersion:1}));
   const work=accepted.data.commission;
   assert.equal(work.coordinatorId,scoped.assignedTo);
   assert.equal(work.status,'awaiting_payment_integration');
@@ -770,6 +783,10 @@ try{
   assert.equal(cancelled.paymentStatus,'not_collected');
   assert.equal(bill.state,'cancelled_before_payment');
   assert.equal((await db.collection('academic_quotations').findOne({id:original.id})).status,'withdrawn');
+  const replay=await call('/academic/commissions/'+work.id+'/withdraw',withAuth(studentCookie,{
+   reason:'This service is no longer needed before commissioning.'}));
+  assert.equal(replay.data.duplicate,true);
+  assert.equal(await db.collection('academic_billing_records').countDocuments({commissionId:work.id}),1);
   assert.ok(await db.collection('academic_audit_events').findOne({
    action:'academic_unpaid_commission_withdrawn',ref:work.id}));
  });
@@ -874,7 +891,7 @@ try{
   await call('/academic/quotes/'+q.id+'/offer',withAuth(rootCookie,{
    priceMinor:21000,deliverables:'Editorial notes and verified citations for a student-owned manuscript.',
    terms:'Academic editing is limited to student-authored materials and requires independent review.'}));
-  const r=await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept'}));
+  const r=await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept',offerVersion:1}));
   secondCommissionId=r.data.commission.id;
   await call('/evaluation/confirm-synthetic-payment/'+secondCommissionId,withAuth(rootCookie,{}));
   await call('/academic/commissions/'+secondCommissionId+'/assign',
@@ -1134,7 +1151,7 @@ try{
   await call('/academic/quotes/'+q.id+'/offer',withAuth(rootCookie,{
    priceMinor:17000,deliverables:'Editorial review on existing student-authored nursing research.',
    terms:'No ghostwriting. One editorial review and one revision allowed for the fictional IPS case.'}));
-  const dec=await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept'}));
+  const dec=await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept',offerVersion:1}));
   const job=dec.data.commission;
   await call('/operations/'+job.id+'/takeover',withAuth(rootCookie,{reason:'Unavailable Specialist; Root needs to source this approved academic review.'}),409);
   await call('/evaluation/confirm-synthetic-payment/'+job.id,withAuth(rootCookie,{}));
@@ -1243,7 +1260,7 @@ try{
   await call('/academic/quotes/'+q.id+'/offer',withAuth(rootCookie,{
    priceMinor:29000,deliverables:'Independent professional written commentary on author-owned academic material.',
    terms:'Academic integrity, confidential document handling and an accountable Root review are mandatory.'}));
-  const accepted=await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept'}));
+  const accepted=await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept',offerVersion:1}));
   const jobId=accepted.data.commission.id;
   await call('/evaluation/confirm-synthetic-payment/'+jobId,withAuth(rootCookie,{}));
   await call('/operations/'+jobId+'/takeover',withAuth(rootCookie,{

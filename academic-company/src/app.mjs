@@ -105,6 +105,10 @@ await Promise.all([
  db.accounts.createIndex({usernameKey:1},{unique:true,partialFilterExpression:{usernameKey:{$type:'string'}}}),
  db.quotes.createIndex({studentId:1,createdAt:-1}),
  db.quotes.createIndex({contactEmail:1}),
+ db.quotes.createIndex({status:1,commissionProjectionPending:1,clientDecisionAt:1}),
+ db.projects.createIndex({status:1,withdrawalProjectionPending:1,cancelledAt:1}),
+ db.projects.createIndex({status:1,'assignmentOffer.specialistId':1}),
+ db.accounts.createIndex({id:1}),
  db.quotes.createIndex({intakeRetryKey:1},{unique:true,partialFilterExpression:{intakeRetryKey:{$type:'string'}}}),
  db.projects.createIndex({studentId:1,createdAt:-1}),
  db.projects.createIndex({specialistId:1}),
@@ -141,6 +145,14 @@ await Promise.all([
  db.billingDisputes.createIndex({studentId:1,openedAt:-1}),
  db.rateLimits.createIndex({expiresAt:1},{expireAfterSeconds:0})
 ]);
+// Resume historical genuine decisions from the older non-atomic route once.
+// Fictional seeded examples without a client decision timestamp are excluded.
+await db.quotes.updateMany({status:'accepted',scopeDecision:'approved',
+ clientDecisionAt:{$type:'date'},commissionProjectionPending:{$exists:false}},
+ {$set:{commissionProjectionPending:true}});
+await db.projects.updateMany({status:'cancelled',paymentStatus:'not_collected',
+ cancelledAt:{$type:'date'},withdrawalProjectionPending:{$exists:false}},
+ {$set:{withdrawalProjectionPending:true}});
 throttle.attach(db.rateLimits,{production:config.prod,secret:env.SESSION_SECRET});
 const rootEmail=email(env.ROOT_EMAIL);
 // The immutable Root identity is intentionally not a user-directory account.

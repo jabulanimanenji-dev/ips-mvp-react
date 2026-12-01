@@ -36,8 +36,9 @@ export function createTourStages(c) {
   await c.quote('offered');
  }),
  stage('Student accepts; real payment remains unavailable','Student',async()=>{
-  await c.go('student');await c.tab('quotes');
-  await c.record(c.quoteId,'quote-accept');await c.quote('accepted');
+  await c.go('student');await c.openQuote();
+  await c.wait(()=>document.querySelector('.case-summary')?.textContent.includes('Quotation version:'));
+  await c.click('button[data-action="quote-accept"][data-id="'+c.quoteId+'"]');await c.quote('accepted');
   const p=await c.wait(async()=>{
    const list=await c.api('/academic/commissions');
    return list.commissions.find(x=>x.quoteId===c.quoteId&&
