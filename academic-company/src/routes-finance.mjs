@@ -1,6 +1,8 @@
 // IPS Academic Services — truthful non-settlement billing and work accounting.
 // No endpoint in this module can create a paid invoice, a receipt, a refund,
 // a settled transaction, or an executed Specialist payout.
+import {exactField} from './case-lifecycle.mjs';
+import {financeVersion,financeResponseFilter} from './department-handoff.mjs';
 export const billingView=b=>({id:b.id,commissionId:b.commissionId,quoteId:b.quoteId,
  studentId:b.studentId,currency:b.currency,amountMinor:b.amountMinor,
  state:b.state,paymentStatus:'not_collected',receiptIssued:false,
@@ -47,7 +49,7 @@ export function registerFinanceRoutes(ctx){
  };
  const summary=c=>({commissionId:c.commissionId,specialistId:c.specialistId,
   proposedFeeMinor:c.proposedFeeMinor,currency:c.currency,status:c.status,
-  proposedBy:c.proposedBy,acceptedAt:c.acceptedAt||null,updatedAt:c.updatedAt});
+  proposedBy:c.proposedBy,reason:c.reason||'',proposalVersion:financeVersion(c),acceptedAt:c.acceptedAt||null,updatedAt:c.updatedAt});
  const disputeView=d=>({id:d.id,commissionId:d.commissionId,studentId:d.studentId,
   status:d.status,reason:d.reason,assignedTo:d.assignedTo||'',decisionNote:d.decisionNote||'',
   openedAt:d.openedAt,updatedAt:d.updatedAt});
@@ -110,7 +112,10 @@ export function registerFinanceRoutes(ctx){
    if(err?.code!==11000)throw err;
    const existing=await db.workLogs.findOne({specialistId:req.actor.id,requestId});
    if(!existing)return res.status(409).json({error:'A different IPS work log already uses that request identifier.'});
-   return res.status(200).json({log:workView(existing),duplicate:true});
+   if(existing.commissionId!==item.commissionId||existing.minutes!==item.minutes||
+    existing.workDate!==item.workDate||existing.summary!==item.summary)
+    return res.status(409).json({error:'This request identifier already records different work. Do not silently overwrite it.'});
+   return res.status(200).json({log:workView(existing),duplicate:true,payoutsEnabled:false});
   }
   await audit(req.actor,'specialist_time_record_submitted',item.id,
    {commissionId:p.id,minutes});
@@ -129,6 +134,11 @@ export function registerFinanceRoutes(ctx){
   await audit(req.actor,'specialist_time_record_'+decision,log.id,{commissionId:log.commissionId});
   await notify(log.specialistId,'IPS reviewed your academic work record '+log.id,'finance');
   res.json({log:workView(log),payoutExecuted:false});
+ }));
+ app.get('/api/finance/my-compensation',wrap(async(req,res)=>{
+  if(!authorize(req,res,['specialist']))return;
+  const rows=await db.compensation.find({specialistId:req.actor.id}).sort({updatedAt:-1}).limit(150).toArray();
+  res.json({proposals:rows.map(summary),payoutsEnabled:false});
  }));
  app.get('/api/finance/compensation/:commissionId',wrap(async(req,res)=>{
   if(!authorize(req,res,['specialist','root','manager','staff']))return;
@@ -151,19 +161,24 @@ export function registerFinanceRoutes(ctx){
    reason.length<15||reason.length>700)
    return res.status(400).json({error:'Propose a documented positive Specialist fee that does not exceed the quoted client amount.'});
   const existing=await db.compensation.findOne({commissionId:p.id});
-  if(existing&&['accepted','declined'].includes(existing.status))
+  if(existing&&existing.status!=='proposed')
    return res.status(409).json({error:'Previously agreed or declined Specialist terms cannot be silently replaced.'});
   const at=now();
   let item;
-  try{item=await db.compensation.findOneAndUpdate({commissionId:p.id,
-   status:{$nin:['accepted','declined']}},{$set:{
-   specialistId:p.specialistId,proposedFeeMinor:amount,currency:p.currency,
-   status:'proposed',reason,proposedBy:req.actor.id,updatedAt:at},
-   $setOnInsert:{id:uid('IPS-COMP'),commissionId:p.id,createdAt:at}},
-   {upsert:true,returnDocument:'after'});}
+  const version=existing?financeVersion(existing)+1:1;
+  if(existing&&existing.specialistId!==p.specialistId)return res.status(409).json({error:'Historical Specialist terms require separate Finance review; they cannot be replaced.'});
+  const filter={commissionId:p.id,...(existing?{status:'proposed',specialistId:p.specialistId,
+   proposalVersion:exactField(existing,'proposalVersion')}:{status:{$exists:false}})};
+  const update={$set:{specialistId:p.specialistId,proposedFeeMinor:amount,currency:p.currency,
+   status:'proposed',reason,proposedBy:req.actor.id,proposalVersion:version,updatedAt:at},
+   $setOnInsert:{id:uid('IPS-COMP'),commissionId:p.id,createdAt:at},
+   ...(existing?{$push:{proposalHistory:{version:financeVersion(existing),feeMinor:existing.proposedFeeMinor,
+    terms:existing.reason,proposedBy:existing.proposedBy,at:existing.updatedAt}}}:{})};
+  try{item=await db.compensation.findOneAndUpdate(filter,update,{upsert:!existing,returnDocument:'after'});}
   catch(err){if(err?.code===11000)return res.status(409).json({
     error:'Another IPS Finance manager changed these compensation terms. Reload before deciding.'});throw err}
-  await audit(req.actor,'specialist_compensation_proposed',p.id,{feeMinor:amount});
+  if(!item)return res.status(409).json({error:'Another Finance decision changed the proposal. Review the current terms.'});
+  await audit(req.actor,'specialist_compensation_proposed',p.id,{feeMinor:amount,version});
   await notify(p.specialistId,'An IPS Specialist compensation proposal awaits your acknowledgement for '+p.id,'finance');
   res.json({proposal:summary(item),payoutExecuted:false});
  }));
@@ -172,12 +187,16 @@ export function registerFinanceRoutes(ctx){
   const decision=String(req.body?.decision||'');
   if(!['accept','decline'].includes(decision))
    return res.status(400).json({error:'Choose accept or decline for the proposed Specialist terms.'});
-  const proposal=await db.compensation.findOneAndUpdate({
-   commissionId:req.params.commissionId,specialistId:req.actor.id,status:'proposed'},
-   {$set:{status:decision==='accept'?'accepted':'declined',
-    respondedAt:now(),updatedAt:now()}},{returnDocument:'after'});
+  const version=req.body?.proposalVersion;
+  if(!Number.isSafeInteger(version)||version<1)return res.status(400).json({error:'Review the exact written fee proposal before deciding.'});
+  const current=await db.compensation.findOne({commissionId:req.params.commissionId,specialistId:req.actor.id});
+  const filter=financeResponseFilter(current,req.actor,version);
+  if(!filter)return res.status(409).json({error:'The written fee proposal has changed or is no longer pending.'});
+  const at=now(),proposal=await db.compensation.findOneAndUpdate(filter,
+   {$set:{status:decision==='accept'?'accepted':'declined',decisionProposalVersion:version,respondedAt:at,updatedAt:at,
+    ...(decision==='accept'?{acceptedAt:at}:{})}},{returnDocument:'after'});
   if(!proposal)return res.status(409).json({error:'No pending compensation proposal exists for your assignment.'});
-  await audit(req.actor,'specialist_compensation_'+decision,proposal.commissionId);
+  await audit(req.actor,'specialist_compensation_'+decision,proposal.commissionId,{version});
   await notify(rootEmail,'Specialist reviewed an IPS compensation proposal for '+proposal.commissionId,'finance');
   res.json({proposal:summary(proposal),payoutExecuted:false});
  }));

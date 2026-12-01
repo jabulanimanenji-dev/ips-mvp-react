@@ -847,6 +847,7 @@ try{
   const logId=created.data.log.id;
   const repeated=await call('/finance/work-logs',withAuth(specialistCookie,payload));
   assert.equal(repeated.data.duplicate,true);
+  await call('/finance/work-logs',withAuth(specialistCookie,{...payload,minutes:payload.minutes+5}),409);
   assert.equal(await db.collection('academic_specialist_work_logs').countDocuments({
    specialistId:(await db.collection('academic_accounts').findOne({email:specialistMail})).id,
    requestId:payload.requestId}),1);
@@ -872,8 +873,16 @@ try{
   assert.equal(visible.data.proposal.status,'proposed');
   await call('/finance/compensation/'+commissionId+'/respond',withAuth(studentCookie,{
    decision:'accept'}),403);
+  const revised=await call('/finance/compensation/'+commissionId+'/propose',withAuth(rootCookie,{
+   feeMinor:Math.max(1,Math.floor(p.priceMinor/3)),reason:'Revised written Specialist fee proposal requires separate explicit consent.'}));
+  assert.equal(revised.data.proposal.proposalVersion,2);
+  await call('/finance/compensation/'+commissionId+'/respond',withAuth(specialistCookie,{decision:'accept',proposalVersion:1}),409);
+  await call('/finance/compensation/'+commissionId+'/respond',withAuth(specialistCookie,{decision:'accept'}),400);
   const responded=await call('/finance/compensation/'+commissionId+'/respond',
-   withAuth(specialistCookie,{decision:'accept'}));
+   withAuth(specialistCookie,{decision:'accept',proposalVersion:2}));
+  assert.equal(responded.data.proposal.proposedFeeMinor,revised.data.proposal.proposedFeeMinor);
+  assert.ok((await call('/finance/my-compensation',{cookie:specialistCookie})).data.proposals.some(x=>x.commissionId===commissionId&&x.status==='accepted'));
+  await call('/finance/my-compensation',{cookie:studentCookie},403);
   assert.equal(responded.data.proposal.status,'accepted');
   assert.equal(responded.data.payoutExecuted,false);
   await call('/finance/compensation/'+commissionId+'/propose',
@@ -1655,6 +1664,14 @@ try{
   await call('/academic/commissions/'+scopeCase,{cookie:secondStaffCookie},403);
   await call('/academic/commissions/'+scopeCase,{cookie:managerCookie});
   assert.equal((await db.collection('academic_commissions').findOne({id:scopeCase})).coordinatorId,firstManager.id);
+  const coverage=await call('/operations/'+scopeCase+'/coverage',{cookie:rootCookie});
+  assert.ok(coverage.data.choices.some(x=>x.department==='client_relations'&&x.ownerId===firstManager.id));
+  await call('/operations/'+scopeCase+'/handoff',withAuth(secondManagerCookie,{department:'client_relations',assigneeId:secondManager.id,reason:'Former manager must not recover transferred responsibility.'}),403);
+  await call('/operations/'+scopeCase+'/handoff',withAuth(studentCookie,{department:'client_relations',assigneeId:secondStaff.id,reason:'Students cannot manage departmental responsibility.'}),403);
+  const single=await call('/operations/'+scopeCase+'/handoff',withAuth(managerCookie,{department:'client_relations',assigneeId:secondStaff.id,reason:'Restore one specific academic case without altering its business state.'}));
+  assert.equal(single.data.ownerId,secondStaff.id);
+  await call('/academic/commissions/'+scopeCase,{cookie:secondStaffCookie});
+  assert.equal((await db.collection('academic_commissions').findOne({id:scopeCase})).status,'specialist_assigned');
   await db.collection('academic_commissions').deleteOne({id:scopeCase});
   const history=await call('/administration/people/'+secondStaff.id+'/history',{cookie:rootCookie});
   assert.ok(history.data.history.some(x=>x.action==='academic_staff_manager_reassigned'));
@@ -1954,6 +1971,8 @@ try{
   await call('/administration/public-contacts/'+reference,{cookie:staffCookie},403);
   await call('/administration/public-contacts/'+reference+'/claim',
    withAuth(staffCookie,{}),403);
+  await call('/administration/public-contacts/'+reference+'/handoff',withAuth(managerCookie,{assigneeId:'EMP-UNRELATED',reason:'Unrelated department must not transfer a Specialist appeal.'}),403);
+  await call('/administration/public-contacts/'+reference+'/coverage',{cookie:studentCookie},403);
   const own=await call('/administration/public-contacts/'+reference+'/claim',
    withAuth(rootCookie,{}));
   assert.equal(own.data.case.assignedTo,vars.ROOT_EMAIL);

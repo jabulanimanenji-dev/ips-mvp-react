@@ -243,11 +243,11 @@ export function registerSupportRoutes(ctx){
   }
   if(root||dept==='governance'){
    const overdue=await db.notifications.find({accountId:rootEmail,
-    kind:{$in:['communication_failure','intake_escalation','qa_escalation']},read:false})
+    kind:{$in:['communication_failure','intake_escalation','qa_escalation','workforce_coverage_recovered','workforce_reporting_gap','workforce_recovery_error','capacity_recovery_error','assignment_fee_projection_error','commission_projection_error','withdrawal_projection_error']},read:false})
     .sort({createdAt:1}).limit(50).toArray();
    queues.push({department:'governance',name:'Security, recovery and operating exceptions',
     count:await db.notifications.countDocuments({accountId:rootEmail,
-     kind:{$in:['communication_failure','intake_escalation','qa_escalation']},read:false}),
+     kind:{$in:['communication_failure','intake_escalation','qa_escalation','workforce_coverage_recovered','workforce_reporting_gap','workforce_recovery_error','capacity_recovery_error','assignment_fee_projection_error','commission_projection_error','withdrawal_projection_error']},read:false}),
     items:overdue.map(n=>({id:n.id,type:'alert',service:'Governance exception',
      subject:n.message,stage:'unread',createdAt:n.createdAt}))});
   }

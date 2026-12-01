@@ -125,7 +125,7 @@ async function api(endpoint,{method='GET',body,operator=false}={}){
  const assistedRead=method==='GET'&&(
   /^\/operations\/direct-message$/.test(endpoint)||
   /^\/operations\/direct-message\/[^/]+\/thread$/.test(endpoint)||
-  /^\/finance\/(?:my-billing|work-logs|disputes)$/.test(endpoint)||
+  /^\/finance\/(?:my-billing|work-logs|disputes|my-compensation)$/.test(endpoint)||
   /^\/finance\/compensation\/[^/]+$/.test(endpoint));
  const assistedEndpoint=/^\/(academic|support|notifications)(\/|$)/.test(endpoint)||
   /^\/operations\/inbox$/.test(endpoint)||
@@ -581,6 +581,8 @@ async function loadTab(activeEpoch){
   if(state.opened){
    const item=(await api('/administration/public-contacts/'+encodeURIComponent(state.opened))).case;
    const canRespond=a.role==='root'||item.assignedTo===a.id;
+   const contactCoverage=['root','manager'].includes(a.role)&&item.status==='open'?
+    await api('/administration/public-contacts/'+encodeURIComponent(item.id)+'/coverage'):null;
    html=panel('Verified written contact · '+item.id,
     'IPS accepted the request after the sender verified email ownership. Keep correspondence confidential and in writing.',
     '<p><strong>Category:</strong> '+e(item.category.replaceAll('_',' '))+
@@ -592,6 +594,10 @@ async function loadTab(activeEpoch){
      ' · IPS written reply</small><p>'+e(x.message)+'</p></div>').join('')+
     (item.status==='open'&&!item.assignedTo?
      b('Claim this written request','contact-claim',item.id,'primary'):'')+
+    (contactCoverage?.employees.length?'<details class="optional-root-tools"><summary>Transfer this written request</summary>'+
+     form('contact-handoff','<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
+      options('Responsible employee','assigneeId',contactCoverage.employees.map(x=>[x.id,x.name+' · '+x.role]))+
+      textarea('Reason','reason','Document why this correspondence changes owner'),'Transfer responsibility')+'</details>':'')+
     (canRespond?form('contact-reply',
       '<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
       textarea('Written response','message',
@@ -796,7 +802,7 @@ async function loadTab(activeEpoch){
      textarea('Explain the issue','reason','Provide the relevant private academic billing concern'),
      'Send to IPS Finance')):'');
  }else if(tab==='worklogs'){
-  const [logs,jobs]=await Promise.all([api('/finance/work-logs'),api('/academic/commissions')]);
+  const [logs,jobs,fees]=await Promise.all([api('/finance/work-logs'),api('/academic/commissions'),api('/finance/my-compensation')]);
   const active=jobs.commissions.filter(p=>p.specialistId===a.id&&p.paymentStatus!=='not_collected');
   html=panel('Specialist work records','Record genuine work against an assigned academic commission. Finance will review it; no payout is available.',
    logs.logs.length?'<div class="small-list">'+logs.logs.map(log=>
@@ -811,15 +817,15 @@ async function loadTab(activeEpoch){
        field('Minutes worked (5–960)','minutes','number','e.g. 90')+
        textarea('Describe the actual work','summary','Describe the academic guidance, corrections or analysis completed'),
        'Submit work record')):'')+
-    (active.length?panel('Specialist compensation terms','IPS must agree any proposed fee with you; no automatic payment occurs.',
-      (await Promise.all(active.map(async p=>{
-       try{const v=await api('/finance/compensation/'+encodeURIComponent(p.id));
-        return '<article class="record"><div><h3>'+e(p.id)+'</h3><p>Proposed amount: '+
-         price(v.proposal.proposedFeeMinor)+'</p></div><aside>'+stat(v.proposal.status)+
-         (v.proposal.status==='proposed'&&!rootAssisted?
-          b('Accept terms','compensation-accept',p.id)+b('Decline','compensation-decline',p.id):'')+
-         '</aside></article>'}catch{return ''}}))).join('')||
-        empty('No compensation proposal has been offered yet.')):'');
+    panel('Specialist compensation terms','Your current and historical fee agreements remain available, including after a job is transferred. No automatic payout occurs.',
+     fees.proposals.length?fees.proposals.map(p=>
+      '<article class="record"><div><h3>'+e(p.commissionId)+'</h3><p>Agreed or proposed amount: '+price(p.proposedFeeMinor)+
+      ' · Version '+e(p.proposalVersion)+'</p><p>'+e(p.reason)+'</p></div><aside>'+stat(p.status)+'</aside></article>'+
+      (p.status==='proposed'&&!rootAssisted?form('compensation-respond',
+       '<input type="hidden" name="commissionId" value="'+e(p.commissionId)+'">'+
+       '<input type="hidden" name="proposalVersion" value="'+e(p.proposalVersion)+'">'+
+       options('Decision','decision',[['accept','Accept these exact written terms'],['decline','Decline these terms']]),
+       'Record fee decision'):'')).join(''):empty('No compensation proposal has been offered yet.'));
  }else if(tab==='finance'){
   const d=await api('/finance/overview');
   const t=d.totals;
@@ -1132,6 +1138,16 @@ async function commissionDetail(p,a){
  const canQuality=directRoot||a.role==='manager'&&a.department==='quality_assurance';
  const operator=directRoot||['manager','staff'].includes(a.role);
  let actions='';
+ if(!assisted&&['root','manager'].includes(a.role)){
+  const coverage=await api('/operations/'+encodeURIComponent(p.id)+'/coverage');
+  if(coverage.choices.length)actions+='<details class="optional-root-tools"><summary>Department responsibility and handoff</summary>'+
+   coverage.choices.map(c=>panel(c.department.replaceAll('_',' '),'Current owner: '+(c.ownerId||'Unassigned'),
+    c.employees.length?form('department-handoff','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
+     '<input type="hidden" name="department" value="'+e(c.department)+'">'+
+     options('Responsible employee','assigneeId',c.employees.map(x=>[x.id,x.name+' · '+x.role]))+
+     textarea('Handoff reason','reason','Document the individual case transfer'),'Transfer this responsibility'):
+     empty('No eligible replacement in this department.'))).join('')+'</details>';
+ }
  if(isRoot&&state.isEvaluation&&!state.rootLens&&
     p.status==='awaiting_payment_integration'&&
     String(p.subject||'').startsWith('[IPS-TOUR] '))
@@ -1539,6 +1555,18 @@ async function submit(name,formNode){
   await api('/finance/work-logs',{method:'POST',body:{commissionId:data.commissionId,
    workDate:data.workDate,minutes:Number(data.minutes),summary:data.summary,requestId:data.requestId}});
   return 'Your genuine academic time record is submitted for Finance review. No payout has been issued.';
+ }
+ if(name==='department-handoff'){
+  await api('/operations/'+encodeURIComponent(data.commissionId)+'/handoff',{method:'POST',body:{department:data.department,assigneeId:data.assigneeId,reason:data.reason}});
+  state.opened='';return 'Department responsibility transferred without changing the agreed academic work.';
+ }
+ if(name==='contact-handoff'){
+  await api('/administration/public-contacts/'+encodeURIComponent(data.contactId)+'/handoff',{method:'POST',body:{assigneeId:data.assigneeId,reason:data.reason}});
+  return 'Written correspondence responsibility transferred.';
+ }
+ if(name==='compensation-respond'){
+  await api('/finance/compensation/'+encodeURIComponent(data.commissionId)+'/respond',{method:'POST',body:{decision:data.decision,proposalVersion:Number(data.proposalVersion)}});
+  return 'Your decision on the displayed fee terms is recorded. No payment has occurred.';
  }
  if(name==='compensation-propose'){
   await api('/finance/compensation/'+encodeURIComponent(data.commissionId)+'/propose',{
@@ -1976,12 +2004,6 @@ if(act==='service'){remember();state.service=id;state.page='service';serviceDeta
    await api('/communications/telegram/threads/'+encodeURIComponent(id)+'/read',
     {method:'POST',body:{}});
    state.message='Telegram messages marked read for IPS Communications.';
-  }
-  else if(['compensation-accept','compensation-decline'].includes(act)){
-   const decision=act==='compensation-accept'?'accept':'decline';
-   await api('/finance/compensation/'+encodeURIComponent(id)+'/respond',
-    {method:'POST',body:{decision}});
-   state.message='Specialist compensation terms recorded. No payment has occurred.';
   }
   else if(act==='delivery-retry'){await api('/operations/delivery/'+encodeURIComponent(id)+'/retry',{method:'POST',operator:true});state.message='Failed notification queued for an automatic retry.'}
   else throw Error('This academic action needs an assigned workflow.');

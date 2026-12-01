@@ -2,6 +2,8 @@
 // and rejected Specialist appeals without an authenticated account.
 // Contact is activated only after verified ownership of the reply email.
 import {PRIVACY_NOTICE_VERSION,email,validEmail,strongToken,validToken,publicDocument} from './security.mjs';
+import {exactField} from './case-lifecycle.mjs';
+import {replacementFilter} from './department-handoff.mjs';
 
 export function registerPublicContactRoutes(ctx){
  const {app,db,config,security,throttle,sendEmail,notify,audit,authorize,
@@ -106,6 +108,31 @@ export function registerPublicContactRoutes(ctx){
   if(!canRead(req.actor,item))
    return res.status(403).json({error:'This private written request is outside your assigned responsibility.'});
   res.json({case:publicView(item)});
+ }));
+ app.get('/api/administration/public-contacts/:id/coverage',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root','manager']))return;
+  const item=await db.publicContacts.findOne({id:req.params.id,contactVerified:true});
+  if(!item||!permitted(req.actor,item.category))return res.status(403).json({error:'Written contact is outside your departmental authority.'});
+  const employees=item.status==='open'?await db.accounts.find(replacementFilter(req.actor,kinds[item.category]),
+   {projection:{id:1,name:1,role:1,_id:0}}).sort({name:1,id:1}).toArray():[];
+  res.json({employees:employees.filter(x=>x.id!==item.assignedTo)});
+ }));
+ app.post('/api/administration/public-contacts/:id/handoff',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root','manager']))return;
+  const a=req.actor,item=await db.publicContacts.findOne({id:req.params.id,contactVerified:true});
+  if(!item||!permitted(a,item.category))return res.status(403).json({error:'Written contact is outside your departmental authority.'});
+  const reason=String(req.body?.reason||'').trim();
+  if(reason.length<15||reason.length>900)return res.status(400).json({error:'Document the responsibility transfer.'});
+  if(item.status!=='open')return res.status(409).json({error:'Only open verified written contacts may be transferred.'});
+  const target=await db.accounts.findOne({id:String(req.body?.assigneeId||''),...replacementFilter(a,kinds[item.category])});
+  if(!target||target.id===item.assignedTo)return res.status(409).json({error:'Select a different active verified employee in the responsible department.'});
+  const at=now(),changed=await db.publicContacts.findOneAndUpdate({id:item.id,status:'open',contactVerified:true,
+   assignedTo:exactField(item,'assignedTo')},{$set:{assignedTo:target.id,assignedAt:at,updatedAt:at},
+   $push:{history:{action:'department_handoff',from:item.assignedTo||'',to:target.id,by:a.id,reason,at}}},{returnDocument:'after'});
+  if(!changed)return res.status(409).json({error:'The written contact changed during transfer. Refresh and retry.'});
+  await audit(a,'academic_public_contact_handoff',item.id,{from:item.assignedTo||'',to:target.id,reason});
+  await notify(target.id,'IPS assigned verified written contact '+item.id,'written_contact');
+  res.json({success:true,case:publicView(changed)});
  }));
  app.post('/api/administration/public-contacts/:id/claim',wrap(async(req,res)=>{
   if(!authorize(req,res,['root','manager','staff']))return;

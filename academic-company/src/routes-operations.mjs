@@ -8,6 +8,7 @@ import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
 import {studentDocumentVisible,exactField,updatedMilestones} from './case-lifecycle.mjs';
 import {syncSpecialistCapacity,acceptedAgreement,ensureAcceptedFee} from './assignment-recovery.mjs';
+import {departments,caseCoveragePolicy,managerMayTransfer,replacementFilter,caseTransferPlan} from './department-handoff.mjs';
 
 export function registerOperationsRoutes(ctx){
  const {app,db,documentBucket,inspectAcademicUpload,config,rootEmail,notify,notifyQuotation,audit,authorize,throttle,wrap,now,uid}=ctx;
@@ -162,6 +163,39 @@ export function registerOperationsRoutes(ctx){
    {department:a.department,ownerId:a.id});
   await notify(rootEmail,'IPS '+a.department+' accepted responsibility for '+assigned.id,'workforce');
   res.json({success:true,commissionId:assigned.id,department:a.department,ownerId:a.id});
+ }));
+ app.get('/api/operations/:id/coverage',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root','manager']))return;
+  const job=await db.projects.findOne({id:req.params.id});
+  if(!job||!caseAccess(req.actor,job))return deny(res);
+  const a=req.actor,choices=[];
+  for(const department of Object.keys(departments)){
+   const policy=caseCoveragePolicy(job,department);
+   if(!policy||!managerMayTransfer(a,job,department))continue;
+   const targets=await db.accounts.find(replacementFilter(a,department),
+    {projection:{id:1,name:1,role:1,_id:0}}).sort({name:1,id:1}).toArray();
+   choices.push({department,ownerId:job[policy.field]||'',employees:targets.filter(x=>x.id!==job[policy.field])});
+  }
+  res.json({choices});
+ }));
+ app.post('/api/operations/:id/handoff',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root','manager']))return;
+  const a=req.actor,department=String(req.body?.department||''),
+   targetId=String(req.body?.assigneeId||''),reason=String(req.body?.reason||'').trim();
+  if(!Object.hasOwn(departments,department)||reason.length<15||reason.length>900)
+   return res.status(400).json({error:'Choose a department and document the reason for this individual case handoff.'});
+  const job=await db.projects.findOne({id:req.params.id});
+  if(!job||!managerMayTransfer(a,job,department))return deny(res);
+  if(!caseCoveragePolicy(job,department))return res.status(409).json({error:'This job is not eligible for that department’s responsibility.'});
+  const target=await db.accounts.findOne({id:targetId,...replacementFilter(a,department)});
+  if(!target)return res.status(409).json({error:'Choose an active verified employee within your authorized department and team.'});
+  const plan=caseTransferPlan(job,department,target,a,reason,now());
+  if(!plan)return res.status(409).json({error:'The requested responsibility has not changed or is no longer available.'});
+  const changed=await db.projects.findOneAndUpdate(plan.filter,plan.update,{returnDocument:'after'});
+  if(!changed)return res.status(409).json({error:'The case changed during handoff. Refresh before continuing.'});
+  await audit(a,'academic_case_department_handoff',job.id,{department,from:job[departments[department].field]||'',to:target.id,reason});
+  await notify(target.id,'IPS assigned departmental responsibility for academic case '+job.id,'workforce');
+  res.json({success:true,commissionId:job.id,department,ownerId:target.id});
  }));
  app.get('/api/operations/inbox',wrap(async(req,res)=>{
   if(!authorize(req,res,['student','specialist','root','manager','staff']))return;
