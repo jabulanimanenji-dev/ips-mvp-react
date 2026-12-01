@@ -24,11 +24,16 @@ export function createTourContext(roles,control) {
   return data;
  };
  ctx.click=async(selector)=>{
+  // Real IPS is asynchronous. Requery after scrolling: a page render can
+  // detach the original button before .click(), especially over cloud latency.
   const node=await ctx.wait(()=>document.querySelector(selector));
   node.scrollIntoView({block:'center'});
-  await sleep(320);
-  if(node.disabled)throw Error('Required IPS control disabled: '+selector);
-  node.click();return node;
+  await sleep(220);
+  const live=await ctx.wait(()=>{
+   const fresh=document.querySelector(selector);
+   return fresh?.isConnected&&!fresh.disabled?fresh:false;
+  },8000);
+  live.click();return live;
  };
  ctx.set=(f,name,value)=>{
   const node=f.querySelector('[name="'+name+'"]');
@@ -47,21 +52,37 @@ export function createTourContext(roles,control) {
  ctx.go=async(key)=>{
   const expected=roleMap.get(key);if(!expected)throw Error('Unknown tour role '+key);
   const target='button[data-action="review-enter"][data-id="'+key+'"]';
-  if(!document.querySelector(target))await ctx.click('button[data-action="review-switch"]');
-  await ctx.click(target);
-  await ctx.wait(async()=>{
-   const account=(await ctx.api('/session')).account;
-   const good=account?.role===expected.role&&
-    (!expected.id||account.id===expected.id)&&
-    (!expected.department||account.department===expected.department);
-   const sidebar=document.querySelector('.workspace .sidebar');
-   const expectedNav=expected.role==='student'?'My quotations':
-    expected.role==='specialist'?'Assignments & files':
-    expected.role==='root'?'Command centre':
-    expected.role==='manager'?'My team':'My queue';
-   return good&&sidebar?.textContent.includes(expectedNav)&&
-    document.querySelector('.work-title');
-  },26000);
+  let last='';
+  // Role entry is explicitly idempotent in the isolated review. Retry only
+  // this safe action if a preceding render detached its button or delayed
+  // cookie/session stabilization. Never auto-retry a business write.
+  for(let attempt=0;attempt<3;attempt++){
+   if(!document.querySelector(target))await ctx.click('button[data-action="review-switch"]');
+   await ctx.click(target);
+   try{
+    await ctx.wait(async()=>{
+     const account=(await ctx.api('/session')).account;
+     const good=account?.role===expected.role&&
+      (!expected.id||account.id===expected.id)&&
+      (!expected.department||account.department===expected.department);
+     const sidebar=document.querySelector('.workspace .sidebar');
+     const expectedNav=expected.role==='student'?'My quotations':
+      expected.role==='specialist'?'Assignments & files':
+      expected.role==='root'?'Command centre':
+      expected.role==='manager'?'My team':'My queue';
+     return good&&sidebar?.textContent.includes(expectedNav)&&
+      document.querySelector('.work-title');
+    },attempt?8500:5000);
+    return;
+   }catch(error){
+    last=String(error?.message||error).slice(0,200);
+    const notice=document.querySelector('.review-entry .notice.error')?.textContent||'';
+    if(/Too many|not available|unavailable|unauthorized/i.test(notice))
+     throw Error('IPS fictional review role rejected: '+notice.slice(0,160));
+    await sleep(350);
+   }
+  }
+  throw Error('IPS did not visibly establish the '+key+' role after verified entry attempts: '+last);
  };
  ctx.tab=async(key)=>{
   await ctx.click('.sidebar button[data-tab="'+key+'"]');

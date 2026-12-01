@@ -55,6 +55,9 @@ async function signIn(page,email,password){
  const videoEntry=proofPages.find(p=>p.page===page);
  if(videoEntry)videoEntry.role=rolesByEmail.get(email)||'Fictional authenticated user';
  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
+ if(page.viewportSize()?.width<=600){
+  await page.locator('details.mobile-nav summary').click();
+ }
  await page.getByRole('button',{name:'Login',exact:true}).click();
  await page.locator('input[name=email]').fill(email);
  await page.locator('input[name=password]').fill(password);
@@ -876,6 +879,12 @@ try{
  await pass('Mobile academic homepage and Root workspace have no glare or horizontal overflow',async()=>{
   await mobile.goto(origin+'/',{waitUntil:'domcontentloaded'});
   await mobile.getByText('IPS ACADEMIC SERVICES').first().waitFor();
+  await mobile.locator('details.mobile-nav summary').click();
+  assert.equal(await mobile.locator('details.mobile-nav button[data-nav="login"]').isVisible(),true,
+   'Actual mobile menu must expose sign-in without horizontal scrolling');
+  assert.equal(await mobile.locator('details.mobile-nav button[data-nav="contact"]').isVisible(),true,
+   'Mobile IPS contact must be accessible without horizontal scrolling');
+  await mobile.locator('details.mobile-nav summary').click();
   await overflow(mobile);await screen(mobile,'12-mobile-academic-homepage');
   await signIn(mobile,vars.ROOT_EMAIL,vars.ROOT_PASSWORD);
   await mobile.locator('.workspace').waitFor();
@@ -912,12 +921,12 @@ try{
   assert.equal(exit,0,'Fictional 17-role test seeding failed: '+seedLog);
   const tour=await pageOpen(false);
   await tour.goto(origin+'/',{waitUntil:'domcontentloaded'});
-  await tour.locator('#ips-company-tour').waitFor({timeout:15000});
-  assert.match(await tour.locator('#ips-tour-state').innerText(),/IDLE/);
+  await tour.locator('#ips-company-tour').waitFor({state:'attached',timeout:15000});
+  assert.match(await tour.locator('#ips-tour-state').textContent(),/IDLE/);
   const rowsBefore=await mongo.db.collection('academic_commissions').countDocuments({
    subject:{$regex:/^\[IPS-TOUR\] /}});
   assert.equal(rowsBefore,0,'A tour cannot start before the owner clicks Start');
-  await tour.locator('#ips-company-tour [data-tour-control="collapse"]').click();
+  await tour.locator('.topnav button[data-action="tour-toggle"]').click();
   await tour.locator('#ips-company-tour [data-tour-control="start"]').click();
   await tour.waitForFunction(()=>{
    const value=document.querySelector('#ips-tour-state')?.textContent||'';

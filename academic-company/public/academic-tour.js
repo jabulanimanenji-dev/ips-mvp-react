@@ -113,6 +113,10 @@ import {createTourStages} from './academic-tour-stages.js';
   link.download=runId+'-evidence.json';link.click();
   setTimeout(()=>URL.revokeObjectURL(url),2000);
  };
+ document.addEventListener('ips-academic-tour-toggle',()=>{
+  const collapsed=dock.classList.toggle('collapsed');
+  document.body.classList.toggle('ips-tour-expanded',!collapsed);
+ });
  dock.addEventListener('click',e=>{
   const b=e.target.closest('button[data-tour-control]');if(!b)return;
   const act=b.dataset.tourControl;

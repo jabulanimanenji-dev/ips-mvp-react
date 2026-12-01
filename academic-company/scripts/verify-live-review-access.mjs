@@ -126,6 +126,17 @@ try{
  const result=await tourPage.locator('#ips-tour-state').innerText();
  await tourPage.screenshot({path:output+'/18-connected-hosted-company-journey-'+
   (result==='COMPLETE'?'pass':'fail')+'.png',fullPage:true,animations:'disabled'});
+ if(result!=='COMPLETE'){
+  const diagnostics=await tourPage.evaluate(async()=>{
+   let role='no authenticated role';
+   try{const r=await fetch('/api/session',{credentials:'same-origin',cache:'no-store'});
+    if(r.ok)role=(await r.json()).account?.role||role}catch{}
+   return {actorRole:role,workspaceRendered:!!document.querySelector('.workspace'),
+    reviewButtons:document.querySelectorAll('.review-entry-role').length,
+    visibleError:(document.querySelector('.notice.error')?.textContent||'').slice(0,160)};
+  });
+  console.error('IPS_HOSTED_VISUAL_TOUR_FAILURE_DIAGNOSTICS',JSON.stringify(diagnostics));
+ }
  assert.equal(result,'COMPLETE','Hosted application must complete the actual tour: '+result);
  assert.equal(await tourPage.locator('#ips-tour-history .pass').count(),15);
  assert.equal(await tourPage.locator('#ips-tour-history .fail').count(),0);
