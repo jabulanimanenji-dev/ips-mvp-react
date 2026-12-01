@@ -946,7 +946,7 @@ async function loadTab(activeEpoch){
   if(a.role==='root'||['manager','staff'].includes(a.role)&&a.department==='communications'){
    const delivery=await api('/operations/delivery-status',{operator:true});
    const totals=delivery.counts;
-   html+=panel('Email delivery operations','Non-sensitive written delivery status. Ordinary notices follow current channel consent; verification and explicit correspondence have separate authority.',
+   html+=panel('Written delivery operations','Non-sensitive email and Telegram delivery status. Ordinary notices follow current channel consent; verification and explicit correspondence have separate authority.',
     '<div class="metrics">'+kpi('Pending',totals.pending||0,'Waiting to send')+
     kpi('Sending',totals.sending||0,'In progress')+
     kpi('Provider accepted',totals.provider_accepted||0,'Not yet verified delivered')+
@@ -957,12 +957,13 @@ async function loadTab(activeEpoch){
     kpi('Complaints',totals.complained||0,'Consent review required')+
     kpi('Suppressed',totals.suppressed||0,'Address suppressed')+
     kpi('Uncertain',totals.delivery_uncertain||0,'Do not resend automatically')+
-    kpi('Failed',totals.failed||0,'Action needed')+'</div>'+
+    kpi('Failed',totals.failed||0,'Action needed')+
+    kpi('Cancelled',totals.cancelled||0,'Consent or destination review')+'</div>'+
     (delivery.exceptions.length?'<div class="small-list">'+delivery.exceptions.map(x=>
      record('Undelivered IPS notification',x.kind+' · attempted '+x.attempts+' times',x.id,x.status,
       x.retryAllowed?b('Retry delivery','delivery-retry',x.id,'small'):
        '<small>Do not retry automatically; review consent and destination.</small>')).join('')+'</div>':
-     '<p>No permanently failed email notifications.</p>'));
+     '<p>No written delivery exceptions.</p>'));
   }
  }
  const current=root.querySelector('#workbody');

@@ -19,6 +19,8 @@ export function sameReplyRequest(existing,actor,body){
  return existing?.actorId===actor.id&&existing.body===body&&existing.direction==='outbound';
 }
 export const unresolvedReplyStates=['failed','cancelled','bounced','complained','suppressed','delivery_uncertain'];
+// All unresolved written-delivery outcomes require visible operator review.
+export const deliveryExceptionStates=unresolvedReplyStates;
 export function replyResolutionFilter(contact,job){
  if(!contact||!job||job.publicContactId!==contact.id||
   !unresolvedReplyStates.includes(job.status))return null;

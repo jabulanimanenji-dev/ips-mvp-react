@@ -722,6 +722,11 @@ try{
    subject:newest[0].subject,text:newest[0].text,status:'failed',attempts:4,
    createdAt:new Date(),nextAttemptAt:new Date(Date.now()+3600000)};
   await queue.insertOne(delayed);
+  const staleView=await call('/operations/delivery-status',{cookie:rootCookie});
+  assert.equal(staleView.data.exceptions.find(x=>x.id===staleId)?.retryAllowed,false,
+   'An obsolete link must not be presented as safe to retry');
+  assert.ok(!JSON.stringify(staleView.data).includes(guestEmail));
+  assert.ok(!JSON.stringify(staleView.data).includes(newest[0].guestOfferGeneration));
   await call('/operations/delivery/'+staleId+'/retry',withAuth(rootCookie,{}),409);
   await queue.updateOne({id:staleId},{$set:{status:'pending',attempts:0,nextAttemptAt:new Date()}});
   await queue.insertOne({id:legacyId,notificationId:'NT-'+random(),accountId:'',
@@ -738,6 +743,11 @@ try{
   assert.equal(stale?.status,'cancelled');
   assert.equal(legacy?.status,'cancelled');
   assert.equal(fresh?.status,'synthetic_dispatched');
+  const cancelledView=await call('/operations/delivery-status',{cookie:rootCookie});
+  for(const id of [staleId,legacyId]){
+   const item=cancelledView.data.exceptions.find(x=>x.id===id);
+   assert.equal(item?.status,'cancelled');assert.equal(item?.retryAllowed,false);
+  }
   const mail=db.collection('academic_evaluation_mail');
   assert.equal(await mail.countDocuments({idempotencyKey:{$in:[staleId,legacyId]}}),0);
   assert.equal(await mail.countDocuments({idempotencyKey:refreshed[0].id}),1);

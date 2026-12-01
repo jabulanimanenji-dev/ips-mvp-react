@@ -9,7 +9,7 @@ import {caseStaffScope,caseFilter} from './case-access.mjs';
 import {studentDocumentVisible,exactField,updatedMilestones} from './case-lifecycle.mjs';
 import {syncSpecialistCapacity,acceptedAgreement,ensureAcceptedFee} from './assignment-recovery.mjs';
 import {departments,caseCoveragePolicy,managerMayTransfer,replacementFilter,caseTransferPlan} from './department-handoff.mjs';
-import {deliveryRetryFilter,mayRetryDelivery} from './communication-identity.mjs';
+import {deliveryRetryFilter,mayRetryDelivery,deliveryExceptionStates} from './communication-identity.mjs';
 import {canInspectDelivery,canRetryDelivery,currentDeliveryAuthority} from './communication-consent.mjs';
 import {holdAuthority,holdTransition} from './commission-hold.mjs';
 import {persistNewDocument,uncertainDocumentIncident} from './document-persistence.mjs';
@@ -104,14 +104,22 @@ export function registerOperationsRoutes(ctx){
   const [counts,exceptions]=await Promise.all([
    Promise.all(statuses.map(async status=>[status,
     await db.notificationDeliveries.countDocuments({status})])),
-   db.notificationDeliveries.find({status:{$in:['failed','bounced','complained','suppressed','delivery_uncertain']}},
+   db.notificationDeliveries.find({status:{$in:deliveryExceptionStates}},
     {projection:{_id:0,id:1,kind:1,status:1,attempts:1,createdAt:1,lastError:1,
-     retryProhibited:1,channel:1,providerAttemptStartedAt:1,providerMessageId:1}})
+     retryProhibited:1,channel:1,providerAttemptStartedAt:1,providerMessageId:1,
+     accountId:1,to:1,quoteId:1,publicContactId:1,publicReplyId:1,chatId:1,
+     telegramGeneration:1,telegramMessageId:1,guestNoticeType:1,guestOfferVersion:1,
+     guestOfferGeneration:1}})
     .sort({createdAt:-1}).limit(40).toArray()
   ]);
-  res.json({counts:Object.fromEntries(counts),exceptions:exceptions.map(x=>({id:x.id,kind:x.kind,
+  // Retry eligibility is a snapshot of both operational state and current authority.
+  // Never send the destination, consent identifiers or private message to the UI.
+  const at=now();
+  const views=await Promise.all(exceptions.map(async x=>({id:x.id,kind:x.kind,
    status:x.status,attempts:x.attempts,createdAt:x.createdAt,lastError:x.lastError,
-   retryAllowed:canRetryDelivery(req.actor)&&mayRetryDelivery(x,now(),config.sandbox)}))});
+   retryAllowed:canRetryDelivery(req.actor)&&mayRetryDelivery(x,at,config.sandbox)&&
+    await currentDeliveryAuthority(ctx,x)})));
+  res.json({counts:Object.fromEntries(counts),exceptions:views});
  }));
  app.post('/api/operations/delivery/:id/retry',wrap(async(req,res)=>{
   if(!authorize(req,res,['root','manager']))return;

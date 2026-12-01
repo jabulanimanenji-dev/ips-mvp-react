@@ -1,3 +1,4 @@
+import {deliveryExceptionStates} from './communication-identity.mjs';
 import {currentDeliveryAuthority} from './communication-consent.mjs';
 import {recoverChallengeDeliveries} from './challenge-delivery.mjs';
 // Central IPS communications, support ownership, academic queues and safe automation.
@@ -231,7 +232,7 @@ export function registerSupportRoutes(ctx){
    const inbound=await db.telegramMessages.find({direction:'inbound',read:false})
     .sort({createdAt:1}).limit(50).toArray();
    const exceptions=await db.notificationDeliveries.find({
-    status:{$in:['failed','bounced','complained','suppressed','delivery_uncertain']}})
+    status:{$in:deliveryExceptionStates}})
     .sort({createdAt:1}).limit(50).toArray();
    queues.push({department:'communications',name:'Unanswered private Telegram messages',
     count:await db.telegramMessages.countDocuments({direction:'inbound',read:false}),
@@ -240,7 +241,7 @@ export function registerSupportRoutes(ctx){
      createdAt:m.createdAt}))});
    queues.push({department:'communications',name:'Provider delivery exceptions',
     count:await db.notificationDeliveries.countDocuments({
-     status:{$in:['failed','bounced','complained','suppressed','delivery_uncertain']}}),
+     status:{$in:deliveryExceptionStates}}),
     items:exceptions.map(d=>({id:d.id,type:'delivery',service:'Written delivery exception',
      subject:d.kind||'Provider notice',stage:d.status,createdAt:d.createdAt}))});
   }
@@ -330,7 +331,10 @@ export function beginCompanyAutomation(ctx){
      // provider call cannot be recalled; a revocation before this check can.
      if(!await currentDeliveryAuthority(ctx,job)){
       const cancelled=await settleNotificationDelivery(db.notificationDeliveries,job,{$set:{status:'cancelled',lastError:'Delivery authority changed before transmission',outcomeProjectionPending:true},$unset:{lockedAt:'',leaseId:''}});
-      if(cancelled.modifiedCount===1)await projectDeliveryOutcome(db,{...job,status:'cancelled'});
+      if(cancelled.modifiedCount===1){
+        await projectDeliveryOutcome(db,{...job,status:'cancelled'});
+        await escalate('communication_failure',job.id,'Outgoing IPS delivery '+job.id+' requires consent or destination review. The private workspace record is retained.');
+       }
       continue;
      }
      attemptStarted=true;
