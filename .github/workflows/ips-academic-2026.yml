@@ -2,45 +2,9 @@ name: IPS Academic Services — Constitution and Real Journey Qualification
 on:
   push:
     branches:
-      - work/ips-academic-new-20261121
-      - work/ips-academic-confidential-quote-notices-20261121
       - company/ips-academic-services-2026
-      - work/ips-owner-review-auth-stability-20261123
-      - work/ips-academic-telegram-owned-channel-20261121
-      - work/ips-academic-telegram-conversations-20261121
-      - work/ips-academic-resend-webhooks-20261121
-      - work/ips-academic-finance-prepayment-20261121
-      - work/ips-academic-worklist-ux-20261121
-      - work/ips-academic-persistent-abuse-20261121
-      - work/ips-academic-production-image-20261121
-      - work/ips-academic-release-admission-20261121
-      - work/ips-academic-provider-staging-20261121
-      - work/ips-academic-upload-malware-gate-20261121
-      - work/ips-academic-client-gridfs-20261121
-      - work/ips-academic-gridfs-documents-20261121
-      - work/ips-academic-specialist-agreement-20261121
-      - work/ips-academic-root-recovery-20261121
-      - work/ips-academic-root-external-20261121
-      - work/ips-academic-quote-revisions-20261121
-      - work/ips-academic-quote-ownership-20261121
-      - work/ips-academic-mail-state-20261121
-      - work/ips-academic-specialist-capacity-20261121
-      - work/ips-academic-governed-people-20261121
-      - work/ips-academic-production-completion-20261122
-      - work/ips-company-logic-remediation-20261122
-      - work/ips-company-operational-hardening-20261122
-      - work/ips-company-final-visual-evidence-20261122
-      - work/ips-lease-concurrency-20261122
-      - work/ips-offsite-backup-ops-20261122
-      - work/ips-final-real-production-topology-20261122
-      - work/ips-simplify-takeover-20261122
-      - work/ips-video22-quoteflow-ux-20261122
-      - work/ips-scenario-gaps-support-20261122
-      - work/ips-autonomous-windows-edge-qa-20261123
-      - work/ips-oneclick-review-access-20261123
   pull_request:
     branches:
-      - main
       - company/ips-academic-services-2026
   workflow_dispatch:
 permissions:

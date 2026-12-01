@@ -1,0 +1,31 @@
+#ips-company-tour{position:fixed;right:12px;bottom:12px;z-index:9000;width:min(350px,calc(100vw - 24px));max-height:70vh;overflow:auto;background:#12273a;color:#f5f4ed;border:1px solid #c9ab72;border-radius:12px;padding:13px;font:13px/1.5 system-ui,sans-serif;box-shadow:0 12px 35px #0008;text-align:left}#ips-company-tour *{box-sizing:border-box}#ips-company-tour button{background:#263f53;color:#f4f4f4;border:1px solid #77909e;border-radius:5px;margin:2px;padding:5px 8px;cursor:pointer;font:inherit}#ips-company-tour button:disabled{opacity:.42;cursor:not-allowed}#ips-company-tour button.primary{background:#ddbb76;border-color:#ddbb76;color:#14273a;font-weight:700}#ips-company-tour h2{color:#f3dfb2;font-size:15px;margin:0 0 4px}#ips-company-tour p{margin:5px 0;color:#d4e0e4}#ips-company-tour .state{font-weight:800;color:#e0c688;margin:8px 0}#ips-company-tour .tiny{font-size:11px;color:#c6d9db}#ips-company-tour .chapter{padding:7px 0;border-top:1px solid #ffffff35}#ips-company-tour .history{max-height:120px;overflow:auto;font-size:11px}#ips-company-tour .history div{padding:2px 0}#ips-company-tour .pass{color:#a6eec5}#ips-company-tour .fail{color:#ffb6a8}#ips-company-tour.collapsed .journey-details{display:none}@media(max-width:600px){#ips-company-tour{right:7px;bottom:7px;max-height:46vh;width:min(300px,calc(100vw - 14px))}}
+
+/* A tiny inert launch tab until the owner expands the manual-start control.
+   The full dock must never steal application clicks before a tour starts. */
+#ips-company-tour.collapsed{
+ width:92px;height:36px;max-height:36px;padding:0;border:0;border-radius:8px;
+ box-shadow:0 3px 12px #0005;background:transparent;overflow:visible;
+ pointer-events:none
+}
+#ips-company-tour.collapsed header h2,
+#ips-company-tour.collapsed>p,
+#ips-company-tour.collapsed .journey-details{display:none}
+#ips-company-tour.collapsed header{
+ display:flex;justify-content:flex-end;align-items:center;margin:0
+}
+#ips-company-tour.collapsed header button[data-tour-control="collapse"]{
+ display:inline-flex;align-items:center;justify-content:center;
+ pointer-events:auto;width:92px;height:36px;margin:0;
+ background:#203b4f;border:1px solid #d6b475;
+ color:#f8e6c6;font-weight:700;box-shadow:0 3px 10px #0005
+}
+
+#ips-company-tour.collapsed .state{display:none}
+
+/* Expanded tour owns a visual right rail instead of obscuring real workroom
+   messages, files, company forms or test evidence on desktop screens. */
+@media(min-width:1200px){
+ body.ips-tour-expanded .workspace .workmain{padding-right:390px}
+ body.ips-tour-expanded .page{padding-right:max(390px,27vw)}
+ body.ips-tour-expanded .foot{padding-right:390px}
+}

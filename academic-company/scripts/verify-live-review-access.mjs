@@ -2,11 +2,14 @@
 // Only fictional records are accessed; never logs passwords or real customer data.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
-import {mkdir} from 'node:fs/promises';
+import {mkdir,readFile,stat,writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {basename} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {EVAL_REVIEW_URL,DEMO_ROLES} from '../src/review-access-gate.mjs';
 const origin=EVAL_REVIEW_URL;
 const output='academic-browser-evidence/review-workspaces';
+let tourPage;
 let browser;
 try{
  const duration=9*60*1000,deadline=Date.now()+duration;
@@ -22,8 +25,8 @@ try{
     assert.equal(h.environment,'ISOLATED_ACADEMIC_REVIEW');
     assert.equal(h.payments,'integration-pending');
     assert.equal(r.fictionalOnly,true);
-    assert.equal(r.roles.length,5);
-    assert.deepEqual(r.roles.map(x=>x.role),DEMO_ROLES.map(x=>x.role));
+    assert.equal(r.roles.length,17);
+    assert.deepEqual(r.roles.map(x=>x.key),DEMO_ROLES.map(x=>x.key||x.role));
     ready=true;break;
    }
    reason='Health '+health.status+', review roles '+roles.status;
@@ -39,12 +42,17 @@ try{
  const page=await browser.newPage({viewport:{width:1450,height:970}});
  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
  await page.locator('.review-entry-role').first().waitFor({timeout:30000});
- assert.equal(await page.locator('.review-entry-role').count(),5);
+ assert.equal(await page.locator('.review-entry-role').count(),17);
+ assert.equal(await page.locator('#ips-company-tour').count(),1,
+  'IPS manual-start journey dock must be present in review');
+ assert.match(await page.locator('#ips-tour-state').innerText(),/IDLE/,
+  'Manual-start tour must remain idle until explicitly activated');
  let i=0;
- for(const {role,label} of DEMO_ROLES){
-  const choice=page.locator('.review-entry-role[data-id="'+role+'"]');
-  if(i){await page.getByRole('button',{name:'Switch review workspace'}).click();await choice.waitFor()}
-  await choice.click();
+ for(const {role,key=role,label,department,id} of DEMO_ROLES){
+  if(i)await page.getByRole('button',{name:'Switch review workspace'}).click();
+  if(department)await page.locator('details.review-dept-roles summary').click();
+  const choice=page.locator('.review-entry-role[data-id="'+key+'"]');
+  await choice.waitFor();await choice.click();
   // Unlike the initial entrance, switching starts with an existing workspace.
   // A generic .workspace wait succeeds immediately on the PREVIOUS identity.
   // Wait for the session actor AND freshly rendered role-specific navigation.
@@ -54,21 +62,26 @@ try{
     if(!r.ok)return false;
     const d=await r.json();
     const sidebar=document.querySelector('.workspace .sidebar');
-    if(!sidebar||d.account?.role!==expected)return false;
+    if(!sidebar||d.account?.role!==expected.role||
+       (expected.id&&d.account?.id!==expected.id)||
+       (expected.department&&d.account?.department!==expected.department))return false;
     const expectedNav={
      student:'My quotations',specialist:'Assignments & files',
-     manager:'My team',staff:'Support',root:'Command centre'
-    }[expected];
+     manager:'My team',staff:'Support',root:'Command centre',
+     'review-staff':'My queue'
+    }[expected.role==='staff'&&expected.department&&expected.department!=='client_relations'?'review-staff':expected.role];
     return sidebar.textContent?.includes(expectedNav);
    }catch{return false}
-  },role,{timeout:20000,polling:160});
+  },{role,id,department},{timeout:20000,polling:160});
   let stableRoleReads=0,observed=null;
   for(let tryCount=0;tryCount<24;tryCount++){
    observed=await page.evaluate(async()=>{
     const r=await fetch('/api/session',{credentials:'same-origin',cache:'no-store'});
     return {status:r.status,data:await r.json()}
    });
-   if(observed.status===200&&observed.data.account?.role===role){
+   if(observed.status===200&&observed.data.account?.role===role&&
+      (!id||observed.data.account?.id===id)&&
+      (!department||observed.data.account?.department===department)){
     stableRoleReads++;
     if(stableRoleReads>=3)break;
    }else stableRoleReads=0;
@@ -85,17 +98,71 @@ try{
    await page.locator('.sidebar').getByRole('button',{name:'Specialists',exact:true}).click();
    await page.locator('table.directory-table').waitFor({timeout:15000});
   }
-  await page.screenshot({path:output+'/'+String(++i).padStart(2,'0')+'-'+role+'.png',
+  await page.screenshot({path:output+'/'+String(++i).padStart(2,'0')+'-'+key+'.png',
    fullPage:true,animations:'disabled'});
-  console.log('IPS_LIVE_ROLE_REVIEW_PASS '+role+' — '+label+', authenticated real workroom');
+  console.log('IPS_LIVE_ROLE_REVIEW_PASS '+key+' — '+label+', authenticated role-scoped workroom');
  }
  await page.setViewportSize({width:390,height:850});
  await page.getByRole('button',{name:'Switch review workspace'}).click();
  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
  assert.ok(overflow<=7,'Review chooser must fit mobile viewport (overflow '+overflow+')');
  await page.screenshot({path:output+'/06-mobile-switcher.png',fullPage:true});
- console.log('IPS_LIVE_REVIEW_FIVE_ROLES_GREEN; functioning source, genuine sessions and responsive role switcher verified against deployed free IPS.');
+
+ // One actual hosted Render case, not disconnected screenshot galleries.
+ // A single video records the user-visible manual start and all role handoffs.
+ await mkdir(output+'/videos',{recursive:true});
+ tourPage=await browser.newPage({viewport:{width:1440,height:940},
+  recordVideo:{dir:output+'/videos',size:{width:1280,height:800}}});
+ await tourPage.goto(origin+'/',{waitUntil:'domcontentloaded'});
+ await tourPage.locator('#ips-company-tour').waitFor({timeout:30000});
+ assert.match(await tourPage.locator('#ips-tour-state').innerText(),/IDLE/);
+ await tourPage.locator('#ips-company-tour [data-tour-control="collapse"]').click();
+ // An owner explicitly clicks START. Never automatically start a tour on page load.
+ await tourPage.locator('#ips-company-tour [data-tour-control="start"]').click();
+ await tourPage.waitForFunction(()=>{
+  const text=document.querySelector('#ips-tour-state')?.textContent||'';
+  return /^(COMPLETE|FAILED|STOPPED)/.test(text);
+ },null,{timeout:210000});
+ const result=await tourPage.locator('#ips-tour-state').innerText();
+ await tourPage.screenshot({path:output+'/18-connected-hosted-company-journey-'+
+  (result==='COMPLETE'?'pass':'fail')+'.png',fullPage:true,animations:'disabled'});
+ assert.equal(result,'COMPLETE','Hosted application must complete the actual tour: '+result);
+ assert.equal(await tourPage.locator('#ips-tour-history .pass').count(),15);
+ assert.equal(await tourPage.locator('#ips-tour-history .fail').count(),0);
+ const downloadPromise=tourPage.waitForEvent('download',{timeout:15000});
+ await tourPage.locator('#ips-company-tour [data-tour-control="export"]').click();
+ const download=await downloadPromise;
+ const dest=output+'/18-hosted-connected-company-proof.json';
+ await download.saveAs(dest);
+ const proof=JSON.parse(await readFile(dest,'utf8'));
+ assert.equal(proof.status,'COMPLETE');
+ assert.equal(proof.totalStages,15);
+ assert.equal(proof.passed,15);
+ assert.equal(proof.actualPaymentsVerified,false);
+ assert.equal(proof.realResendVerified,false);
+ assert.equal(proof.realTelegramVerified,false);
+ assert.ok(proof.quoteId&&proof.commissionId);
+ assert.ok(proof.results.every(x=>x.status==='PASS'&&
+  x.commissionId===proof.commissionId || x.status==='PASS'&&x.step<4));
+ const video=tourPage.video();
+ await tourPage.close();tourPage=null;
+ assert.ok(video,'Missing actual hosted whole-company recording');
+ const videoPath=await video.path(),metadata=await stat(videoPath);
+ assert.ok(metadata.size>50000,'Hosted company recording is empty');
+ const sha=createHash('sha256').update(await readFile(videoPath)).digest('hex');
+ await writeFile(output+'/18-hosted-tour-video-provenance.json',JSON.stringify({
+  source:process.env.GITHUB_SHA||null,
+  environment:'HOSTED_RENDER_SYNTHETIC_ATLAS',runId:proof.runId,
+  video:basename(videoPath),sha256:sha,bytes:metadata.size,
+  quoteId:proof.quoteId,commissionId:proof.commissionId,
+  stages:proof.passed,realPayments:false,providerReceiptsVerified:false
+ },null,2)+'\n');
+ console.log('IPS_HOSTED_ACADEMIC_FIFTEEN_STAGE_VISUAL_JOURNEY_GREEN '+JSON.stringify({
+  runId:proof.runId,commissionId:proof.commissionId,roleHandoffs:15,
+  videoBytes:metadata.size,sha256:sha,realPayments:false
+ }));
+ console.log('IPS_LIVE_REVIEW_SEVENTEEN_ROLES_GREEN; genuine role and department sessions, responsive selector, fictional database.');
 }catch(err){
  console.error('IPS_LIVE_REVIEW_ROLE_ACCESS_FAIL',err?.stack||String(err));
  process.exitCode=1;
-}finally{try{await browser?.close()}catch{}}
+}finally{try{await tourPage?.close()}catch{}try{await browser?.close()}catch{}}

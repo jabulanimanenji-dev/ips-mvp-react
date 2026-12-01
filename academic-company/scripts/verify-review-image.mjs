@@ -78,7 +78,7 @@ assert.ok(staffed.data.people.every(p=>p.role==='student'));
 const mgr=await call('/administration/people',{cookie:managerCookie});
 assert.ok(mgr.data.people.some(p=>p.role==='staff'));assert.ok(!mgr.data.people.some(p=>p.role==='root'));
 const own=await call('/administration/people',{cookie:rootCookie});
-assert.equal(own.status,200);assert.equal(own.data.people.filter(p=>p.role!=='root').length,4);
+assert.equal(own.status,200);assert.equal(own.data.people.filter(p=>p.role!=='root').length,16);
 const forbidden=await call('/administration/people',{cookie:studentCookie});assert.equal(forbidden.status,403);
 const foreign=await call('/auth/login',{method:'POST',body:{email:people[0][0],password:people[0][1]},originHeader:'https://outside.example'});
 assert.equal(foreign.status,403);

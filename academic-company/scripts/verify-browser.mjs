@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import mongoose from 'mongoose';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {mkdir} from 'node:fs/promises';
+import {mkdir,stat,writeFile,readdir} from 'node:fs/promises';
+import {createReadStream} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {basename,join} from 'node:path';
 import {chromium} from 'playwright';
 
 const origin='http://127.0.0.1:18122';
@@ -16,16 +19,41 @@ const vars={...process.env,NODE_ENV:'test',IPS_ACADEMIC_MODE:'evaluation',
  PORT:'18122',PUBLIC_APP_URL:origin,
  ROOT_EMAIL:'nyoro.ips-academic-test@example.org',ROOT_PASSWORD:'AcademicRootTest2026!',
  SESSION_SECRET:'Academic-test-only-HMAC-secret-of-sufficient-length-2026-abcdefghijklmnopqrstuvwxyz',
- RESEND_API_KEY:'',FROM_EMAIL:'',IPS_ACADEMIC_TEST_SETTLEMENT:'false'};
+ RESEND_API_KEY:'',FROM_EMAIL:'',IPS_ACADEMIC_TEST_SETTLEMENT:'false',
+ IPS_ACADEMIC_LOCAL_TOUR_TEST:process.env.IPS_ACADEMIC_VIDEO_PROOF==='true'?'true':'false'};
 const proc=spawn(process.execPath,['src/app.mjs'],{env:vars,stdio:['ignore','pipe','pipe']});
 let mongo,browser,log='',count=0;
+const proofEnabled=process.env.IPS_ACADEMIC_VIDEO_PROOF==='true';
+const evidenceRoot='academic-browser-evidence';
+const proofChecks=[],proofPages=[];
+const rolesByEmail=new Map([[vars.ROOT_EMAIL,'Nyoro Root Admin']]);
 for(const stream of [proc.stdout,proc.stderr])stream.on('data',d=>log=(log+String(d)).slice(-1900));
-const pass=async(label,fn)=>{await fn();count++;console.log('PASS ACADEMIC '+browserLabel+' '+label)};
-const pageOpen=async mobile=>browser.newPage({viewport:mobile?{width:390,height:844}:{width:1440,height:910}});
+const pass=async(label,fn)=>{
+ const startedAt=new Date().toISOString(),started=Date.now();
+ try{
+  await fn();count++;
+  proofChecks.push({label,status:'PASS',startedAt,durationMs:Date.now()-started});
+  console.log('PASS ACADEMIC '+browserLabel+' '+label);
+ }catch(error){
+  proofChecks.push({label,status:'FAIL',startedAt,durationMs:Date.now()-started,
+   errorType:error?.name||'Error'});
+  throw error;
+ }
+};
+const pageOpen=async(mobile,customViewport)=>{
+ const viewport=customViewport||(mobile?{width:390,height:844}:{width:1440,height:910});
+ const page=await browser.newPage({viewport,...(proofEnabled?{
+  recordVideo:{dir:join(evidenceRoot,'videos'),size:{width:1280,height:800}}
+ }:{})});
+ if(proofEnabled)proofPages.push({page,role:'Public visitor',viewport});
+ return page;
+};
 const overflow=async page=>{const n=await page.evaluate(()=>({width:document.documentElement.scrollWidth,inner:innerWidth}));
  assert.ok(n.width<=n.inner+7,'Academic screen horizontal overflow '+JSON.stringify(n))};
 const screen=async(page,id)=>page.screenshot({path:'academic-browser-evidence/'+id+'.png',fullPage:true,animations:'disabled'});
 async function signIn(page,email,password){
+ const videoEntry=proofPages.find(p=>p.page===page);
+ if(videoEntry)videoEntry.role=rolesByEmail.get(email)||'Fictional authenticated user';
  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
  await page.getByRole('button',{name:'Login',exact:true}).click();
  await page.locator('input[name=email]').fill(email);
@@ -46,8 +74,11 @@ try{
   a.findOne({role:'staff',department:'client_relations'})
  ]);
  for(const identity of [student,specialist,manager,staff])assert.ok(identity?.email,'Missing lifecycle identity before Chrome journey');
+ for(const [identity,role] of [[student,'Student / Researcher'],[specialist,'Specialist'],[manager,'Client Relations Manager'],[staff,'Client Relations Staff']])
+  rolesByEmail.set(identity.email,role);
  browser=await chromium.launch({channel:browserChannel,headless:true,args:['--no-sandbox']});
- await mkdir('academic-browser-evidence',{recursive:true});
+ await mkdir(evidenceRoot,{recursive:true});
+ if(proofEnabled)await mkdir(join(evidenceRoot,'videos'),{recursive:true});
  const publicPage=await pageOpen(false);
  await pass('IPS ACADEMIC SERVICES homepage with research and academic identity',async()=>{
   await publicPage.goto(origin+'/',{waitUntil:'domcontentloaded'});
@@ -529,6 +560,7 @@ try{
   const file=await mongo.db.collection('academic_private_files').findOne({id:p.pendingFileId});
   assert.ok(file?.blobId,'Root direct upload must use GridFS instead of the 5 MB legacy JSON route');
   assert.equal(file.byteLength,6*1024*1024);
+  await rootPage.locator('form[data-form=quality]').waitFor({state:'visible',timeout:15000});
   assert.equal(await rootPage.locator('form[data-form=quality]').count(),1,
    'IPS quality review must be the immediate next step after Root submission');
   await overflow(rootPage);
@@ -851,7 +883,7 @@ try{
  });
  await pass('Responsive academic workspaces also fit tablet and laptop viewports',async()=>{
   for(const width of [768,1024,1280]){
-   const page=await browser.newPage({viewport:{width,height:850}});
+   const page=await pageOpen(false,{width,height:850});
    await signIn(page,vars.ROOT_EMAIL,vars.ROOT_PASSWORD);
    await overflow(page);
    const y=await page.locator('.metric').first().evaluate(x=>x.getBoundingClientRect().top);
@@ -860,6 +892,134 @@ try{
    await page.close();
   }
  });
+ // A SINGLE manually started, uninterrupted Edge browser visits actual workspaces
+ // and follows ONE quotation through fictional commissioning, Specialist, QA,
+ // revision and closure. Existing individual tests do not substitute for this.
+ if(proofEnabled)await pass('Manual-start IPS academic company: 15 connected real-browser handoffs, one case, two private files, independent QA and closure',async()=>{
+  const seeding={...vars,
+   IPS_REVIEW_STUDENT_PASSWORD:'IsolatedTourStudent2026!',
+   IPS_REVIEW_SPECIALIST_PASSWORD:'IsolatedTourSpecialist2026!',
+   IPS_REVIEW_MANAGER_PASSWORD:'IsolatedTourManager2026!',
+   IPS_REVIEW_STAFF_PASSWORD:'IsolatedTourStaff2026!'};
+  const seed=spawn(process.execPath,['scripts/seed-review.mjs'],{
+   env:seeding,stdio:['ignore','pipe','pipe']});
+  let seedLog='';
+  for(const stream of [seed.stdout,seed.stderr])stream.on('data',d=>
+   seedLog=(seedLog+String(d)).slice(-1700));
+  const exit=await new Promise((resolve,reject)=>{
+   seed.once('error',reject);seed.once('close',code=>resolve(code));
+  });
+  assert.equal(exit,0,'Fictional 17-role test seeding failed: '+seedLog);
+  const tour=await pageOpen(false);
+  await tour.goto(origin+'/',{waitUntil:'domcontentloaded'});
+  await tour.locator('#ips-company-tour').waitFor({timeout:15000});
+  assert.match(await tour.locator('#ips-tour-state').innerText(),/IDLE/);
+  const rowsBefore=await mongo.db.collection('academic_commissions').countDocuments({
+   subject:{$regex:/^\[IPS-TOUR\] /}});
+  assert.equal(rowsBefore,0,'A tour cannot start before the owner clicks Start');
+  await tour.locator('#ips-company-tour [data-tour-control="collapse"]').click();
+  await tour.locator('#ips-company-tour [data-tour-control="start"]').click();
+  await tour.waitForFunction(()=>{
+   const value=document.querySelector('#ips-tour-state')?.textContent||'';
+   return value.startsWith('COMPLETE')||value.startsWith('FAILED')||value.startsWith('STOPPED');
+  },undefined,{timeout:230000});
+  const result=await tour.locator('#ips-tour-state').innerText();
+  await screen(tour,result.startsWith('COMPLETE')?
+   '46-manual-start-one-connected-academic-company-journey':
+   '46-failed-connected-academic-company-journey');
+  const label=await tour.locator('#ips-tour-chapter').innerText();
+  assert.equal(result,'COMPLETE','Actual in-product company tour failed: '+result+' / '+label);
+  assert.equal(await tour.locator('#ips-tour-history .pass').count(),15);
+  assert.equal(await tour.locator('#ips-tour-history .fail').count(),0);
+  const completed=await mongo.db.collection('academic_commissions')
+   .find({subject:{$regex:/^\[IPS-TOUR\] /}}).sort({createdAt:-1}).limit(2).toArray();
+  assert.equal(completed.length,1,'One and only one connected tour case expected');
+  const project=completed[0];
+  assert.equal(project.status,'completed');
+  assert.equal(project.paymentStatus,'synthetic_test_only');
+  assert.equal(project.fictionalTourOnly,true);
+  assert.equal(project.revisionCount,1);
+  assert.equal(project.studentId,'STU-DEMO-2026');
+  assert.equal(project.specialistId,'SPC-DEMO-2026');
+  assert.equal(project.qaOwnerId,'EMP-MANAGER-QUALITY_ASSURANCE-2026');
+  assert.equal(project.qaReviewer,'EMP-MANAGER-QUALITY_ASSURANCE-2026');
+  const quote=await mongo.db.collection('academic_quotations').findOne({id:project.quoteId});
+  assert.equal(quote?.status,'accepted');
+  assert.equal(quote?.subject,project.subject);
+  const files=await mongo.db.collection('academic_private_files')
+   .find({commissionId:project.id}).toArray();
+  assert.equal(files.length,2,'A genuine initial file and corrected file must be persisted');
+  assert.ok(files.every(f=>f.blobId&&f.sha256&&f.byteLength>30));
+  const tourAudit=await mongo.db.collection('academic_audit_events')
+   .findOne({action:'academic_review_tour_fictional_commission',ref:project.id});
+  assert.ok(tourAudit,'The review-only, explicitly fictional commissioning must be audited');
+  console.log('IPS_ACADEMIC_SINGLE_CASE_VISUAL_TOUR_GREEN',JSON.stringify({
+   quoteId:quote.id,commissionId:project.id,stages:15,privateDocuments:files.length,
+   finalStatus:project.status,paymentStatus:project.paymentStatus,realPayments:false
+  }));
+ });
  console.log('IPS_ACADEMIC_'+browserLabel+'_QUALIFICATION_GREEN '+count+' desktop/mobile role journeys and visual evidence');
 }catch(err){console.error('IPS_ACADEMIC_'+browserLabel+'_FAIL',String(err),log.slice(-1600));process.exitCode=1}
-finally{try{await browser?.close()}catch{}try{await mongo?.close()}catch{}proc.kill('SIGTERM')}
+finally{
+ const videos=[],recordingFailures=[];
+ let isolatedBusinessState=null;
+ if(proofEnabled&&browser){
+  for(const item of proofPages){
+   try{
+    await item.page.context().close();
+    const video=item.page.video();
+    if(!video)throw Error('Missing Playwright video');
+    const file=await video.path(),meta=await stat(file);
+    if(meta.size<2048)throw Error('Video file is empty or incomplete');
+    const digest=createHash('sha256');
+    for await(const part of createReadStream(file))digest.update(part);
+    videos.push({name:basename(file),role:item.role,viewport:item.viewport,
+     bytes:meta.size,sha256:digest.digest('hex')});
+   }catch(error){recordingFailures.push({role:item.role,errorType:error?.name||'Error',
+    explanation:String(error?.message||error).slice(0,180)});}
+  }
+  if(videos.length<6||recordingFailures.length){
+   process.exitCode=1;
+   console.error('IPS_EDGE_VIDEO_PROOF_INCOMPLETE',{recorded:videos.length,errors:recordingFailures.length});
+  }
+ }
+ try{
+  if(mongo?.db){
+   const names=['academic_accounts','academic_quotations','academic_commissions',
+    'academic_private_files','academic_support_cases','academic_case_messages',
+    'academic_notification_deliveries','academic_audit_events'];
+   const counts={};
+   for(const name of names)counts[name]=await mongo.db.collection(name).countDocuments({});
+   isolatedBusinessState={counts,independentProductionEvidence:false,
+    source:'real_isolated_mongodb_after_browser_actions'};
+   if(counts.academic_quotations<1||counts.academic_commissions<1||
+      counts.academic_audit_events<1)throw Error('Missing persisted academic business outcomes');
+  }else if(proofEnabled)throw Error('Isolated MongoDB was not available for result verification');
+  const screenshots=[];
+  for(const entry of await readdir(evidenceRoot,{withFileTypes:true})){
+   if(!entry.isFile()||!entry.name.endsWith('.png'))continue;
+   const file=join(evidenceRoot,entry.name),meta=await stat(file);
+   const digest=createHash('sha256');
+   for await(const part of createReadStream(file))digest.update(part);
+   screenshots.push({name:entry.name,bytes:meta.size,sha256:digest.digest('hex')});
+  }
+  if(proofEnabled&&screenshots.length<25){
+   process.exitCode=1;recordingFailures.push({role:'Whole company',
+    errorType:'MissingVisualEvidence',explanation:'Fewer than 25 genuine browser screenshots'});
+  }
+  const manifest={product:'IPS Academic Services',environment:'ISOLATED_TEST_MONGODB',
+   sourceCommit:process.env.GITHUB_SHA||null,platform:process.platform,browser:browserLabel,
+   fictionalTestAccounts:true,realProviderReceiptsVerified:false,paymentsVerified:false,
+   generatedAt:new Date().toISOString(),result:process.exitCode?'FAILED_OR_INCOMPLETE':'PASSED_TEST_SCOPE_ONLY',
+   executedChecks:proofChecks,passed:proofChecks.filter(x=>x.status==='PASS').length,
+   failed:proofChecks.filter(x=>x.status==='FAIL').length,
+   videos,recordingFailures,screenshots,isolatedBusinessState,
+   individualCompanyScenarioRegisterAccepted:false};
+  await writeFile(join(evidenceRoot,'SOURCE_BOUND_PROOF_MANIFEST.json'),JSON.stringify(manifest,null,2)+'\n');
+  console.log('IPS_SOURCE_BOUND_VISUAL_EVIDENCE',{checks:manifest.passed,videos:videos.length,
+   screenshots:screenshots.length,result:manifest.result});
+ }catch(error){process.exitCode=1;console.error('IPS_VISUAL_EVIDENCE_EXPORT_FAIL',error);}
+ try{await browser?.close()}catch{}
+ try{await mongo?.close()}catch{}
+ proc.kill('SIGTERM');
+}

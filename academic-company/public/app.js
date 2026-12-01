@@ -1,5 +1,7 @@
 /* IPS Academic Services — independent public site and authenticated company workspaces. */
 const root=document.getElementById('app');
+// Discard stale asynchronous workroom results after a role, tab or case transition.
+let workEpoch=0;
 const state={account:null,catalogue:null,page:'home',category:'all',registerRole:'student',service:'',tab:'overview',opened:'',
  message:'',error:'',busy:false,workPage:0,backStack:[],isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestOfferLink:null,guestOffer:null,guestOfferError:'',contactPage:1,contactKind:'general'};
 // Every screen has a Back control. Native browser Back restores the same in-app context.
@@ -57,6 +59,14 @@ const fictionalReviewRoles=[
  ['manager','Client Relations Manager','Enquiries, team management and escalations'],
  ['root','Nyoro · Root Admin','Entire operating system, departments, QA, finance and assisted workspaces']
 ];
+const departmentalReviewRoles=[
+ ['academic_delivery','Academic Delivery'],['specialist_network','Specialist Network'],
+ ['communications','Communications'],['quality_assurance','Quality Assurance'],
+ ['finance','Finance & Billing'],['governance','Governance & Security']
+].flatMap(([department,label])=>[
+ ['manager-'+department,label+' Manager','Department leadership and authorized queues'],
+ ['staff-'+department,label+' Staff','Department tasks and scoped permissions']
+]);
 // Render a workroom only after the HTTP-only signed session has become
 // consistently readable. A successful POST response alone is not proof that
 // the browser has finished persisting the new session cookie.
@@ -73,16 +83,21 @@ async function confirmedReviewSession(role,accountId){
  }
  throw Error('IPS could not establish a stable review session. Choose the workspace again.');
 }
-const reviewWorkspaceSelector=()=>state.reviewEntryEnabled&&(!state.account||state.reviewSwitchOpen)?
+const reviewWorkspaceSelector=()=>state.reviewEntryEnabled&&(state.reviewSwitchOpen||(!state.account&&state.page==='home'))?
  '<section class="review-entry" aria-label="Fictional IPS company workspaces">'+
  '<div class="review-entry-top"><div><span class="kicker">PRIVATE OWNER REVIEW / FICTIONAL DATA</span>'+
  '<h2>Open the functioning IPS company</h2>'+
  '<p>Enter any role directly. All actions operate on the isolated review database; payments and external messages are disabled.</p></div>'+
  (state.account?b('Close role chooser','review-switch'):'')+'</div>'+
- (state.error?'<div class="notice error" role="alert">'+e(state.error)+'</div>':'')+
+ (state.error&&state.page==='home'?'<div class="notice error" role="alert">'+e(state.error)+'</div>':'')+
  '<div class="review-entry-grid">'+fictionalReviewRoles.map(([role,label,desc])=>
  '<button type="button" class="review-entry-role" data-action="review-enter" data-id="'+e(role)+'">'+
  '<strong>'+e(label)+'</strong><small>'+e(desc)+'</small></button>').join('')+'</div>'+
+ '<details class="review-dept-roles"><summary>Inspect all seven departments</summary>'+
+ '<p>The additional six departments open as fictional Managers or Staff, retaining real authorization limits.</p>'+
+ '<div class="review-entry-grid">'+departmentalReviewRoles.map(([key,label,desc])=>
+ '<button type="button" class="review-entry-role" data-action="review-enter" data-id="'+e(key)+'">'+
+ '<strong>'+e(label)+'</strong><small>'+e(desc)+'</small></button>').join('')+'</div></details>'+
  '<p class="review-entry-caveat">Review-only access: fictional profiles and cases. This is the actual application, not a scripted tour. Real payments and real provider delivery are not active.</p>'+
  '</section>':'';
 const shell=content=>{root.innerHTML=header()+banner()+reviewWorkspaceSelector()+((state.page!=='home'&&state.page!=='workspace'&&state.page!=='root-login')?'<div class="toolbar global-toolbar">'+b('← Back','back','','back-btn')+'</div>':'')+content+footer();document.title='IPS Academic Services | '+(state.account?'Private workspace':state.page==='services'?'Academic services':'Academic & Research Support')};
@@ -369,6 +384,7 @@ async function openRootLens(accountId){
  render();
 }
 function work(){
+ const activeEpoch=++workEpoch;
  const a=state.rootLens?.account||state.account;
  const tabs=departmentsForRole(a);
  if(!tabs.some(x=>x[0]===state.tab))state.tab='overview';
@@ -404,7 +420,7 @@ function work(){
  a.role==='specialist'?'Your professional academic assignments, approvals, submissions and IPS coordination.':
  'Manage real academic-service responsibilities and clients within your approved authority.')+'</p></div>'+flash()+
  '<div id="workbody" aria-live="polite"><div class="boot">Loading real academic company records…</div></div></main></div>');
- void loadTab();
+ void loadTab(activeEpoch);
 }
 const realActivityChart=metrics=>{
  const bars=[['Enquiries',metrics.enquiries],['Commissions',metrics.academicCommissions],['Support',metrics.support],['Alerts',metrics.alerts]].map(([label,count])=>[label,Math.max(0,Number(count)||0)]);
@@ -449,7 +465,7 @@ function filterWorklist(reset=false){
  if(next)next.disabled=state.workPage>=pages-1;
 }
 const record=(heading,desc,id,stage,buttons='')=>'<article class="record"><div><h3>'+e(heading)+'</h3><p>'+e(short(desc))+'</p><small class="subtle">'+e(id)+'</small></div><aside>'+stat(stage)+buttons+'</aside></article>';
-async function loadTab(){
+async function loadTab(activeEpoch){
  const a=state.rootLens?.account||state.account,tab=state.tab;
  const target=root.querySelector('#workbody');if(!target)return;
  const rootAssisted=!!state.rootLens,canSimulate=!rootAssisted||state.isEvaluation;
@@ -873,8 +889,9 @@ async function loadTab(){
      '<p>No permanently failed email notifications.</p>'));
   }
  }
- const current=root.querySelector('#workbody');if(current){current.innerHTML=html;filterWorklist();}
- }catch(err){const current=root.querySelector('#workbody');if(current)current.innerHTML='<div class="notice error" role="alert">'+e(err.message)+'</div>'}
+ const current=root.querySelector('#workbody');
+ if(activeEpoch===workEpoch&&current){current.innerHTML=html;filterWorklist();}
+ }catch(err){const current=root.querySelector('#workbody');if(activeEpoch===workEpoch&&current)current.innerHTML='<div class="notice error" role="alert">'+e(err.message)+'</div>'}
 }
 function directCompose(id,people){
  const p=people.find(x=>x.id===id);if(!p)return '';
@@ -1071,6 +1088,12 @@ async function commissionDetail(p,a){
  const student=a.role==='student'&&p.studentId===a.id;
  const assisted=!!state.rootLens,canSimulate=!assisted||state.isEvaluation;
  let actions='';
+ if(isRoot&&state.isEvaluation&&!state.rootLens&&
+    p.status==='awaiting_payment_integration'&&
+    String(p.subject||'').startsWith('[IPS-TOUR] '))
+  actions+=panel('Fictional tour commissioning — no payment',
+   'Restricted to this isolated review. This explicitly simulates the missing payment integration. It does NOT charge a customer or verify a payment.',
+   '<div class="case-actions">'+b('Advance fictional tour only','tour-fictional-commission',p.id,'primary')+'</div>');
  if(manager&&p.status==='ready_for_assignment'){
   const avail=await api('/operations/available-specialists?service='+encodeURIComponent(p.serviceId));
   actions+=panel('Assign an academic Specialist','',
@@ -1663,6 +1686,15 @@ document.addEventListener('click',async ev=>{
   state.page=dest;state.registerRole=dest==='specialist'?'specialist':dest==='register'?'student':state.registerRole;render();return}
  if(tab){remember();state.workPage=0;state.tab=tab.dataset.tab;state.opened='';state.message='';state.error='';render();return}
  if(!action||state.busy)return;const act=action.dataset.action,id=action.dataset.id;
+ if(act==='tour-fictional-commission'){
+   try{
+    const result=await api('/review/tour/fictional-commission',{
+     method:'POST',body:{commissionId:id}});
+    if(!result.fictionalOnly||result.realPayment!==false)throw Error('Fictional-only commissioning not confirmed.');
+    state.message='FICTIONAL TEST ONLY: the payment integration was NOT used; the recorded academic case is ready for Specialist assignment.';
+   }catch(err){state.error=err.message}
+   render();return;
+  }
  if(act==='review-switch'){
   state.reviewSwitchOpen=!state.reviewSwitchOpen;
   state.message='';state.error='';render();return;
@@ -1674,11 +1706,12 @@ document.addEventListener('click',async ev=>{
   selectedButton.setAttribute('aria-busy','true');
   try{
    const result=await api('/review/enter',{method:'POST',body:{role:id}});
-   const verified=await confirmedReviewSession(id,result.account?.id);
+   const expectedRole=id.startsWith('manager-')?'manager':id.startsWith('staff-')?'staff':id;
+    const verified=await confirmedReviewSession(expectedRole,result.account?.id);
    state.account=verified;state.page='workspace';state.tab='overview';
    state.opened='';state.rootLens=null;state.reviewSwitchOpen=false;
    state.message='';state.error='';state.backStack=[];
-   if(state.rootEntry&&id!=='root'){location.replace('/');return;}
+   if(state.rootEntry&&expectedRole!=='root'){location.replace('/');return;}
   }catch(err){
    // Never keep showing a previous role after a failed identity transition.
    state.account=null;state.rootLens=null;state.opened='';

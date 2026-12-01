@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import {SPECIALIST_AGREEMENT} from '../src/specialist-agreement.mjs';
 import {assertSyntheticReviewAtlas} from './review-atlas-guard.mjs';
+import {DEMO_ROLES} from '../src/review-access-gate.mjs';
 const env=process.env;
 if(env.NODE_ENV!=='test'||env.IPS_ACADEMIC_MODE!=='evaluation'||env.IPS_ACADEMIC_TEST_SETTLEMENT==='true')
  throw Error('Synthetic academic seed refuses non-isolated or payment-test runtime.');
@@ -47,6 +48,17 @@ try{
  files=db.collection('academic_private_files'),support=db.collection('academic_support_cases'),
  notifications=db.collection('academic_notifications');
  for(const a of [stu,sp,manager,staff])await accounts.updateOne({id:a.id},{$setOnInsert:a},{upsert:true});
+ // Fictional department roles never receive production credentials or data.
+ for(const role of DEMO_ROLES.filter(x=>x.department)){
+  const extra={id:role.id,role:role.role,
+   email:role.role+'.'+role.department+'.academic.review@example.org',
+   username:'',name:'Evaluation '+role.label,verified:true,approved:false,status:'active',
+   sessionVersion:1,expertise:[],department:role.department,
+   managerId:role.role==='staff'?'EMP-MANAGER-'+role.department.toUpperCase()+'-2026':'',
+   passwordHash:saltHash(env[role.role==='manager'?'IPS_REVIEW_MANAGER_PASSWORD':'IPS_REVIEW_STAFF_PASSWORD']),
+   createdAt:now,lastLoginAt:now,contactPreference:'workspace',synthetic:true};
+  await accounts.updateOne({id:extra.id},{$setOnInsert:extra},{upsert:true});
+ }
  const q={id:'IPS-Q-EVAL-THESIS',studentId:stu.id,username:stu.username,contactEmail:stu.email,
   contactChannel:'workspace',serviceId:'thesis-dissertation',serviceName:'Thesis & Dissertation Guidance',
   academicLevel:'Undergraduate',subject:'Pediatric Nursing and Research Methods',
@@ -172,5 +184,5 @@ try{
   {$setOnInsert:{id:'IPS-N-EVAL-'+a.role,accountId:a.id,kind:'evaluation',
    message:'Evaluation account — all identities, academic assignments, billing values and documents are fictional.',
    read:false,createdAt:now,synthetic:true}},{upsert:true});
- console.log('IPS_ACADEMIC_EVALUATION_SEED_GREEN: four independent fictional academic roles, subject-specific quotations, thesis guidance, private file');
+ console.log('IPS_ACADEMIC_EVALUATION_SEED_GREEN: four core fictional roles plus twelve scoped departmental reviewers, subject-specific quotations, thesis guidance, private file');
 }finally{await con.close()}
