@@ -640,7 +640,7 @@ try{
   await form.getByRole('button',{name:'Pause academic work'}).click();
   await rootPage.getByText('Academic work paused. Existing agreed terms and records remain intact.').waitFor();
   const held=await collection.findOne({id});assert.equal(held.status,'on_hold');assert.equal(held.paymentStatus,before.paymentStatus);
-  assert.equal(await rootPage.locator('form[data-form=case-upload]').count(),0,'Paused work must not accept an active deliverable submission control');
+  assert.equal(await rootPage.locator('form[data-form=case-upload] option[value=deliverable]').count(),0,'Paused work must not offer deliverable submission; supporting references remain available');
   await screen(rootPage,'47-governed-academic-hold');
   await rootPage.getByText('Review and resume paused work',{exact:true}).click();
   form=rootPage.locator('form[data-form=commission-hold]');

@@ -459,6 +459,8 @@ export function beginCompanyAutomation(ctx){
     updatedAt:{$lt:new Date(Date.now()-4*3600000)}}).limit(100).toArray())
     await escalate('support_escalation',t.id,
      'A private IPS written support case has been awaiting a response: '+t.id);
+   for(const p of await db.projects.find({status:'on_hold','operationalHold.at':{$lt:overdue}}).limit(100).toArray())
+    await escalate('academic_hold_aging',p.id,'Paused academic work '+p.id+' requires documented follow-up. Do not resume automatically.');
    for(const p of await db.projects.find({
     status:{$in:['ready_for_assignment','specialist_assigned',
      'root_in_progress','correction_requested','student_revision_requested']},
