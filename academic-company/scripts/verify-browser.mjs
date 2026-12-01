@@ -917,6 +917,7 @@ try{
   const rowsBefore=await mongo.db.collection('academic_commissions').countDocuments({
    subject:{$regex:/^\[IPS-TOUR\] /}});
   assert.equal(rowsBefore,0,'A tour cannot start before the owner clicks Start');
+  await tour.locator('#ips-company-tour [data-tour-control="collapse"]').click();
   await tour.locator('#ips-company-tour [data-tour-control="start"]').click();
   await tour.waitForFunction(()=>{
    const value=document.querySelector('#ips-tour-state')?.textContent||'';
