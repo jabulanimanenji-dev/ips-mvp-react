@@ -11,6 +11,7 @@ import {syncSpecialistCapacity,acceptedAgreement,ensureAcceptedFee} from './assi
 import {departments,caseCoveragePolicy,managerMayTransfer,replacementFilter,caseTransferPlan} from './department-handoff.mjs';
 import {deliveryRetryFilter,mayRetryDelivery} from './communication-identity.mjs';
 import {holdAuthority,holdTransition} from './commission-hold.mjs';
+import {persistNewDocument,uncertainDocumentIncident} from './document-persistence.mjs';
 
 export function registerOperationsRoutes(ctx){
  const {app,db,documentBucket,inspectAcademicUpload,config,rootEmail,notify,notifyQuotation,audit,authorize,throttle,wrap,now,uid}=ctx;
@@ -328,8 +329,7 @@ export function registerOperationsRoutes(ctx){
    mime:checked.mime,purpose:'enquiry_reference',audience,...blob,scanStatus,
    uploadedBy:req.rootOperatorId||a.id,
    uploadedRole:req.rootOperatorId?'root':a.role,createdAt:date};
-  try{await db.quoteFiles.insertOne(file)}
-  catch(err){await documentBucket.delete(blob.blobId).catch(()=>{});throw err}
+  await persistNewDocument({collection:db.quoteFiles,bucket:documentBucket,file,incident:uncertainDocumentIncident(ctx,q.id)});
   await db.quotes.updateOne({id:q.id},{$set:{updatedAt:now()}});
   await notify(a.role==='student'?rootEmail:q.studentId,
    'Academic enquiry document uploaded for '+q.id,'quote_file');
@@ -407,8 +407,7 @@ export function registerOperationsRoutes(ctx){
    specialistId:p.specialistId,filename:checked.filename,mime:checked.mime,
    purpose:'reference',kind:'client_reference',...blob,scanStatus,
    createdAt:date,revision:p.revisionCount||0,uploadedBy:req.rootOperatorId||a.id};
-  try{await db.files.insertOne(file)}
-  catch(err){await documentBucket.delete(blob.blobId).catch(()=>{});throw err}
+  await persistNewDocument({collection:db.files,bucket:documentBucket,file,incident:uncertainDocumentIncident(ctx,p.id)});
   await db.projects.updateOne({id:p.id},{$set:{updatedAt:now()}});
   await audit(a,'academic_reference_uploaded',p.id,
    {fileId:id,sha256:blob.sha256,byteLength:blob.byteLength});
@@ -442,22 +441,12 @@ export function registerOperationsRoutes(ctx){
    filename:checked.filename,mime:checked.mime,purpose:'deliverable',
    kind:'academic_submission',...blob,scanStatus:scanned,createdAt:at,
    uploadedBy:rootEmail,rootSubmission:true,revision:p.revisionCount||0};
-  try{
-   await db.files.insertOne(file);
-   const updated=await db.projects.findOneAndUpdate({id:p.id,status:p.status,
-    fulfilmentMode:'root',paymentStatus:p.paymentStatus},
-    {$set:{status:'qa_pending',pendingFileId:id,qaMode:'root_supervised_exception',
-     updatedAt:at}},{returnDocument:'after'});
-   if(!updated){
-    await db.files.deleteOne({id});
-    await documentBucket.delete(blob.blobId);
-    return res.status(409).json({error:'The Root-managed job changed during upload. Refresh before retrying.'});
-   }
-  }catch(err){
-   await db.files.deleteOne({id}).catch(()=>{});
-   await documentBucket.delete(blob.blobId).catch(()=>{});
-   throw err;
-  }
+  const stored=await persistNewDocument({collection:db.files,bucket:documentBucket,file,
+   incident:uncertainDocumentIncident(ctx,p.id),commit:()=>db.projects.findOneAndUpdate({id:p.id,status:p.status,
+    fulfilmentMode:'root',paymentStatus:exactField(p,'paymentStatus'),revisionCount:exactField(p,'revisionCount'),
+    pendingFileId:exactField(p,'pendingFileId')},
+    {$set:{status:'qa_pending',pendingFileId:id,qaMode:'root_supervised_exception',updatedAt:at}},{returnDocument:'after'})});
+  if(!stored.accepted)return res.status(409).json({error:'The Root-managed job changed during upload. Refresh before retrying.'});
   await audit(req.actor,'academic_root_gridfs_deliverable_submitted',p.id,{
    fileId:id,sha256:blob.sha256,byteLength:blob.byteLength,
    qaMode:'root_supervised_exception'});

@@ -6,6 +6,7 @@ import {SERVICES,SERVICE_MAP,ACADEMIC_LEVELS,academicIntegrityNotice} from './ca
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {reviewedVersion,quoteDecisionPlan,sameQuoteDecision,ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commission.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
+import {persistNewDocument,uncertainDocumentIncident} from './document-persistence.mjs';
 import {qualityTransition,clientDecisionTransition,studentDocumentVisible,exactField,reviewedArtifactMatches,updatedMilestones} from './case-lifecycle.mjs';
 import {reserveSpecialistCapacity,releaseReservation,reservationFilter,syncSpecialistCapacity} from './assignment-recovery.mjs';
 
@@ -22,6 +23,10 @@ export function registerAcademicRoutes(ctx){
  };
  const commissionView=(p,a)=>{
   const x=publicDocument(p);
+  if(['student','specialist'].includes(a?.role)){
+   delete x.holdHistory;
+   if(x.operationalHold)x.operationalHold={previousStatus:x.operationalHold.previousStatus,at:x.operationalHold.at};
+  }
   if(a?.role==='student'){
    delete x.assignmentOffer;delete x.assignmentHistory;delete x.specialistFeeMinor;
    if(x.pendingFileId!==x.releasedFileId)delete x.pendingFileId;
@@ -694,21 +699,11 @@ export function registerAcademicRoutes(ctx){
    filename,mime,sha256,blobId,byteLength:buffer.length,scanStatus:scan.status,createdAt:date,
    kind:'specialist_submission',revision:p.revisionCount,uploadedBy:req.rootOperatorId||req.actor.id,
    ...(req.rootOperatorId?{rootAssisted:true}:{})};
-  try{
-   await db.files.insertOne(file);
-   const changed=await db.projects.findOneAndUpdate({id:p.id,status:p.status,specialistId:req.actor.id,
+  const stored=await persistNewDocument({collection:db.files,bucket:documentBucket,file,
+   incident:uncertainDocumentIncident(ctx,p.id),commit:()=>db.projects.findOneAndUpdate({id:p.id,status:p.status,specialistId:req.actor.id,
     revisionCount:exactField(p,'revisionCount'),paymentStatus:exactField(p,'paymentStatus')},
-    {$set:{status:'qa_pending',pendingFileId:id,updatedAt:now()}},{returnDocument:'after'});
-   if(!changed){
-    await db.files.deleteOne({id});
-    await documentBucket.delete(blobId);
-    return res.status(409).json({error:'The commission changed while the academic document was uploading.'});
-   }
-  }catch(err){
-   await db.files.deleteOne({id}).catch(()=>{});
-   await documentBucket.delete(blobId).catch(()=>{});
-   throw err;
-  }
+    {$set:{status:'qa_pending',pendingFileId:id,updatedAt:now()}},{returnDocument:'after'})});
+  if(!stored.accepted)return res.status(409).json({error:'The commission changed while the academic document was uploading.'});
   await audit(req.actor,'academic_gridfs_deliverable_submitted',p.id,
    {fileId:id,sha256,byteLength:buffer.length});
   await notify(rootEmail,'Academic QA review needed for '+p.id,'quality');

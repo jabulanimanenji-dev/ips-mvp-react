@@ -403,7 +403,7 @@ function department(req,res,allowed){
 }
 function wrap(handler){return async(req,res)=>{try{await handler(req,res)}catch(e){
  console.error('IPS Academic Services operation failed',e?.name||'Error');
- if(!res.headersSent)res.status(500).json({error:'IPS could not complete the operation. Your previous state remains available.'});
+ if(!res.headersSent)res.status(500).json({error:'IPS could not confirm the operation. Reload the current record before retrying.'});
 }}}
 const inspectAcademicUpload=buffer=>inspectAcademicFile(buffer,{env,sandbox:config.sandbox});
 const ctx={app,db,documentBucket,inspectAcademicUpload,env,config,security,throttle,sendEmail,sendTelegram,rootEmail,notify,notifyQuotation,audit,authorize,department,wrap,now,uid};
