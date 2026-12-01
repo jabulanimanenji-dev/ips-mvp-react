@@ -3,10 +3,7 @@ name: IPS Academic Services — Autonomous Native Windows Edge Proof
 on:
   push:
     branches:
-      - work/ips-autonomous-windows-edge-qa-20261123
       - company/ips-academic-services-2026
-      - work/ips-academic-cloud-visual-evidence-20261201
-      - work/ips-academic-final-company-20261201
   workflow_dispatch:
 
 permissions:
