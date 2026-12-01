@@ -17,10 +17,10 @@ import {createTourStages} from './academic-tour-stages.js';
     health.payments!=='integration-pending')return;
  }catch{return}
 
- const dock=document.createElement('section');dock.id='ips-company-tour';
+ const dock=document.createElement('section');dock.id='ips-company-tour';dock.classList.add('collapsed');
  dock.setAttribute('aria-label','IPS Academic Services actual manual-start company tour');
  dock.innerHTML='<header><h2>IPS ACADEMIC SERVICES · COMPANY TOUR</h2>'+
- '<button data-tour-control="collapse" aria-label="Collapse or expand company tour">▾</button></header>'+
+ '<button data-tour-control="collapse" aria-label="Collapse or expand company tour">Tour ▴</button></header>'+
  '<p class="tiny">Manual start · Real company workspaces · Fictional test identities, no real payments or external messages</p>'+
  '<div id="ips-tour-state" class="state" role="status">IDLE — not started</div>'+
  '<div class="journey-details"><div id="ips-tour-chapter" class="chapter">Press START FULL TOUR. Nothing runs automatically.</div>'+
