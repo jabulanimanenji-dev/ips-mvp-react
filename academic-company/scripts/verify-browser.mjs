@@ -51,6 +51,17 @@ const pageOpen=async(mobile,customViewport)=>{
 const overflow=async page=>{const n=await page.evaluate(()=>({width:document.documentElement.scrollWidth,inner:innerWidth}));
  assert.ok(n.width<=n.inner+7,'Academic screen horizontal overflow '+JSON.stringify(n))};
 const screen=async(page,id)=>page.screenshot({path:'academic-browser-evidence/'+id+'.png',fullPage:true,animations:'disabled'});
+// Challenge creation and delivery are recoverable asynchronous operations.
+// Verify a new real outbox row, never accidentally reuse a previous recovery link.
+async function waitForFreshMail(filter,previousId){
+ const collection=mongo.db.collection('academic_evaluation_mail');
+ for(let i=0;i<40;i++){
+  const mail=await collection.findOne({...filter,...(previousId?{_id:{$ne:previousId}}:{})},{sort:{createdAt:-1}});
+  if(mail?.text)return mail;
+  await sleep(300);
+ }
+ throw Error('New synthetic challenge delivery was not persisted within the bounded wait');
+}
 async function signIn(page,email,password){
  const videoEntry=proofPages.find(p=>p.page===page);
  if(videoEntry)videoEntry.role=rolesByEmail.get(email)||'Fictional authenticated user';
@@ -322,10 +333,12 @@ try{
   await p.getByRole('button',{name:'Forgot password?'}).click();
   await p.getByRole('heading',{name:'Reset your password'}).waitFor();
   await p.locator('input[name=email]').fill(student.email);
+  const filter={to:student.email,subject:'Your private IPS password recovery'};
+  const previous=await mongo.db.collection('academic_evaluation_mail').findOne(filter,{sort:{createdAt:-1}});
   await p.getByRole('button',{name:'Email recovery link'}).click();
   await p.getByText('If this account is verified, a one-use recovery link is being emailed now.').waitFor();
-  const mail=await mongo.db.collection('academic_evaluation_mail').findOne({to:student.email,
-   subject:'Your private IPS password recovery'},{sort:{createdAt:-1}});
+  const mail=await waitForFreshMail(filter,previous?._id);
+  if(previous)assert.notEqual(mail.text,previous.text,'Recovery must issue a new single-use challenge');
   assert.ok(mail&&mail.text.includes('#recover='),'Actual automatic recovery mail must be persisted');
   const extract=mail.text.match(/(http:\/\/127\.0\.0\.1:18122\/#recover=[^\s]+)/);
   assert.ok(extract,'Recovery URL must be actionable');
@@ -734,10 +747,56 @@ try{
  });
  await pass('Root can inspect actual delivery queue and notification exceptions from administration',async()=>{
   await rootPage.locator('.sidebar').getByRole('button',{name:'Alerts & delivery'}).click();
-  await rootPage.getByRole('heading',{name:'Email delivery operations'}).waitFor();
-  await rootPage.getByText('Delivered',{exact:true}).first().waitFor();
+  const panel=rootPage.locator('.panel').filter({has:rootPage.getByRole('heading',{name:'Written delivery operations',exact:true})});
+  await panel.getByRole('heading',{name:'Written delivery operations',exact:true}).waitFor();
+  await panel.getByText('Delivered',{exact:true}).first().waitFor();
+  await panel.getByText('Cancelled',{exact:true}).first().waitFor();
+  const cancelled=await mongo.db.collection('academic_notification_deliveries').findOne(
+   {status:'cancelled'},{sort:{createdAt:-1}});
+  assert.ok(cancelled?.id,'Lifecycle must preserve a genuinely cancelled delivery');
+  const row=panel.locator('.record').filter({hasText:cancelled.id});
+  await row.waitFor();
+  assert.equal(await row.getByRole('button',{name:'Retry delivery'}).count(),0);
+  assert.ok(!(await panel.innerText()).includes(cancelled.to||'unavailable-address-marker'));
   await overflow(rootPage);
   await screen(rootPage,'22-nyoro-private-delivery-monitor');
+ });
+ await pass('Communications manager can retry a current authorized notice; Communications staff can inspect but cannot retry',async()=>{
+  const [commManager,commStaff]=await Promise.all([
+   a.findOne({role:'manager',department:'communications',name:'Evaluation Communications Manager',status:'active'}),
+   a.findOne({role:'staff',department:'communications',name:'Evaluation Communications Associate',status:'active'})
+  ]);
+  assert.ok(commManager?.email&&commStaff?.email,'The MongoDB lifecycle must create real Communications identities');
+  rolesByEmail.set(commManager.email,'Communications Manager');rolesByEmail.set(commStaff.email,'Communications Staff');
+  const id='OUT-BROWSER-COMM-RETRY-'+Date.now();
+  const deliveries=mongo.db.collection('academic_notification_deliveries');
+  // Synthetic failed-delivery fixture; no real recipient or provider is used.
+  await deliveries.insertOne({id,accountId:vars.ROOT_EMAIL,to:vars.ROOT_EMAIL,
+   channel:'email',kind:'communications',subject:'IPS isolated browser retry',
+   text:'Synthetic non-sensitive IPS notice.',status:'failed',attempts:4,
+   createdAt:new Date(),nextAttemptAt:new Date(Date.now()+3600000)});
+  const managerView=await pageOpen(false),staffView=await pageOpen(false);
+  await signIn(managerView,commManager.email,'CommunicationsAcademic2026!');
+  await signIn(staffView,commStaff.email,'CommunicationsStaff2026!');
+  const open=async p=>{
+   await p.locator('.sidebar').getByRole('button',{name:'Updates & delivery',exact:true}).click();
+   const panel=p.locator('.panel').filter({has:p.getByRole('heading',{name:'Written delivery operations',exact:true})});
+   const row=panel.locator('.record').filter({hasText:id});
+   await row.waitFor();
+   return {panel,row};
+  };
+  const mv=await open(managerView),sv=await open(staffView);
+  assert.equal(await sv.row.getByRole('button',{name:'Retry delivery'}).count(),0);
+  assert.equal(await mv.row.getByRole('button',{name:'Retry delivery'}).count(),1);
+  assert.ok(!(await mv.panel.innerText()).includes(vars.ROOT_EMAIL));
+  assert.ok(!(await sv.panel.innerText()).includes(vars.ROOT_EMAIL));
+  await overflow(staffView);await screen(staffView,'50-communications-staff-delivery-monitor');
+  await overflow(managerView);await screen(managerView,'51-communications-manager-authorized-retry');
+  await mv.row.getByRole('button',{name:'Retry delivery'}).click();
+  await managerView.getByText('Failed notification queued for an automatic retry.').waitFor();
+  let stored;for(let i=0;i<40;i++){stored=await deliveries.findOne({id});if(stored?.status==='synthetic_dispatched')break;await sleep(300)}
+  assert.equal(stored?.status,'synthetic_dispatched');
+  assert.equal(await mongo.db.collection('academic_evaluation_mail').countDocuments({idempotencyKey:id}),1);
  });
  const rootRecovery=await pageOpen(false);
  await pass('Nyoro Root login offers one-use email recovery and secure reset view',async()=>{
@@ -745,10 +804,12 @@ try{
   await rootRecovery.getByRole('button',{name:'Recover Root password by email'}).click();
   await rootRecovery.getByRole('heading',{name:'Reset your password'}).waitFor();
   await rootRecovery.locator('input[name=email]').fill(vars.ROOT_EMAIL);
+  const filter={to:vars.ROOT_EMAIL,subject:'Nyoro IPS Root Admin password recovery'};
+  const previous=await mongo.db.collection('academic_evaluation_mail').findOne(filter,{sort:{createdAt:-1}});
   await rootRecovery.getByRole('button',{name:'Email recovery link'}).click();
-  const receipt=await mongo.db.collection('academic_evaluation_mail').findOne({
-   to:vars.ROOT_EMAIL,subject:'Nyoro IPS Root Admin password recovery'},
-   {sort:{createdAt:-1}});
+  await rootRecovery.getByText('If this account is verified, a one-use recovery link is being emailed now.').waitFor();
+  const receipt=await waitForFreshMail(filter,previous?._id);
+  if(previous)assert.notEqual(receipt.text,previous.text,'Root recovery must issue a fresh single-use challenge');
   assert.ok(receipt?.text,'Root recovery did not produce a synthetic email receipt');
   const match=receipt.text.match(/#recover=([A-Za-z0-9_-]{43})/);
   assert.ok(match,'Root reset link missing from email');
