@@ -894,6 +894,7 @@ try{
 }catch(err){console.error('IPS_ACADEMIC_'+browserLabel+'_FAIL',String(err),log.slice(-1600));process.exitCode=1}
 finally{
  const videos=[],recordingFailures=[];
+ let isolatedBusinessState=null;
  if(proofEnabled&&browser){
   for(const item of proofPages){
    try{
@@ -915,6 +916,17 @@ finally{
   }
  }
  try{
+  if(mongo?.db){
+   const names=['academic_accounts','academic_quotations','academic_commissions',
+    'academic_private_files','academic_support_cases','academic_case_messages',
+    'academic_notification_deliveries','academic_audit_events'];
+   const counts={};
+   for(const name of names)counts[name]=await mongo.db.collection(name).countDocuments({});
+   isolatedBusinessState={counts,independentProductionEvidence:false,
+    source:'real_isolated_mongodb_after_browser_actions'};
+   if(counts.academic_quotations<1||counts.academic_commissions<1||
+      counts.academic_audit_events<1)throw Error('Missing persisted academic business outcomes');
+  }else if(proofEnabled)throw Error('Isolated MongoDB was not available for result verification');
   const screenshots=[];
   for(const entry of await readdir(evidenceRoot,{withFileTypes:true})){
    if(!entry.isFile()||!entry.name.endsWith('.png'))continue;
@@ -923,13 +935,18 @@ finally{
    for await(const part of createReadStream(file))digest.update(part);
    screenshots.push({name:entry.name,bytes:meta.size,sha256:digest.digest('hex')});
   }
+  if(proofEnabled&&screenshots.length<25){
+   process.exitCode=1;recordingFailures.push({role:'Whole company',
+    errorType:'MissingVisualEvidence',explanation:'Fewer than 25 genuine browser screenshots'});
+  }
   const manifest={product:'IPS Academic Services',environment:'ISOLATED_TEST_MONGODB',
    sourceCommit:process.env.GITHUB_SHA||null,platform:process.platform,browser:browserLabel,
    fictionalTestAccounts:true,realProviderReceiptsVerified:false,paymentsVerified:false,
    generatedAt:new Date().toISOString(),result:process.exitCode?'FAILED_OR_INCOMPLETE':'PASSED_TEST_SCOPE_ONLY',
    executedChecks:proofChecks,passed:proofChecks.filter(x=>x.status==='PASS').length,
    failed:proofChecks.filter(x=>x.status==='FAIL').length,
-   videos,recordingFailures,screenshots,individualCompanyScenarioRegisterAccepted:false};
+   videos,recordingFailures,screenshots,isolatedBusinessState,
+   individualCompanyScenarioRegisterAccepted:false};
   await writeFile(join(evidenceRoot,'SOURCE_BOUND_PROOF_MANIFEST.json'),JSON.stringify(manifest,null,2)+'\n');
   console.log('IPS_SOURCE_BOUND_VISUAL_EVIDENCE',{checks:manifest.passed,videos:videos.length,
    screenshots:screenshots.length,result:manifest.result});
