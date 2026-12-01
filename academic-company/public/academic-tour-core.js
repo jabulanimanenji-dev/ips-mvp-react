@@ -47,7 +47,20 @@ export function createTourContext(roles,control) {
  ctx.go=async(key)=>{
   const expected=roleMap.get(key);if(!expected)throw Error('Unknown tour role '+key);
   const target='button[data-action="review-enter"][data-id="'+key+'"]';
-  if(!document.querySelector(target))await ctx.click('button[data-action="review-switch"]');
+  // This dock may initialize before the main application renders its first
+  // review chooser. Wait for either actual navigation surface before deciding
+  // whether to switch roles. Never click a nonexistent switch control.
+  await ctx.wait(()=>document.querySelector(target)||
+   document.querySelector('button[data-action="review-switch"]'),26000);
+  if(!document.querySelector(target))
+   await ctx.click('button[data-action="review-switch"]');
+  await ctx.wait(()=>document.querySelector(target),26000);
+  // Departmental selectors live in collapsed <details>. Expand visibly:
+  // direct element.click() on a hidden button is not acceptable visual proof.
+  if(expected.department){
+   const details=await ctx.wait(()=>document.querySelector('details.review-dept-roles'));
+   if(!details.open)await ctx.click('details.review-dept-roles summary');
+  }
   await ctx.click(target);
   await ctx.wait(async()=>{
    const account=(await ctx.api('/session')).account;
