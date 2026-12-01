@@ -5,6 +5,7 @@ import {PRIVACY_NOTICE_VERSION,ACADEMIC_INTEGRITY_VERSION,email,validEmail,valid
 import {SERVICES,SERVICE_MAP,ACADEMIC_LEVELS,academicIntegrityNotice} from './catalogue.mjs';
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {ensureBillingRecord} from './routes-finance.mjs';
+import {caseStaffScope,caseFilter} from './case-access.mjs';
 
 export function registerAcademicRoutes(ctx){
  const {app,db,documentBucket,inspectAcademicUpload,config,env,security,throttle,sendEmail,rootEmail,notify,notifyQuotation,audit,authorize,department,wrap,now,uid}=ctx;
@@ -29,22 +30,7 @@ export function registerAcademicRoutes(ctx){
  const studentOwner=(a,p)=>a?.role==='student'&&a.id===p.studentId;
  const specialistOwner=(a,p)=>a?.role==='specialist'&&a.id===p.specialistId;
  // Department membership is not authority to read every academic case or file.
- const caseStaffScope=(a,p)=>!!a&&(
-  a.department==='client_relations'&&
-   (p.coordinatorId===a.id||(a.role==='manager'&&p.coordinatorManagerId===a.id))||
-  a.department==='academic_delivery'&&
-   (p.deliveryOwnerId===a.id||(a.role==='manager'&&p.deliveryManagerId===a.id))||
-  a.department==='quality_assurance'&&
-   (p.qaOwnerId===a.id||(a.role==='manager'&&p.qaManagerId===a.id)));
- const adminOf=(a,p)=>!!a&&(a.role==='root'||
-  ['manager','staff'].includes(a.role)&&caseStaffScope(a,p));
- const caseFilter=a=>a.role==='root'?{}:
-  a.department==='client_relations'?{$or:[{coordinatorId:a.id},
-   ...(a.role==='manager'?[{coordinatorManagerId:a.id}]:[])]}:
-  a.department==='academic_delivery'?{$or:[{deliveryOwnerId:a.id},
-   ...(a.role==='manager'?[{deliveryManagerId:a.id}]:[])]}:
-  a.department==='quality_assurance'?{$or:[{qaOwnerId:a.id},
-   ...(a.role==='manager'?[{qaManagerId:a.id}]:[])]}:{id:'unavailable'};
+ const adminOf=(a,p)=>!!a&&(a.role==='root'||caseStaffScope(a,p));
 
  // Confidential academic enquiries belong to Client Relations until commissioned.
  // Academic Delivery and QA operate on case-scoped jobs, not the intake directory.
