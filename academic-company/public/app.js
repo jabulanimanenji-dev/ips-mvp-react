@@ -696,7 +696,7 @@ async function loadTab(activeEpoch){
     b('Send reset link','person-recover',p.id,'small'):'')+
    (!rootLensList&&!canApprove(a,p)&&
     (a.role==='root'||a.role==='manager'&&(canRecover(a,p)||canSuspend(a,p)||
-      p.role==='staff'&&p.managerId===a.id))?
+      p.role==='staff'&&p.managerId===a.id||p.role==='specialist'&&a.department==='specialist_network'))?
     b('Manage','person-manage',p.id,'small'):'')+
    '</div></td></tr>').join('')+'</tbody></table></div>':empty('No accounts found.'))+
    '<div class="case-actions">'+(d.hasPrevious?b('Previous accounts','directory-prev','','small'):'')+
@@ -952,6 +952,8 @@ async function peopleManagementDetail(p,a,people){
  const isManagedStaff=p.role==='staff'&&(a.role==='root'||a.role==='manager'&&p.managerId===a.id);
  const managesWorkforce=isManagedStaff||a.role==='root'&&p.role==='manager';
  const coverage=managesWorkforce?await api('/administration/people/'+encodeURIComponent(p.id)+'/workload'):null;
+ const specialistContinuity=p.role==='specialist'&&(a.role==='root'||a.role==='manager'&&a.department==='specialist_network')?
+  await api('/administration/people/'+encodeURIComponent(p.id)+'/specialist-continuity'):null;
  const reviewer=canApprove(a,p);
  const managerChoices=people.filter(x=>x.role==='manager'&&x.department===p.department&&
   x.status==='active'&&x.verified&&x.id!==p.managerId).map(x=>[x.id,x.name||x.email]);
@@ -976,6 +978,17 @@ async function peopleManagementDetail(p,a,people){
     reason,'Transfer active responsibilities'):'')+
    (coverage.total&&!coverage.choices.length?'<p>Appoint an eligible same-department replacement before transferring these duties.</p>':'')+
    (coverage.reports?'<p>Reassign reporting staff before permanently offboarding this manager.</p>':'')):'')+
+  (specialistContinuity?panel('Specialist availability and continuity',
+   'Pause new offers without cancelling accepted work, agreed fees, records or confidential files.',
+   '<p><strong>Availability:</strong> '+e(specialistContinuity.availability)+
+   ' · '+e(specialistContinuity.activeCount)+' active commissions · '+e(specialistContinuity.offerCount)+' unaccepted offers'+
+   ' · '+e(specialistContinuity.reservedSlots)+' reserved slots</p>'+
+   (specialistContinuity.status==='active'&&p.approved?form('specialist-pause',id+reason,'Pause new allocations and withdraw pending offers'):'')+
+   '<div class="small-list">'+[...specialistContinuity.commissions,...specialistContinuity.offers].map(job=>
+    record('Academic obligation',job.deadline||'Reviewed timeline',job.id,job.status,
+     a.role==='root'?b('Open job','continuity-job',job.id,'small primary'):'')).join('')+'</div>'+
+   (specialistContinuity.mayOffboard?form('people-offboard',id+reason,'Offboard Specialist and retain records'):
+    '<p class="subtle">Resolve or transfer accepted work and clear pending offers before permanent departure. Finance records are retained.</p>')):'')+
   '<details class="optional-admin-tools account-security-tools"><summary>Account access and security actions</summary>'+
    '<p>Only use these when needed. IPS records each access or status change; passwords are never shown to staff.</p>'+
    (canRecover(a,p)?'<div class="case-actions">'+b('Email password reset link','person-recover',p.id,'small')+'</div>':'')+
@@ -1108,10 +1121,13 @@ async function commissionDetail(p,a){
   api('/operations/'+encodeURIComponent(p.id)+'/files')]);
  const rootFileData=state.rootLens&&state.account?.role==='root'?await api('/operations/'+encodeURIComponent(p.id)+'/files',{operator:true}):null;
  const isRoot=state.account?.role==='root';
- const manager=isRoot||a.role==='manager';
  const specialist=a.role==='specialist'&&p.specialistId===a.id;
  const student=a.role==='student'&&p.studentId===a.id;
  const assisted=!!state.rootLens,canSimulate=!assisted||state.isEvaluation;
+ const directRoot=isRoot&&!assisted;
+ const canAllocate=directRoot||a.role==='manager'&&a.department==='academic_delivery';
+ const canQuality=directRoot||a.role==='manager'&&a.department==='quality_assurance';
+ const operator=directRoot||['manager','staff'].includes(a.role);
  let actions='';
  if(isRoot&&state.isEvaluation&&!state.rootLens&&
     p.status==='awaiting_payment_integration'&&
@@ -1119,7 +1135,7 @@ async function commissionDetail(p,a){
   actions+=panel('Fictional tour commissioning — no payment',
    'Restricted to this isolated review. This explicitly simulates the missing payment integration. It does NOT charge a customer or verify a payment.',
    '<div class="case-actions">'+b('Advance fictional tour only','tour-fictional-commission',p.id,'primary')+'</div>');
- if(manager&&p.status==='ready_for_assignment'){
+ if(canAllocate&&p.status==='ready_for_assignment'){
   const avail=await api('/operations/available-specialists?service='+encodeURIComponent(p.serviceId));
   actions+=panel('Assign an academic Specialist','',
    avail.specialists.length?form('assignment-offer',
@@ -1128,7 +1144,11 @@ async function commissionDetail(p,a){
     field('Proposed Specialist fee (PLN)','feePLN','number','e.g. 150')+
     textarea('Assignment scope and commercial terms','terms','Define permitted work, deadline, revision terms and fee'),
     'Send assignment offer'):empty('No approved Specialist is currently available for this service. Root can take responsibility directly.'))}
- if(manager&&p.status==='qa_pending')
+ if(canAllocate&&p.status==='awaiting_specialist_acceptance')
+  actions+=panel('Pending Specialist offer','Withdrawal leaves the commission available for a new allocation and does not change accepted fees.',
+   form('assignment-withdraw','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
+    textarea('Reason for withdrawal','reason','Document the availability or scope change'),'Withdraw unaccepted offer'));
+ if(canQuality&&p.status==='qa_pending')
   actions+=panel(p.fulfilmentMode==='root'?'Root-supervised release review':'Academic quality review',
    p.fulfilmentMode==='root'?'If Nyoro prepared this deliverable, the release is recorded as a supervised exception—not independent QA.':'Approve or request corrections before Student delivery.',
    form('quality','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
@@ -1153,8 +1173,8 @@ async function commissionDetail(p,a){
     '<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
     textarea('Reason for withdrawal','reason','Tell IPS why you no longer want to proceed'),
     'Withdraw unpaid request'));
- const canDeliver=(isRoot||specialist&&canSimulate)&&['specialist_assigned','root_in_progress','correction_requested','student_revision_requested'].includes(p.status);
- const canReference=isRoot||student||specialist;
+ const canDeliver=(directRoot&&p.fulfilmentMode==='root'||specialist&&canSimulate)&&['specialist_assigned','root_in_progress','correction_requested','student_revision_requested'].includes(p.status)&&p.paymentStatus!=='not_collected';
+ const canReference=directRoot||canSimulate&&(student||specialist);
  const purposes=canDeliver&&canReference?[['deliverable','Deliverable for QA'],['reference','Supporting document']]:
    canDeliver?[['deliverable','Deliverable for QA']]:[['reference','Supporting document']];
  const upload=(canReference||canDeliver)?panel('Upload a document',
@@ -1174,7 +1194,7 @@ async function commissionDetail(p,a){
     ' · '+date(m.createdAt)+'</small><p>'+e(m.body)+'</p></article>').join(''):
     empty('No correspondence yet. Start with a short message.'))+'</div>'+
   form('commission-message','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
-   ((manager||assisted)?options('Send to','audience',
+   ((operator||assisted)?options('Send to','audience',
       [['student','Student / Researcher'],['specialist','Assigned Specialist'],['shared','Both']]):'')+
    textarea('Message','body','Write a message about this job'),'Send message');
  if(isRoot&&!state.rootLens){
@@ -1229,7 +1249,7 @@ async function commissionDetail(p,a){
   root_in_progress:'You are managing this job. Upload the completed document for academic quality review. External sourcing is optional.',
   qa_pending:'An accountable IPS quality reviewer must verify the submitted work before release.',
   correction_requested:'The responsible Specialist or IPS coordinator must correct QA findings.',
-  student_revision_requested:'The Specialist must address the Student’s permitted revision request.',
+  student_revision_requested:p.fulfilmentMode==='root'?'Nyoro must address the Student’s permitted revision request.':'The Specialist must address the Student’s permitted revision request.',
   client_delivery:'The Student reviews the approved delivery and may accept or request an included revision.',
   completed:'The Student accepted delivery. The academic work history remains available.',
   cancelled:'This request was withdrawn or closed without a completed commission.'
@@ -1566,6 +1586,16 @@ async function submit(name,formNode){
    {method:'POST',body:{replacementId:data.replacementId,reason:data.reason}});
   return r.complete?'Active responsibilities were transferred. Historical records and audit trails remain intact.':
    'Some responsibilities changed during handover. Review the remaining workload before offboarding.';
+ }
+ if(name==='specialist-pause'){
+  const r=await api('/administration/people/'+encodeURIComponent(data.personId)+'/pause-allocations',
+   {method:'POST',body:{reason:data.reason}});
+  return 'New Specialist allocations paused. '+r.withdrawn+' unaccepted offers withdrawn; agreed work remains intact.';
+ }
+ if(name==='assignment-withdraw'){
+  await api('/academic/commissions/'+encodeURIComponent(data.commissionId)+'/assignment-withdraw',
+   {method:'POST',body:{reason:data.reason}});
+  return 'Unaccepted assignment offer withdrawn. The case is available for allocation.';
  }
  if(name==='people-offboard'){
   await api('/administration/people/'+encodeURIComponent(data.personId)+'/offboard',
@@ -1913,6 +1943,9 @@ if(act==='service'){remember();state.service=id;state.page='service';serviceDeta
    await api('/academic/quotes/'+encodeURIComponent(id)+'/claim',
     {method:'POST',operator:state.account?.role==='root',body:{}});
    state.message='You are now accountable for this academic enquiry.';
+  }
+  else if(act==='continuity-job'){
+   state.tab='commissions';state.opened=id;state.message='';
   }
   else if(act==='person-manage'){
    state.opened='PERSON:'+id;

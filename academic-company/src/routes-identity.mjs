@@ -2,6 +2,7 @@
 import {PRIVACY_NOTICE_VERSION,email,username,validEmail,validUsername,validPassword,hashPassword,checkPassword,publicAccount,publicDocument,strongToken,validToken} from './security.mjs';
 import {SERVICE_MAP,DEPARTMENTS} from './catalogue.mjs';
 import {SPECIALIST_AGREEMENT} from './specialist-agreement.mjs';
+import {withdrawSpecialistOffers} from './specialist-continuity.mjs';
 
 export function registerIdentityRoutes(ctx){
  const {app,db,env,config,security,throttle,sendEmail,rootEmail,notify,audit,authorize,department,wrap,now,uid}=ctx;
@@ -296,14 +297,18 @@ export function registerIdentityRoutes(ctx){
   const reserved=Math.max(active,a.activeAssignments||0);
   if(status!=='unavailable'&&max<reserved)
    return res.status(409).json({error:'Capacity cannot be reduced below currently assigned academic work.'});
-  await db.accounts.updateOne({id:a.id,status:'active'},{
-   $set:{availabilityStatus:status,maxConcurrentCases:status==='unavailable'?0:max,
-    turnaroundDays:status==='unavailable'?0:days,availabilityUpdatedAt:now()},
-   $max:{activeAssignments:reserved}});
+  const changed=await db.accounts.findOneAndUpdate({id:a.id,role:'specialist',status:'active',verified:true,approved:true,
+   ...(status!=='unavailable'?{$expr:{$lte:[{$ifNull:['$activeAssignments',0]},max]}}:{})},
+   {$set:{availabilityStatus:status,maxConcurrentCases:status==='unavailable'?0:max,
+    turnaroundDays:status==='unavailable'?0:days,availabilityUpdatedAt:now()}},{returnDocument:'after'});
+  if(!changed)return res.status(409).json({error:'Account or reserved capacity changed. Refresh availability before retrying.'});
+  const withdrawn=status==='unavailable'?await withdrawSpecialistOffers(ctx,a.id,req.actor,
+   'Specialist paused new allocations; accepted work remains assigned.'):0;
   await audit(req.actor,'academic_specialist_availability_updated',a.id,{
    status,capacity:status==='unavailable'?0:max,turnaroundDays:status==='unavailable'?0:days});
   res.json({success:true,availabilityStatus:status,maxConcurrentCases:status==='unavailable'?0:max,
-   activeAssignments:reserved,turnaroundDays:status==='unavailable'?0:days});
+   activeAssignments:Math.max(active,changed.activeAssignments||0),turnaroundDays:status==='unavailable'?0:days,
+   withdrawnOffers:withdrawn});
  }));
  app.get('/api/administration/people',wrap(async(req,res)=>{
   if(!authorize(req,res,['root','manager','staff']))return;
@@ -434,8 +439,12 @@ export function registerIdentityRoutes(ctx){
     if(!manager)return res.status(409).json({error:'Assign an active departmental manager before reactivating this employee.'});
    }
    const changed=await db.accounts.updateOne({id:target.id,status:target.status,sessionVersion:target.sessionVersion},
-    {$set:{status:decision==='suspend'?'suspended':'active'},$inc:{sessionVersion:1}});
+    {$set:{status:decision==='suspend'?'suspended':'active',
+     ...(decision==='suspend'&&target.role==='specialist'?{availabilityStatus:'unavailable',maxConcurrentCases:0,
+      turnaroundDays:0,availabilityUpdatedAt:now()}:{})},$inc:{sessionVersion:1}});
    if(!changed.modifiedCount)return res.status(409).json({error:'Account state changed. Refresh before continuing.'});
+   if(decision==='suspend'&&target.role==='specialist')
+    await withdrawSpecialistOffers(ctx,target.id,req.actor,'Specialist account access suspended; existing accepted obligations retained.');
   }else return res.status(400).json({error:'Choose a valid governed account action.'});
   await audit(req.actor,'academic_account_'+decision,target.id);
   res.json({success:true});

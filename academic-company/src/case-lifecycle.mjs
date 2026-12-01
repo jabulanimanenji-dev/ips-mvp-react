@@ -1,0 +1,52 @@
+// Pure transition plans: approval, release pointer and milestone state
+// must be committed in one compare-and-set on the actual commission.
+export const exactField=(row,key)=>Object.hasOwn(row,key)?row[key]:{$exists:false};
+export function updatedMilestones(row,changes,at){
+ return Array.isArray(row.milestones)?row.milestones.map(m=>
+  Object.hasOwn(changes,m.name)?{...m,status:changes[m.name],at}:m):[];
+}
+export function studentDocumentVisible(row,file){
+ return !!row&&!!file&&file.commissionId===row.id&&
+  (file.purpose==='reference'||file.kind==='client_reference'||
+   [row.releasedFileId,...(row.releasedFileHistory||[])].filter(Boolean).includes(file.id));
+}
+export function deliverableMatches(row,file,sandbox){
+ return !!row&&!!file&&typeof row.pendingFileId==='string'&&row.pendingFileId.length>0&&
+  file.id===row.pendingFileId&&file.commissionId===row.id&&
+  (file.purpose==='deliverable'||['academic_submission','specialist_submission'].includes(file.kind))&&
+  (file.scanStatus==='clean'||sandbox&&file.scanStatus==='synthetic_not_scanned');
+}
+export function qualityTransition(row,file,actor,decision,note,at,sandbox){
+ if(row?.status!=='qa_pending'||row.paymentStatus==='not_collected'||
+  !['approve','return_for_correction'].includes(decision)||
+  !deliverableMatches(row,file,sandbox))return null;
+ const approved=decision==='approve';
+ const qaMode=row.fulfilmentMode==='root'&&actor.role==='root'?
+  'root_supervised_exception':'independent_ips_review';
+ const filter={id:row.id,status:'qa_pending',pendingFileId:file.id,
+  revisionCount:exactField(row,'revisionCount'),specialistId:exactField(row,'specialistId'),
+  fulfilmentMode:exactField(row,'fulfilmentMode'),paymentStatus:exactField(row,'paymentStatus'),
+  qaOwnerId:exactField(row,'qaOwnerId')};
+ const set={status:approved?'client_delivery':'correction_requested',
+  qaReviewer:actor.id,qaDecision:decision,qaNote:note,qaMode,updatedAt:at,
+  milestones:updatedMilestones(row,{'Academic quality assurance':approved?'complete':'pending',
+   ...(!approved?{'Secure final delivery':'pending'}:{})},at)};
+ if(approved)set.releasedFileId=file.id;
+ return {filter,update:{$set:set,...(approved?{$addToSet:{releasedFileHistory:file.id}}:{})},qaMode};
+}
+export function clientDecisionTransition(row,file,actor,decision,note,at,rootOperatorId){
+ if(row?.status!=='client_delivery'||row.studentId!==actor.id||
+  row.paymentStatus==='not_collected'||!file||file.id!==row.releasedFileId||
+  file.commissionId!==row.id||!['accept','request_revision'].includes(decision))return null;
+ const revision=decision==='request_revision',used=row.revisionCount??0,allowance=row.revisionAllowance??1;
+ if(!Number.isSafeInteger(used)||used<0||!Number.isSafeInteger(allowance)||allowance<0||
+  revision&&used>=allowance)return null;
+ return {filter:{id:row.id,studentId:actor.id,status:'client_delivery',releasedFileId:file.id,
+  revisionCount:exactField(row,'revisionCount'),revisionAllowance:exactField(row,'revisionAllowance'),
+  paymentStatus:exactField(row,'paymentStatus')},
+  update:{$set:{status:revision?'student_revision_requested':'completed',
+   studentDecisionNote:note,updatedAt:at,revisionCount:used+(revision?1:0),
+   milestones:updatedMilestones(row,{'Secure final delivery':revision?'pending':'complete',
+    ...(revision?{'Academic quality assurance':'pending'}:{})},at),
+   ...(rootOperatorId?{rootEvaluationDecision:true,decisionActorId:rootOperatorId}:{})}}};
+}

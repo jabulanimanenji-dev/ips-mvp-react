@@ -1,4 +1,5 @@
 // Governance of live IPS people without deleting Root or historical obligations.
+import {activeAssignmentFilter,pendingOfferFilter,withdrawSpecialistOffers} from './specialist-continuity.mjs';
 const employee=a=>a&&['manager','staff'].includes(a.role);
 const canRead=(actor,target)=>actor?.role==='root'||
  actor?.role==='manager'&&(
@@ -41,6 +42,8 @@ async function workload(db,target){
 
 export function registerPeopleGovernanceRoutes(ctx){
  const {app,db,authorize,wrap,audit,now,notify,rootEmail}=ctx;
+ const manageSpecialist=(actor,target)=>target.role==='specialist'&&
+  (actor.role==='root'||actor.role==='manager'&&actor.department==='specialist_network');
  const getTarget=async(req,res)=>{
   if(!authorize(req,res,['root','manager']))return null;
   const a=await db.accounts.findOne({id:req.params.id});
@@ -149,13 +152,50 @@ export function registerPeopleGovernanceRoutes(ctx){
    'IPS transferred academic responsibilities to your workspace. Review your assigned queues.','workforce');
   res.json({success:true,transferred,remaining,complete:Object.values(remaining).every(n=>n===0)});
  }));
+ app.get('/api/administration/people/:id/specialist-continuity',wrap(async(req,res)=>{
+  const target=await getTarget(req,res);if(!target)return;
+  if(!manageSpecialist(req.actor,target))return res.status(403).json({error:'Specialist Network management authority required.'});
+  const active=activeAssignmentFilter(target.id),pending=pendingOfferFilter(target.id);
+  const projection={id:1,status:1,deadline:1,_id:0};
+  const [commissions,offers,activeCount,offerCount]=await Promise.all([
+   db.projects.find(active,{projection}).sort({updatedAt:-1}).limit(100).toArray(),
+   db.projects.find(pending,{projection}).sort({updatedAt:-1}).limit(100).toArray(),
+   db.projects.countDocuments(active),db.projects.countDocuments(pending)]);
+  res.json({commissions,offers,activeCount,offerCount,reservedSlots:target.activeAssignments||0,
+   availability:target.availabilityStatus||'unavailable',status:target.status,
+   mayOffboard:req.actor.role==='root'&&target.status!=='disabled'&&target.availabilityStatus==='unavailable'&&
+    !activeCount&&!offerCount&&!(target.activeAssignments||0)});
+ }));
+ app.post('/api/administration/people/:id/pause-allocations',wrap(async(req,res)=>{
+  const target=await getTarget(req,res);if(!target)return;
+  if(!manageSpecialist(req.actor,target))return res.status(403).json({error:'Specialist Network management authority required.'});
+  const reason=String(req.body?.reason||'').trim();
+  if(!validReason(reason))return res.status(400).json({error:'Explain the documented allocation pause.'});
+  if(target.status!=='active'||!target.approved)return res.status(409).json({error:'Only an approved active Specialist may pause allocations.'});
+  const updated=await db.accounts.findOneAndUpdate({id:target.id,role:'specialist',status:'active',approved:true},
+   {$set:{availabilityStatus:'unavailable',maxConcurrentCases:0,turnaroundDays:0,
+    availabilityUpdatedAt:now(),allocationPauseReason:reason}},{returnDocument:'after'});
+  if(!updated)return res.status(409).json({error:'Specialist account changed. Refresh before continuing.'});
+  const withdrawn=await withdrawSpecialistOffers(ctx,target.id,req.actor,reason);
+  await audit(req.actor,'academic_specialist_allocations_paused',target.id,{reason,withdrawn});
+  await notify(target.id,'IPS paused new assignment allocations. Existing agreed work and fee records remain intact. Contact IPS about continuity.','workforce');
+  res.json({success:true,withdrawn,acceptedWorkRetained:true});
+ }));
  app.post('/api/administration/people/:id/offboard',wrap(async(req,res)=>{
   const target=await getTarget(req,res);if(!target)return;
-  if(!canManageStaff(req.actor,target))
-   return res.status(403).json({error:'Only Root or the staff member’s own manager can offboard this employee.'});
+  const specialist=target.role==='specialist'&&req.actor.role==='root';
+  if(!canManageStaff(req.actor,target)&&!specialist)
+   return res.status(403).json({error:'Only authorized personnel management can offboard this account.'});
   if(target.status==='disabled')return res.status(409).json({error:'The employee has already been offboarded.'});
   const reason=String(req.body?.reason||'').trim();
   if(!validReason(reason))return res.status(400).json({error:'Explain the employee offboarding in writing.'});
+  if(specialist){
+   if(target.availabilityStatus!=='unavailable')return res.status(409).json({error:'Pause Specialist allocations before offboarding.'});
+   const [active,pending]=await Promise.all([db.projects.countDocuments(activeAssignmentFilter(target.id)),
+    db.projects.countDocuments(pendingOfferFilter(target.id))]);
+   if(active||pending||target.activeAssignments)
+    return res.status(409).json({error:'Resolve or take responsibility for active work and withdraw pending offers before offboarding this Specialist.',active,pending,reservedSlots:target.activeAssignments||0});
+  }
   if(target.role==='manager'){
    const count=await db.accounts.countDocuments({role:'staff',managerId:target.id,
     status:{$ne:'disabled'}});
@@ -164,12 +204,13 @@ export function registerPeopleGovernanceRoutes(ctx){
   const counts=await workload(db,target);
   if(Object.values(counts).some(Boolean))
    return res.status(409).json({error:'Transfer every active academic responsibility before offboarding this employee.',counts});
-  const changed=await db.accounts.updateOne({id:target.id,status:target.status,sessionVersion:target.sessionVersion},{$set:{
+  const changed=await db.accounts.updateOne({id:target.id,status:target.status,sessionVersion:target.sessionVersion,
+   ...(specialist?{availabilityStatus:'unavailable',$expr:{$eq:[{$ifNull:['$activeAssignments',0]},0]}}:{})},{$set:{
    status:'disabled',offboardedAt:now(),offboardedBy:req.actor.id,
    accountDisableReason:reason},$inc:{sessionVersion:1}});
   if(!changed.modifiedCount)return res.status(409).json({error:'Employee state changed. Refresh before offboarding.'});
-  await audit(req.actor,'academic_employee_offboarded',target.id,{reason,
-   historicalRecordsPreserved:true});
+  await audit(req.actor,specialist?'academic_specialist_offboarded':'academic_employee_offboarded',target.id,{reason,
+   historicalRecordsPreserved:true,acceptedFeeRecordsPreserved:true});
   res.json({success:true,disabled:true,sessionsRevoked:true,recordsPreserved:true});
  }));
 }

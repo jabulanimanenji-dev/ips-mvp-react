@@ -6,6 +6,7 @@ import mongoose from 'mongoose';
 import {SPECIALIST_AGREEMENT} from '../src/specialist-agreement.mjs';
 import {Throttle} from '../src/security.mjs';
 import {caseStaffScope,caseFilter} from '../src/case-access.mjs';
+import {qualityTransition,clientDecisionTransition,studentDocumentVisible} from '../src/case-lifecycle.mjs';
 import {startFakeClamd} from './scan-test-server.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 
@@ -51,7 +52,7 @@ const brief=(serviceId='academic-editing')=>({
  serviceId,academicLevel:'Undergraduate',subject:'Pediatric Nursing Research',
  requirements:'I need academic editing feedback on my independently written literature review, with tracked clarity and citation comments.',
  institutionGuidance:'Follow university author-contribution and academic integrity policy.',
- deadline:'2026-12-15',integrityAcknowledged:true,contactChannel:'workspace'
+ deadline:new Date(Date.now()+14*86400000).toISOString().slice(0,10),integrityAcknowledged:true,contactChannel:'workspace'
 });
 let rootCookie,studentCookie,specialistCookie,managerCookie,staffCookie,otherCookie;
 let studentMail,specialistMail,pendingSpecialistMail,managerMail,staffMail,guestReference,commissionId,quoteId,academicFileId;
@@ -260,7 +261,7 @@ try{
   const intakeBefore=await call('/academic/quotes',{cookie:staffCookie});
   assert.ok(intakeBefore.data.quotes.some(x=>x.id===q.id),'Unassigned work must be available to responsible intake staff');
   const intakeUser=await db.collection('academic_accounts').findOne({email:staffMail});
-  const scopedFilter={$or:[{assignedTo:intakeUser.id},{assignedTo:''},{assignedTo:null},
+  const scopedFilter={status:{$ne:'awaiting_contact_verification'},$or:[{assignedTo:intakeUser.id},{assignedTo:''},{assignedTo:null},
    {assignedTo:{$exists:false}}]};
   assert.equal((await call('/academic/dashboard',{cookie:staffCookie})).data.metrics.enquiries,
    await db.collection('academic_quotations').countDocuments(scopedFilter),
@@ -900,6 +901,11 @@ try{
   const approved=await call('/academic/commissions/'+commissionId+'/quality',withAuth(rootCookie,{
    decision:'approve',note:'Second editorial review confirmed consistency and correct ownership boundaries.'}));
   assert.equal(approved.data.commission.status,'client_delivery');
+  assert.equal(approved.data.commission.releasedFileId,corrected.data.submissionId);
+  const atomic=await db.collection('academic_commissions').findOne({id:commissionId});
+  assert.equal(atomic.releasedFileId,corrected.data.submissionId);
+  assert.ok(atomic.releasedFileHistory.includes(corrected.data.submissionId));
+  assert.equal(atomic.milestones.find(x=>x.name==='Academic quality assurance').status,'complete');
   const rejected=await fetch(url+'/api/academic/files/'+academicFileId,{headers:{Cookie:studentCookie}});
   assert.equal(rejected.status,403,'Student must never download the QA-rejected academic draft');
   const released=await fetch(url+'/api/academic/files/'+corrected.data.submissionId,{headers:{Cookie:studentCookie}});
@@ -908,6 +914,10 @@ try{
  await assertCheck('Student requests revision; Specialist returns final file; Root QA approves; student accepts',async()=>{
   await call('/academic/commissions/'+commissionId+'/student-decision',withAuth(studentCookie,{
    decision:'request_revision',note:'Please clarify the editorial explanation of qualitative sampling limitations.'}));
+  const duringRevision=await call('/academic/commissions/'+commissionId+'/files',{cookie:studentCookie});
+  assert.equal(duringRevision.data.files.length,1,'Retain already approved delivery during a revision');
+  await call('/academic/files/'+duringRevision.data.files[0].id,{cookie:studentCookie});
+  await call('/academic/files/'+academicFileId,{cookie:studentCookie},403);
   const doc=await upload('Final corrected academic editing feedback: nursing literature citations checked and qualitative sampling limitations explained.');
   await call('/academic/commissions/'+commissionId+'/quality',withAuth(rootCookie,{decision:'approve',
    note:'IPS independent academic QA confirms corrected feedback and appropriate client release.'}));
@@ -1691,7 +1701,7 @@ try{
    subject:'Review of student-owned research text',academicLevel:'Undergraduate',
    requirements:'Only legitimate editorial guidance on the student-owned text.',
    deliverables:'Tracked feedback on a permitted independent academic draft.',
-   deadline:'2026-12-20',priceMinor:35000,currency:'PLN',
+   deadline:new Date(Date.now()+19*86400000).toISOString().slice(0,10),priceMinor:35000,currency:'PLN',
    paymentStatus:'synthetic_test_only',evaluationPayment:true,
    status:'ready_for_assignment',revisionCount:0,createdAt:at,updatedAt:at,
    milestones:[{name:'Specialist assignment',status:'pending',at:null}]
@@ -1720,6 +1730,28 @@ try{
   assert.ok(!(await call('/academic/assignment-offers',{cookie:specialistCookie}))
    .data.offers.some(x=>x.id===pendingId),'Withdrawn offer must disappear from Specialist inbox');
   await db.collection('academic_commissions').deleteOne({id:pendingId});
+  const coverageId='IPS-A-CI-PAUSE-'+random();
+  await db.collection('academic_commissions').insertOne({...baseJob,id:coverageId,quoteId:'IPS-Q-CI-PAUSE-'+random()});
+  await call('/academic/commissions/'+coverageId+'/assignment-offer',withAuth(rootCookie,offerBody),201);
+  await call('/administration/people/'+specialist.id+'/pause-allocations',
+   withAuth(managerCookie,{reason:'Unauthorized Client Relations allocation pause.'}),403);
+  const paused=await call('/administration/people/'+specialist.id+'/pause-allocations',
+   withAuth(rootCookie,{reason:'Specialist leave coverage pauses new allocations and preserves accepted obligations.'}));
+  assert.equal(paused.data.withdrawn,1);
+  assert.equal((await db.collection('academic_commissions').findOne({id:coverageId})).status,'ready_for_assignment');
+  await call('/academic/commissions/'+coverageId+'/assignment-decision',withAuth(specialistCookie,{decision:'accept'}),409);
+  await call('/administration/people/'+specialist.id+'/offboard',
+   withAuth(rootCookie,{reason:'Offboarding must not orphan the earlier accepted academic commission.'}),409);
+  const continuity=await call('/administration/people/'+specialist.id+'/specialist-continuity',{cookie:rootCookie});
+  assert.ok(continuity.data.activeCount>=1);
+  assert.equal(continuity.data.mayOffboard,false);
+  await call('/specialist/availability',{method:'PATCH',cookie:specialistCookie,body:{
+   availabilityStatus:'available',maxConcurrentCases:Math.max(2,(previous.activeAssignments||0)+1),turnaroundDays:7}});
+  await call('/academic/commissions/'+coverageId+'/assignment-offer',withAuth(rootCookie,offerBody),201);
+  await call('/academic/commissions/'+coverageId+'/assignment-withdraw',
+   withAuth(rootCookie,{reason:'Confirmed withdrawal of the unaccepted offer following changed coverage.'}));
+  await call('/academic/commissions/'+coverageId+'/assignment-decision',withAuth(specialistCookie,{decision:'accept'}),409);
+  await db.collection('academic_commissions').deleteOne({id:coverageId});
   await call('/academic/commissions/'+id+'/assignment-offer',
    withAuth(staffCookie,offerBody),403);
   await call('/academic/commissions/'+id+'/assignment-decision',

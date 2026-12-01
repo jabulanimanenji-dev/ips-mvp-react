@@ -64,7 +64,7 @@ try{
   academicLevel:'Undergraduate',subject:'Pediatric Nursing and Research Methods',
   requirements:'EVALUATION ONLY: a student asks for chapter structure and methodology coaching on an independently authored nursing research thesis.',
   institutionGuidance:'EVALUATION ONLY: guidance must preserve student authorship and require source verification.',
-  deadline:'2026-12-20',integrityAcknowledged:true,
+  deadline:new Date(Date.now()+19*86400000).toISOString().slice(0,10),integrityAcknowledged:true,
   status:'accepted',scopeDecision:'approved',scopeNote:'Permissible coaching and editorial support only.',
   priceMinor:32000,currency:'PLN',deliverables:'Methodology consultation, chapter feedback and research planning notes.',
   terms:'EVALUATION ONLY: fictional quote; no real contract, charge or payment.',
@@ -72,7 +72,7 @@ try{
  await quotes.updateOne({id:q.id},{$setOnInsert:q},{upsert:true});
  const newQ={id:'IPS-Q-EVAL-EDITING',studentId:stu.id,username:stu.username,contactEmail:stu.email,
   contactChannel:'workspace',serviceId:'academic-editing',serviceName:'Academic Editing & Proofreading',
-  academicLevel:'Undergraduate',subject:'Nursing Literature Review',deadline:'2026-12-10',
+  academicLevel:'Undergraduate',subject:'Nursing Literature Review',deadline:new Date(Date.now()+9*86400000).toISOString().slice(0,10),
   requirements:'EVALUATION ONLY: feedback on student-authored research language and referencing; no ghostwriting.',
   institutionGuidance:'Use the student provided institutional style guide.',integrityAcknowledged:true,
   status:'received',scopeDecision:'pending',priceMinor:null,currency:'PLN',createdAt:now,updatedAt:now,synthetic:true};

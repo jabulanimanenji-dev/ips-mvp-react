@@ -2,6 +2,7 @@
 import {publicDocument} from './security.mjs';
 import {reconcileResendDelivery} from './routes-resend-webhook.mjs';
 import {caseFilter} from './case-access.mjs';
+import {withdrawPendingOffer} from './specialist-continuity.mjs';
 export function registerSupportRoutes(ctx){
  const {app,db,rootEmail,notify,audit,authorize,department,wrap,now,uid}=ctx;
  const canSee=(a,t)=>a&&(a.role==='root'||a.id===t.ownerId||
@@ -118,7 +119,8 @@ export function registerSupportRoutes(ctx){
   if(!canSee(req.actor,t))return res.status(403).json({error:'You cannot resolve this case.'});
   if(['manager','staff'].includes(req.actor.role)&&t.assignedTo!==req.actor.id)
    return res.status(403).json({error:'Only the responsible employee may resolve this support case.'});
-  const p=await db.support.findOneAndUpdate({id:t.id,status:'open'},
+  const p=await db.support.findOneAndUpdate({id:t.id,status:'open',
+   ...(['manager','staff'].includes(req.actor.role)?{assignedTo:req.actor.id}:{})},
    {$set:{status:'closed',closedBy:req.actor.id,closedAt:now(),updatedAt:now()}},{returnDocument:'after'});
   if(!p)return res.status(409).json({error:'Support case already closed.'});
   await audit(req.actor,'academic_support_resolved',t.id);
@@ -374,6 +376,17 @@ export function beginCompanyAutomation(ctx){
     if(prior.specialistId)await notify(prior.specialistId,
      'The IPS assignment offer for '+p.id+' expired and is no longer available.','assignment_offer');
    }
+   // Recover an interrupted allocation pause or an offer created concurrently
+   // with suspension. Filter before limiting so eligible pending work cannot
+   // starve the exception queue. Never change accepted assignments automatically.
+   const unavailableOffers=await db.projects.aggregate([
+    {$match:{status:'awaiting_specialist_acceptance'}},
+    {$lookup:{from:'academic_accounts',localField:'assignmentOffer.specialistId',foreignField:'id',as:'candidate'}},
+    {$match:{$nor:[{candidate:{$elemMatch:{role:'specialist',verified:true,approved:true,status:'active',
+     availabilityStatus:{$in:['available','limited']},maxConcurrentCases:{$gt:0}}}}]}},
+    {$project:{candidate:0}},{$limit:100}]).toArray();
+   for(const p of unavailableOffers)await withdrawPendingOffer(ctx,p,{id:'system',role:'system'},
+    'Specialist is no longer eligible for new allocation; automated unaccepted-offer recovery.');
    const overdue=new Date(Date.now()-24*3600000);
    for(const p of await db.projects.find({status:'qa_pending',updatedAt:{$lt:overdue}}).limit(100).toArray())
     await escalate('qa_escalation',p.id,'Academic deliverable QA overdue for '+p.id);

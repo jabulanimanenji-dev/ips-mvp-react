@@ -787,7 +787,7 @@ try{
     body:JSON.stringify({serviceId:'academic-editing',academicLevel:'Undergraduate',
      subject:'Intake Ownership Browser Verification',
      requirements:'I need editorial feedback on my independently authored literature review and referencing.',
-     institutionGuidance:'Use appropriate faculty reference guidance.',deadline:'2026-12-30',
+     institutionGuidance:'Use appropriate faculty reference guidance.',deadline:new Date(Date.now()+29*86400000).toISOString().slice(0,10),
      integrityAcknowledged:true,contactChannel:'workspace'})});
    return {status:res.status,body:await res.json()};
   });
@@ -845,7 +845,7 @@ try{
      subject:'Browser Academic Clarification Workflow',
      requirements:'I require legitimate editorial comments on student-authored academic research text.',
      institutionGuidance:'Faculty style instructions will be supplied after clarification.',
-     deadline:'2026-12-30',contactChannel:'workspace',integrityAcknowledged:true})});
+     deadline:new Date(Date.now()+29*86400000).toISOString().slice(0,10),contactChannel:'workspace',integrityAcknowledged:true})});
    return {status:r.status,body:await r.json()};
   });
   assert.equal(q.status,201,JSON.stringify(q.body));

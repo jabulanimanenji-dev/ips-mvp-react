@@ -3,7 +3,8 @@
 // Capacity is reserved atomically only when the Specialist accepts the scoped
 // work and agreed fee; decline/expiry returns the job to allocation.
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
-import {caseStaffScope} from './case-access.mjs';
+import {caseStaffScope,caseFilter} from './case-access.mjs';
+import {allocationEligible,withdrawPendingOffer} from './specialist-continuity.mjs';
 
 export function registerAssignmentOfferRoutes(ctx){
  const {app,db,authorize,wrap,audit,notify,now,uid,rootEmail}=ctx;
@@ -61,14 +62,37 @@ export function registerAssignmentOfferRoutes(ctx){
   const offer={specialistId:id,feeMinor,terms,version,createdBy:req.actor.id,
    createdAt:at,expiresAt};
   const updated=await db.projects.findOneAndUpdate({id:p.id,status:'ready_for_assignment',
-    specialistId:'',paymentStatus:{$ne:'not_collected'},assignmentVersion:p.assignmentVersion||{$exists:false}},
+    specialistId:'',paymentStatus:{$ne:'not_collected'},
+    assignmentVersion:Object.hasOwn(p,'assignmentVersion')?p.assignmentVersion:{$exists:false},
+    ...(req.actor.role==='manager'?caseFilter(req.actor):{})},
    {$set:{status:'awaiting_specialist_acceptance',assignmentOffer:offer,
     assignmentVersion:version,updatedAt:at}},{returnDocument:'after'});
   if(!updated)return res.status(409).json({error:'Another manager updated this commission. Refresh the allocation.'});
+  // Close the read/insert gap if the candidate paused or lost approval while
+  // the offer was being written. Acceptance independently reserves only an active slot.
+  const current=await db.accounts.findOne({id,role:'specialist'});
+  if(!allocationEligible(current)||current.specialistAgreementVersion!==SPECIALIST_AGREEMENT_VERSION||
+   !current.expertise?.includes(p.serviceId)){
+   const withdrawn=await withdrawPendingOffer(ctx,updated,req.actor,'Specialist eligibility changed while issuing the offer.');
+   if(withdrawn)return res.status(409).json({error:'Specialist availability changed. The unaccepted offer was withdrawn.'});
+   return res.status(409).json({error:'The assignment changed during the offer. Refresh the case.'});
+  }
   await audit(req.actor,'academic_specialist_offer_issued',p.id,{specialistId:id,version,feeMinor});
   await notify(id,'IPS has offered scoped '+p.serviceName+' work '+p.id+
    '. Review the deadline, fee and terms in your Specialist workspace.','assignment_offer');
   res.status(201).json({offered:true,commissionId:p.id,status:updated.status,expiresAt});
+ }));
+ app.post('/api/academic/commissions/:id/assignment-withdraw',wrap(async(req,res)=>{
+  if(!requireOffer(req,res))return;
+  const reason=String(req.body?.reason||'').trim();
+  if(reason.length<15||reason.length>900)return res.status(400).json({error:'Document why this unaccepted assignment offer must be withdrawn.'});
+  const job=await db.projects.findOne({id:req.params.id,status:'awaiting_specialist_acceptance'});
+  if(!job)return res.status(409).json({error:'No pending assignment offer remains.'});
+  if(req.actor.role==='manager'&&!caseStaffScope(req.actor,job))
+   return res.status(403).json({error:'Only the accountable Academic Delivery manager may withdraw this offer.'});
+  const changed=await withdrawPendingOffer(ctx,job,req.actor,reason,'withdrawn_by_management');
+  if(!changed)return res.status(409).json({error:'The offer was already accepted, declined or withdrawn.'});
+  res.json({success:true,commissionId:job.id,status:changed.status,capacityChanged:false});
  }));
  app.post('/api/academic/commissions/:id/assignment-decision',wrap(async(req,res)=>{
   if(!authorize(req,res,['specialist']))return;

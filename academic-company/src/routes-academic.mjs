@@ -6,6 +6,7 @@ import {SERVICES,SERVICE_MAP,ACADEMIC_LEVELS,academicIntegrityNotice} from './ca
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {ensureBillingRecord} from './routes-finance.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
+import {qualityTransition,clientDecisionTransition,studentDocumentVisible,exactField} from './case-lifecycle.mjs';
 
 export function registerAcademicRoutes(ctx){
  const {app,db,documentBucket,inspectAcademicUpload,config,env,security,throttle,sendEmail,rootEmail,notify,notifyQuotation,audit,authorize,department,wrap,now,uid}=ctx;
@@ -21,6 +22,8 @@ export function registerAcademicRoutes(ctx){
   const x=publicDocument(p);
   if(a?.role==='student'){
    delete x.assignmentOffer;delete x.assignmentHistory;delete x.specialistFeeMinor;
+   if(x.pendingFileId!==x.releasedFileId)delete x.pendingFileId;
+   delete x.caseOwnershipHistory;
   }else if(a?.role==='specialist'){
    delete x.studentId;delete x.priceMinor;delete x.coordinatorId;
    if(x.assignmentOffer)delete x.assignmentOffer.createdBy;
@@ -605,6 +608,7 @@ export function registerAcademicRoutes(ctx){
   if(!specialist)return res.status(400).json({error:'Select a verified and approved IPS academic Specialist.'});
   const p=await db.projects.findOne({id:req.params.id,status:'ready_for_assignment'});
   if(!p)return res.status(409).json({error:'The commission cannot be assigned until verified payment readiness.'});
+  if(req.actor.role==='manager'&&!caseStaffScope(req.actor,p))return denial(res);
   if(specialist.specialistAgreementVersion!==SPECIALIST_AGREEMENT_VERSION)
    return res.status(409).json({error:'This Specialist must accept the current confidentiality agreement before being assigned private academic work.'});
   if(!specialist.expertise?.includes(p.serviceId))
@@ -624,7 +628,8 @@ export function registerAcademicRoutes(ctx){
   if(!claim)return res.status(409).json({error:'Specialist capacity is full. Choose another available academic professional.'});
   let updated;
   try{
-   updated=await db.projects.findOneAndUpdate({id:p.id,status:'ready_for_assignment',specialistId:''},
+   updated=await db.projects.findOneAndUpdate({id:p.id,status:'ready_for_assignment',specialistId:'',
+    paymentStatus:{$ne:'not_collected'},...(req.actor.role==='manager'?caseFilter(req.actor):{})},
     {$set:{specialistId:specialist.id,status:'specialist_assigned',assignedBy:req.actor.id,updatedAt:now()}},
     {returnDocument:'after'});
   }catch(err){
@@ -668,7 +673,8 @@ export function registerAcademicRoutes(ctx){
    uploadedBy:req.rootOperatorId||req.actor.id,
    ...(req.rootOperatorId?{rootAssisted:true}:{} )};
   await db.files.insertOne(file);
-  const changed=await db.projects.findOneAndUpdate({id:p.id,status:p.status},
+  const changed=await db.projects.findOneAndUpdate({id:p.id,status:p.status,specialistId:req.actor.id,
+   revisionCount:exactField(p,'revisionCount'),paymentStatus:exactField(p,'paymentStatus')},
    {$set:{status:'qa_pending',pendingFileId:file.id,updatedAt:now()}},{returnDocument:'after'});
   if(!changed){await db.files.deleteOne({id:file.id});return res.status(409).json({error:'Commission changed during upload.'})}
   await audit(req.actor,'academic_deliverable_submitted',p.id,{fileId:file.id});
@@ -718,7 +724,8 @@ export function registerAcademicRoutes(ctx){
    ...(req.rootOperatorId?{rootAssisted:true}:{})};
   try{
    await db.files.insertOne(file);
-   const changed=await db.projects.findOneAndUpdate({id:p.id,status:p.status},
+   const changed=await db.projects.findOneAndUpdate({id:p.id,status:p.status,specialistId:req.actor.id,
+    revisionCount:exactField(p,'revisionCount'),paymentStatus:exactField(p,'paymentStatus')},
     {$set:{status:'qa_pending',pendingFileId:id,updatedAt:now()}},{returnDocument:'after'});
    if(!changed){
     await db.files.deleteOne({id});
@@ -743,38 +750,20 @@ export function registerAcademicRoutes(ctx){
   const decision=String(req.body?.decision||''),note=String(req.body?.note||'').trim();
   if(!['approve','return_for_correction'].includes(decision)||note.length<15||note.length>2500)
    return res.status(400).json({error:'A documented academic quality decision and specific feedback are required.'});
-  if(req.actor.role==='manager'){
-   const owned=await db.projects.findOne({id:req.params.id,status:'qa_pending'});
-   if(!owned||!canSee(req.actor,owned))
-    return res.status(403).json({error:'Claim or be assigned this Quality Assurance review before authorizing a client release.'});
-  }
-  if(!config.sandbox&&decision==='approve'){
-   const candidate=await db.projects.findOne({id:req.params.id,status:'qa_pending'});
-   const released=candidate?.pendingFileId?await db.files.findOne({id:candidate.pendingFileId}):null;
-   if(!released||released.scanStatus!=='clean')
-    return res.status(409).json({error:'The academic document must pass verified security screening before QA release.'});
-  }
-  const p=await db.projects.findOneAndUpdate({id:req.params.id,status:'qa_pending',pendingFileId:{$ne:''}},
-   {$set:{status:decision==='approve'?'client_delivery':'correction_requested',
-    qaReviewer:req.actor.id,qaDecision:decision,qaNote:note,updatedAt:now()}},{returnDocument:'after'});
-  if(!p)return res.status(409).json({error:'No submitted academic work awaits QA.'});
-  // Nyoro may supervise emergency fulfilment, but must never mislabel a Root-authored
-  // deliverable reviewed by that same operator as an independent academic QA review.
-  const qaMode=p.fulfilmentMode==='root'&&req.actor.role==='root'?
-   'root_supervised_exception':'independent_ips_review';
-  await db.projects.updateOne({id:p.id},{$set:{qaMode}});
-  if(decision==='approve')await db.projects.updateOne({id:p.id,status:'client_delivery'},
-   {$set:{releasedFileId:p.pendingFileId},
-    $addToSet:{releasedFileHistory:p.pendingFileId}});
-  await db.projects.updateOne({id:p.id,'milestones.name':'Academic quality assurance'},
-   {$set:{'milestones.$.status':decision==='approve'?'complete':'pending',
-    'milestones.$.at':now()}});
-  if(decision==='return_for_correction')await db.projects.updateOne({id:p.id,'milestones.name':'Secure final delivery'},
-   {$set:{'milestones.$.status':'pending'}});
-  await notify(decision==='approve'?p.studentId:p.specialistId,
+  const current=await db.projects.findOne({id:req.params.id,status:'qa_pending'});
+  if(!current)return res.status(409).json({error:'No submitted academic work awaits QA.'});
+  if(req.actor.role==='manager'&&!caseStaffScope(req.actor,current))
+   return res.status(403).json({error:'Claim or be assigned this Quality Assurance review before authorizing a client release.'});
+  const file=typeof current.pendingFileId==='string'&&current.pendingFileId?
+   await db.files.findOne({id:current.pendingFileId,commissionId:current.id}):null;
+  const planned=qualityTransition(current,file,req.actor,decision,note,now(),config.sandbox);
+  if(!planned)return res.status(409).json({error:'QA requires the exact submitted academic deliverable, verified screening and valid commissioning.'});
+  const p=await db.projects.findOneAndUpdate(planned.filter,planned.update,{returnDocument:'after'});
+  if(!p)return res.status(409).json({error:'The submitted document, case responsibility or review state changed. Reload before reviewing.'});
+  await audit(req.actor,'academic_qa_'+decision,p.id,{note,qaMode:planned.qaMode,reviewedFileId:file.id,sha256:file.sha256});
+  await notify(decision==='approve'?p.studentId:p.specialistId||rootEmail,
    'IPS academic quality review '+(decision==='approve'?'approved delivery':'requested corrections')+' on '+p.id,'quality');
-  await audit(req.actor,'academic_qa_'+decision,p.id,{note,qaMode});
-  res.json({commission:commissionView(await db.projects.findOne({id:p.id}))});
+  res.json({commission:commissionView(p,req.actor)});
  }));
  app.post('/api/academic/commissions/:id/student-decision',wrap(async(req,res)=>{
   if(!authorize(req,res,['student']))return;
@@ -783,40 +772,28 @@ export function registerAcademicRoutes(ctx){
   const note=String(req.body?.note||'').trim();
   if(decision==='request_revision'&&(note.length<15||note.length>1700))
    return res.status(400).json({error:'Describe the academic revision needed.'});
-  const condition={id:req.params.id,studentId:req.actor.id,status:'client_delivery'};
-  if(decision==='request_revision'){
-   const current=await db.projects.findOne(condition,
-    {projection:{revisionCount:1,revisionAllowance:1}});
-   if(current&&(current.revisionCount||0)>=(current.revisionAllowance??1))
-    return res.status(409).json({error:'The agreed revision allowance is exhausted. Contact IPS for an updated written scope.'});
-   condition.revisionCount={$lt:Math.max(0,current?.revisionAllowance??1)};
-  }
-  const p=await db.projects.findOneAndUpdate(condition,
-   {$set:{status:decision==='accept'?'completed':'student_revision_requested',
-     studentDecisionNote:note,updatedAt:now(),...(req.rootOperatorId?{rootEvaluationDecision:true,decisionActorId:req.rootOperatorId}:{})},
-    $inc:{revisionCount:decision==='request_revision'?1:0}},{returnDocument:'after'});
-  if(!p)return res.status(409).json({error:'No academic delivery is awaiting your decision.'});
+  const current=await db.projects.findOne({id:req.params.id,studentId:req.actor.id,status:'client_delivery'});
+  if(!current)return res.status(409).json({error:'No academic delivery is awaiting your decision.'});
+  if(decision==='request_revision'&&(current.revisionCount||0)>=(current.revisionAllowance??1))
+   return res.status(409).json({error:'The agreed revision allowance is exhausted. Contact IPS for an updated written scope.'});
+  const file=typeof current.releasedFileId==='string'&&current.releasedFileId?
+   await db.files.findOne({id:current.releasedFileId,commissionId:current.id}):null;
+  const planned=clientDecisionTransition(current,file,req.actor,decision,note,now(),req.rootOperatorId);
+  if(!planned)return res.status(409).json({error:'A complete approved delivery is required before recording your decision.'});
+  const p=await db.projects.findOneAndUpdate(planned.filter,planned.update,{returnDocument:'after'});
+  if(!p)return res.status(409).json({error:'The delivery or revision state changed. Refresh before deciding.'});
   if(decision==='accept'&&p.specialistId)
-   await db.accounts.updateOne({id:p.specialistId,activeAssignments:{$gt:0}},
-    {$inc:{activeAssignments:-1}});
-  await db.projects.updateOne({id:p.id,'milestones.name':'Secure final delivery'},
-   {$set:{'milestones.$.status':decision==='accept'?'complete':'pending',
-    'milestones.$.at':now()}});
-  if(decision==='request_revision')await db.projects.updateOne({id:p.id,'milestones.name':'Academic quality assurance'},
-   {$set:{'milestones.$.status':'pending'}});
-  await notify(p.specialistId,'Student '+decision+' on academic commission '+p.id,'client_decision');
-  await audit(req.actor,'academic_client_'+decision,p.id);
-  res.json({commission:commissionView(await db.projects.findOne({id:p.id}))});
+   await db.accounts.updateOne({id:p.specialistId,activeAssignments:{$gt:0}},{$inc:{activeAssignments:-1}});
+  await audit(req.actor,'academic_client_'+decision,p.id,{releasedFileId:file.id});
+  await notify(p.specialistId||rootEmail,'Student '+decision+' on academic commission '+p.id,'client_decision');
+  res.json({commission:commissionView(p,req.actor)});
  }));
  app.get('/api/academic/commissions/:id/files',wrap(async(req,res)=>{
   const p=await db.projects.findOne({id:req.params.id});
   if(!p||!canSee(req.actor,p))return denial(res);
   const rows=await db.files.find({commissionId:p.id}).sort({createdAt:-1}).toArray();
   // Failed QA submissions and Specialist working drafts are never released to Students.
-  const accessible=studentOwner(req.actor,p)
-   ?(['client_delivery','completed'].includes(p.status)?
-    rows.filter(x=>[p.releasedFileId,...(p.releasedFileHistory||[])].includes(x.id)):[])
-   :rows;
+  const accessible=studentOwner(req.actor,p)?rows.filter(x=>studentDocumentVisible(p,x)):rows;
   res.json({files:accessible.map(x=>({id:x.id,filename:x.filename,mime:x.mime,sha256:x.sha256,createdAt:x.createdAt,revision:x.revision}))});
  }));
  app.get('/api/academic/files/:id',wrap(async(req,res)=>{
@@ -824,9 +801,7 @@ export function registerAcademicRoutes(ctx){
   if(!file)return res.status(404).json({error:'No such academic document.'});
   const p=await db.projects.findOne({id:file.commissionId});
   if(!p||!canSee(req.actor,p))return denial(res);
-  if(studentOwner(req.actor,p)&&!(file.purpose==='reference'||file.kind==='client_reference')&&
-   (!['client_delivery','completed'].includes(p.status)||
-    ![p.releasedFileId,...(p.releasedFileHistory||[])].includes(file.id)))return denial(res);
+  if(studentOwner(req.actor,p)&&!studentDocumentVisible(p,file))return denial(res);
   res.setHeader('Cache-Control','private,no-store');
   res.setHeader('Content-Type',file.mime);
   res.setHeader('Content-Disposition','attachment; filename="'+file.filename+'"');

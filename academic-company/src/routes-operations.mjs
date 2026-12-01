@@ -6,6 +6,7 @@ import express from 'express';
 import {publicDocument,normalizeFilename,validEmail,email} from './security.mjs';
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
+import {studentDocumentVisible,exactField} from './case-lifecycle.mjs';
 
 export function registerOperationsRoutes(ctx){
  const {app,db,documentBucket,inspectAcademicUpload,config,rootEmail,notify,notifyQuotation,audit,authorize,throttle,wrap,now,uid}=ctx;
@@ -84,10 +85,8 @@ export function registerOperationsRoutes(ctx){
   purpose:x.purpose||x.kind||'deliverable',sha256:x.sha256,scanStatus:x.scanStatus||'legacy_unverified',createdAt:x.createdAt,
   uploadedBy:x.uploadedBy||'',revision:x.revision??0,approved:!!x.approved});
  const visibleFile=(a,p,f)=>{
-  if(a.role==='root'||delivery(a))return true;
-  if(a.role==='student'&&a.id===p.studentId)return (
-   f.purpose==='reference'||f.kind==='client_reference'||
-   ([p.releasedFileId,...(p.releasedFileHistory||[])].includes(f.id)&&['client_delivery','completed'].includes(p.status)));
+  if(a.role==='root'||staff(a)&&caseStaffScope(a,p))return true;
+  if(a.role==='student'&&a.id===p.studentId)return studentDocumentVisible(p,f);
   if(a.role==='specialist'&&a.id===p.specialistId)return true;
   return false;
  };
@@ -423,8 +422,9 @@ export function registerOperationsRoutes(ctx){
   }else{
    if(!(a.role==='root'||(a.role==='specialist'&&a.id===p.specialistId)))
     return res.status(403).json({error:'Only the assigned academic Specialist or Nyoro Root may submit deliverables.'});
-   if(!['specialist_assigned','root_in_progress','correction_requested','student_revision_requested'].includes(p.status))
-    return res.status(409).json({error:'This academic case is not ready for a new deliverable.'});
+   if(!['specialist_assigned','root_in_progress','correction_requested','student_revision_requested'].includes(p.status)||
+    p.paymentStatus==='not_collected'||a.role==='root'&&p.fulfilmentMode!=='root')
+    return res.status(409).json({error:'Only the eligible commissioned Specialist or Root-managed job can receive a new deliverable.'});
   }
   const scanStatus=await verifyScan(res,buffer);
   if(!scanStatus)return;
@@ -435,7 +435,9 @@ export function registerOperationsRoutes(ctx){
    rootSubmission:a.role==='root'};
   await db.files.insertOne(file);
   if(purpose==='deliverable'){
-   const updated=await db.projects.updateOne({id:p.id,status:p.status},
+   const updated=await db.projects.updateOne({id:p.id,status:p.status,
+    specialistId:exactField(p,'specialistId'),fulfilmentMode:exactField(p,'fulfilmentMode'),
+    revisionCount:exactField(p,'revisionCount'),paymentStatus:exactField(p,'paymentStatus')},
     {$set:{pendingFileId:file.id,status:'qa_pending',updatedAt:now()}});
    if(!updated.modifiedCount){await db.files.deleteOne({id:file.id});return res.status(409).json({error:'The academic case changed while uploading. Try again.'})}
    await notify(rootEmail,'Academic deliverable submitted for QA on '+p.id,'quality');
