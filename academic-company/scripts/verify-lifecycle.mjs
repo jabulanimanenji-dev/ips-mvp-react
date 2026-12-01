@@ -1679,6 +1679,26 @@ try{
   assert.equal((await db.collection('academic_accounts').findOne({id:secondStaff.id})).status,'disabled');
   await call('/administration/people/'+secondStaff.id+'/decision',withAuth(rootCookie,{decision:'reactivate'}),409);
   await call('/administration/people/'+secondManager.id+'/decision',withAuth(rootCookie,{decision:'reactivate'}),409);
+  // Model an in-flight write that arrives AFTER permanent offboarding.
+  // Recovery must return live work to an accountable queue without deleting history.
+  const late='IPS-A-LATE-COVERAGE-'+random();
+  await db.collection('academic_commissions').insertOne({
+   id:late,quoteId:'IPS-Q-LATE-COVERAGE-'+random(),studentId:privateStudent.id,specialistId:'',
+   coordinatorId:secondStaff.id,coordinatorManagerId:firstManager.id,
+   serviceId:'academic-editing',serviceName:'Academic editing',subject:'Late coverage recovery witness',
+   status:'awaiting_payment_integration',paymentStatus:'not_collected',createdAt:new Date(),updatedAt:new Date(),synthetic:true});
+  let lateRow;
+  for(let i=0;i<35;i++){
+   lateRow=await db.collection('academic_commissions').findOne({id:late});
+   if(lateRow.coordinatorId===vars.ROOT_EMAIL)break;await sleep(350);
+  }
+  assert.equal(lateRow.coordinatorId,vars.ROOT_EMAIL);
+  assert.equal(lateRow.status,'awaiting_payment_integration');
+  assert.equal(lateRow.paymentStatus,'not_collected');
+  assert.equal(lateRow.caseOwnershipHistory.at(-1).from,secondStaff.id);
+  await call('/academic/commissions/'+late,{cookie:rootCookie});
+  await call('/academic/commissions/'+late,{cookie:secondStaffCookie},403);
+  await db.collection('academic_commissions').deleteOne({id:late});
  });
  await assertCheck('Documented Specialist rejection is private, role-controlled and queued for written delivery',async()=>{
   // Reuse the fully verified, agreement-signed pending applicant from the previous
@@ -1852,6 +1872,22 @@ try{
   assert.equal((await db.collection('academic_commissions').findOne({id:interruptedId})).status,'ready_for_assignment');
   await call('/academic/commissions/'+interruptedId+'/assignment-decision',withAuth(specialistCookie,{decision:'accept',offerVersion:1}),409);
   await db.collection('academic_commissions').deleteOne({id:interruptedId});
+  // Two simultaneous acceptances compete for exactly one remaining slot.
+  const contenders=['IPS-A-CI-SLOT-A-'+random(),'IPS-A-CI-SLOT-B-'+random()];
+  for(const cid of contenders){
+   await db.collection('academic_commissions').insertOne({...baseJob,id:cid,quoteId:'IPS-Q-CI-SLOT-'+random()});
+   await call('/academic/commissions/'+cid+'/assignment-offer',withAuth(rootCookie,offerBody),201);
+  }
+  await call('/specialist/availability',{method:'PATCH',cookie:specialistCookie,body:{
+   availabilityStatus:'available',maxConcurrentCases:(previous.activeAssignments||0)+2,turnaroundDays:7}});
+  const competing=await Promise.all(contenders.map(cid=>request('/academic/commissions/'+cid+'/assignment-decision',
+   withAuth(specialistCookie,{decision:'accept',offerVersion:1}))));
+  assert.deepEqual(competing.map(x=>x.status).sort((a,b)=>a-b),[200,409]);
+  assert.equal(await db.collection('academic_commissions').countDocuments({id:{$in:contenders},status:'specialist_assigned'}),1);
+  assert.equal(await db.collection('academic_specialist_compensation').countDocuments({commissionId:{$in:contenders}}),1);
+  assert.equal((await db.collection('academic_accounts').findOne({id:specialist.id})).activeAssignments,(previous.activeAssignments||0)+2);
+  await db.collection('academic_commissions').deleteMany({id:{$in:contenders}});
+  await db.collection('academic_specialist_compensation').deleteMany({commissionId:{$in:contenders}});
   // Remove synthetic fixture only. Preserve all company tests and their owned records.
   await db.collection('academic_commissions').deleteOne({id});
   await db.collection('academic_specialist_compensation').deleteOne({commissionId:id});

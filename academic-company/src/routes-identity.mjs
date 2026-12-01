@@ -134,6 +134,9 @@ export function registerIdentityRoutes(ctx){
   if(!a.verified)return res.status(403).json({error:'Please verify your email before logging in.'});
   if(a.role==='specialist'&&!a.approved)return res.status(403).json({error:'Your IPS Specialist application is awaiting approval.'});
   if(a.status!=='active')return res.status(403).json({error:'Account access is not active.'});
+  if(a.role==='staff'&&!await db.accounts.findOne({id:a.managerId,role:'manager',
+   department:a.department,verified:true,status:{$in:['active','suspended']}},{projection:{id:1}}))
+   return res.status(403).json({error:'IPS Administration must confirm your departmental reporting relationship before access.'});
   const firstLogin=!a.lastLoginAt;
   await db.accounts.updateOne({id:a.id},{$set:{lastLoginAt:now()}});
   security.set(res,{id:a.id,role:a.role,version:a.sessionVersion});

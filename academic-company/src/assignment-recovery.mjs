@@ -1,7 +1,7 @@
 // Durable account-side reservation journal. All allocation routes share this
 // protocol, including the sandbox-only legacy assignment. Ambiguous writes
 // retain their reservation until a worker fences the exact old job transition.
-import {exactField,updatedMilestones} from './case-lifecycle.mjs';
+import {exactField} from './case-lifecycle.mjs';
 import {activeAssignmentFilter} from './specialist-continuity.mjs';
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 export const noReservations={'allocationReservations.0':{$exists:false}};
@@ -9,13 +9,15 @@ export function reservationFilter(job,r){
  return r.mode==='offer'?{id:job.id,status:'awaiting_specialist_acceptance',
   assignmentVersion:r.version,'assignmentOffer.specialistId':r.specialistId}:
   {id:job.id,status:'ready_for_assignment',specialistId:'',
-   allocationFence:r.fence,assignmentVersion:r.assignmentVersion};
+   allocationFence:r.fencePresent?r.fence:{$exists:false},
+   assignmentVersion:r.assignmentVersionPresent?r.assignmentVersion:{$exists:false}};
 }
 export function reservationFor(ctx,job,specialistId,mode){
  const at=ctx.now();
  return {id:ctx.uid('RES'),commissionId:job.id,specialistId,mode,
   ...(mode==='offer'?{version:job.assignmentVersion}:{
-   fence:exactField(job,'allocationFence'),assignmentVersion:exactField(job,'assignmentVersion')}),
+   fencePresent:Object.hasOwn(job,'allocationFence'),fence:job.allocationFence??null,
+   assignmentVersionPresent:Object.hasOwn(job,'assignmentVersion'),assignmentVersion:job.assignmentVersion??null}),
   createdAt:at,expiresAt:new Date(at.getTime()+120000)};
 }
 // Never lower a counter while a reservation is in flight. A revision CAS
@@ -82,7 +84,11 @@ export async function ensureAcceptedFee(ctx,job){
 // Only the exact old transition is fenced. If it already won, its durable
 // accepted assignment is retained; no accepted work is cancelled by recovery.
 export async function recoverExpiredReservation(ctx,r){
- if(!(r.expiresAt instanceof Date)||r.expiresAt>ctx.now())return false;
+ if(!r?.id||!r.commissionId||!r.specialistId||!['offer','legacy_sandbox'].includes(r.mode)||
+  r.mode==='offer'&&(!Number.isSafeInteger(r.version)||r.version<1)||
+  r.mode==='legacy_sandbox'&&(typeof r.fencePresent!=='boolean'||typeof r.assignmentVersionPresent!=='boolean')||
+  !(r.expiresAt instanceof Date))throw Error('Malformed Specialist reservation; preserve for governance review.');
+ if(r.expiresAt>ctx.now())return false;
  const filter=reservationFilter({id:r.commissionId},r),at=ctx.now();
  const update=r.mode==='offer'?
   {$set:{status:'ready_for_assignment',updatedAt:at},$unset:{assignmentOffer:''},
@@ -98,12 +104,14 @@ export async function recoverExpiredReservation(ctx,r){
  await releaseReservation(ctx,r);
  return true;
 }
-export async function recoverSpecialistCapacityBatch(ctx,after=''){
+export async function recoverSpecialistCapacityBatch(ctx,after='',onIncident=async()=>{}){
  const query={role:'specialist',...(after?{id:{$gt:after}}:{})};
  const rows=await ctx.db.accounts.find(query).sort({id:1}).limit(50).toArray();
  for(const a of rows){
-  for(const r of a.allocationReservations||[])await recoverExpiredReservation(ctx,r);
-  await syncSpecialistCapacity(ctx,a.id);
+  try{
+   for(const r of a.allocationReservations||[])await recoverExpiredReservation(ctx,r);
+   await syncSpecialistCapacity(ctx,a.id);
+  }catch{await onIncident('capacity_recovery_error',a.id,'Specialist reservation reconciliation requires IPS Governance review: '+a.id);}
  }
  return rows.length===50?rows.at(-1).id:'';
 }

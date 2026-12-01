@@ -110,6 +110,7 @@ await Promise.all([
  db.projects.createIndex({status:1,'assignmentOffer.specialistId':1}),
  db.projects.createIndex({assignmentFeeProjectionPending:1,updatedAt:1}),
  db.accounts.createIndex({role:1,id:1}),
+ db.accounts.createIndex({status:1,role:1,id:1}),
  db.accounts.createIndex({id:1}),
  db.quotes.createIndex({intakeRetryKey:1},{unique:true,partialFilterExpression:{intakeRetryKey:{$type:'string'}}}),
  db.projects.createIndex({studentId:1,createdAt:-1}),
@@ -351,6 +352,10 @@ async function resolveActor(req){
  const row=await db.accounts.findOne({id:token.id,status:'active',verified:true,sessionVersion:token.version});
  if(!row||!['student','specialist','manager','staff'].includes(row.role))return null;
  if(row.role==='specialist'&&row.approved!==true)return null;
+ // A permanently departed or missing reporting manager cannot authorize a
+ // late staff relationship. Temporary suspension remains a Root coverage issue.
+ if(row.role==='staff'&&!await db.accounts.findOne({id:row.managerId,role:'manager',
+   department:row.department,verified:true,status:{$in:['active','suspended']}},{projection:{id:1}}))return null;
  const actor=publicAccount(row);
  // Resolve team authority afresh on every authenticated request. The scope
  // is server-only and non-enumerable so it never leaks into /api/session.

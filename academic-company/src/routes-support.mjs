@@ -5,6 +5,7 @@ import {caseFilter} from './case-access.mjs';
 import {withdrawPendingOffer} from './specialist-continuity.mjs';
 import {ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commission.mjs';
 import {ensureAcceptedFee,recoverSpecialistCapacityBatch} from './assignment-recovery.mjs';
+import {recoverDepartedWorkforceBatch} from './routes-people-governance.mjs';
 export function registerSupportRoutes(ctx){
  const {app,db,rootEmail,notify,audit,authorize,department,wrap,now,uid}=ctx;
  const canSee=(a,t)=>a&&(a.role==='root'||a.id===t.ownerId||
@@ -286,7 +287,7 @@ export async function settleNotificationDelivery(collection,job,update){
 }
 export function beginCompanyAutomation(ctx){
  const {db,rootEmail,notify,notifyQuotation,audit,sendEmail,sendTelegram,uid,config}=ctx;
- let busy=false,mailBusy=false,capacityCursor='',lastCapacitySweep=0;
+ let busy=false,mailBusy=false,capacityCursor='',lastCapacitySweep=0,workforceCursor='',lastWorkforceSweep=0;
  const deliveryTick=async()=>{
   if(mailBusy)return;mailBusy=true;
   try{
@@ -372,8 +373,13 @@ export function beginCompanyAutomation(ctx){
    }
    if(Date.now()-lastCapacitySweep>=(config.sandbox?1200:60000)){
     lastCapacitySweep=Date.now();
-    try{capacityCursor=await recoverSpecialistCapacityBatch(ctx,capacityCursor)}
+    try{capacityCursor=await recoverSpecialistCapacityBatch(ctx,capacityCursor,escalate)}
     catch{await escalate('capacity_recovery_error','specialist-capacity','Specialist reservation reconciliation needs operational review.')}
+   }
+   if(Date.now()-lastWorkforceSweep>=(config.sandbox?1200:60000)){
+    lastWorkforceSweep=Date.now();
+    try{workforceCursor=await recoverDepartedWorkforceBatch(ctx,workforceCursor,escalate)}
+    catch{await escalate('workforce_recovery_error','departed-workforce','Departmental coverage reconciliation needs operational review.')}
    }
    const cutoff=new Date(Date.now()-10*60000);
    for(const q of await db.quotes.find({status:'received',createdAt:{$lt:cutoff}}).limit(100).toArray())

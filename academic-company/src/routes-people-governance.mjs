@@ -35,11 +35,56 @@ function duties(db,target){
   filter:{category,contactVerified:true,status:'open'},history:'history'});
  return list;
 }
-async function workload(db,target){
+export async function workload(db,target){
  const rows=duties(db,target);
  const entries=await Promise.all(rows.map(async x=>[x.key,
   await x.collection.countDocuments({...x.filter,[x.field]:target.id})]));
  return Object.fromEntries(entries);
+}
+
+// Last-resort recovery for a late in-flight handoff to a permanently disabled
+// employee. Normal departures still require explicit governed coverage first.
+// Never reopen closed work, change its substantive state or select an arbitrary
+// new employee. Root supervises client cases; other live duties return to the
+// existing departmental queues. Per-record ownership CAS makes retries safe.
+export function departedCoveragePlan(d,target,record,rootEmail,at){
+ const to=d.field==='coordinatorId'?rootEmail:'';
+ const set={[d.field]:to,updatedAt:at};
+ if(d.managerField)set[d.managerField]='';
+ if(d.field==='assignedTo')set.assignedAt=null;
+ if(d.key==='quotations'){set.assignedBy=rootEmail;set.ownerAssignedAt=null}
+ return {filter:{id:record.id,...d.filter,[d.field]:target.id},
+  update:{$set:set,$push:{[d.history]:{action:'departed_owner_recovery',
+   department:target.department,from:target.id,to,by:'system',
+   reason:'Late active responsibility after permanent account departure; returned to governed coverage.',at}}},to};
+}
+export async function recoverDepartedWorkforceBatch(ctx,after='',onIncident=async()=>{}){
+ const {db,audit,now,rootEmail}=ctx;
+ const rows=await db.accounts.find({role:{$in:['manager','staff']},status:'disabled',
+  ...(after?{id:{$gt:after}}:{})}).sort({id:1}).limit(40).toArray();
+ for(const target of rows){
+  try{
+   for(const d of duties(db,target)){
+    const records=await d.collection.find({...d.filter,[d.field]:target.id},{projection:{id:1,_id:0}})
+     .sort({id:1}).limit(100).toArray();
+    for(const record of records){
+     const plan=departedCoveragePlan(d,target,record,rootEmail,now());
+     const changed=await d.collection.updateOne(plan.filter,plan.update);
+     if(!changed.modifiedCount)continue;
+     await audit({id:'system',role:'system'},'academic_departed_owner_recovered',record.id,
+      {kind:d.key,from:target.id,to:plan.to,department:target.department});
+     await onIncident('workforce_coverage_recovered',record.id,'Late active '+d.key+
+      ' responsibility '+record.id+' was recovered from a departed employee; confirm departmental coverage.');
+    }
+   }
+   if(target.role==='manager'&&await db.accounts.countDocuments({role:'staff',
+      managerId:target.id,status:{$ne:'disabled'}}))
+    await onIncident('workforce_reporting_gap',target.id,
+     'A late reporting relationship references a departed manager. Root must assign an active manager.');
+  }catch{await onIncident('workforce_recovery_error',target.id,
+   'Departed employee coverage reconciliation requires IPS Governance review.');}
+ }
+ return rows.length===40?rows.at(-1).id:'';
 }
 
 export function registerPeopleGovernanceRoutes(ctx){
@@ -106,7 +151,7 @@ export function registerPeopleGovernanceRoutes(ctx){
  // A manager can cover their own employee with themselves or another member
  // of their active team. Nyoro can choose any active same-department employee.
  const replacements=async(actor,target)=>{
-  const filter={role:{$in:['manager','staff']},department:target.department,
+  const filter={role:{$in:target.department==='finance'?['manager']:['manager','staff']},department:target.department,
    id:{$ne:target.id},verified:true,status:'active'};
   if(actor.role!=='root')filter.$or=[{id:actor.id},{role:'staff',managerId:actor.id}];
   return db.accounts.find(filter,{projection:{id:1,name:1,role:1,managerId:1,_id:0}})

@@ -6,7 +6,7 @@ import express from 'express';
 import {publicDocument,normalizeFilename,validEmail,email} from './security.mjs';
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
-import {studentDocumentVisible,exactField} from './case-lifecycle.mjs';
+import {studentDocumentVisible,exactField,updatedMilestones} from './case-lifecycle.mjs';
 import {syncSpecialistCapacity,acceptedAgreement,ensureAcceptedFee} from './assignment-recovery.mjs';
 
 export function registerOperationsRoutes(ctx){
@@ -486,7 +486,8 @@ export function registerOperationsRoutes(ctx){
   const preserved=p.acceptedAssignment|| (p.assignmentTermsAcceptedAt&&p.assignmentOffer?.specialistId===before?
    acceptedAgreement(p,p.assignmentOffer,p.assignmentTermsAcceptedAt):null);
   const change={$set:{status:'root_in_progress',specialistId:'',managedBy:rootEmail,
-    fulfilmentMode:'root',updatedAt:at,...(preserved?{acceptedAssignment:preserved,assignmentFeeProjectionPending:true}:{})},$unset:{assignmentOffer:''},
+    fulfilmentMode:'root',updatedAt:at,milestones:updatedMilestones(p,{'Specialist assignment':'complete'},at),
+    ...(preserved?{acceptedAssignment:preserved,assignmentFeeProjectionPending:true}:{})},$unset:{assignmentOffer:''},
    ...(offered?{$push:{assignmentHistory:{specialistId:offered.specialistId,
     version:offered.version,decision:'withdrawn_by_root',reason:note,at}}}:{})};
   // CAS on status, specialist and offered-version prevents a pending Specialist
@@ -497,9 +498,11 @@ export function registerOperationsRoutes(ctx){
   if(!u)return res.status(409).json({error:'The case changed while Root took responsibility.'});
   // Reassignment immediately releases the former Specialist's reserved capacity.
   if(before)await syncSpecialistCapacity(ctx,before);
-  if(preserved)await ensureAcceptedFee(ctx,u);
-  await db.projects.updateOne({id:p.id,'milestones.name':'Specialist assignment'},
-   {$set:{'milestones.$.status':'complete','milestones.$.at':now()}});
+  // Fee projection is independently recoverable and must not interrupt Root's
+  // takeover of an already accepted business obligation.
+  if(preserved)try{await ensureAcceptedFee(ctx,u)}catch{
+   console.error('IPS accepted fee reconciliation pending',u.id);
+  }
   await db.rootOperations.updateOne({commissionId:p.id},
    {$set:{mode:'root',managedBy:rootEmail,reason:note,priorSpecialistId:before,
       updatedAt:now()}},{upsert:true});
