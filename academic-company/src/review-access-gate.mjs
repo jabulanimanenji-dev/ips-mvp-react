@@ -4,12 +4,23 @@
 export const EVAL_REVIEW_URL='https://ips-academic-services-review-20261121.onrender.com';
 export const EVAL_REVIEW_HOST='ips-academic-review-fre.1w7baaf.mongodb.net';
 export const EVAL_REVIEW_DB='ips_academic_sandbox';
+const EXTRA_DEPARTMENTS=Object.freeze([
+ ['academic_delivery','Academic Delivery'],['specialist_network','Specialist Network'],
+ ['communications','Communications'],['quality_assurance','Quality Assurance'],
+ ['finance','Finance & Billing'],['governance','Governance & Security']
+]);
 export const DEMO_ROLES=Object.freeze([
  {role:'student',label:'Student / Researcher',id:'STU-DEMO-2026'},
  {role:'specialist',label:'Specialist',id:'SPC-DEMO-2026'},
  {role:'manager',label:'Client Relations Manager',id:'EMP-MANAGER-2026'},
  {role:'staff',label:'Client Relations Staff',id:'EMP-STAFF-2026'},
- {role:'root',label:'Nyoro · Root Admin',id:null}
+ {role:'root',label:'Nyoro · Root Admin',id:null},
+ ...EXTRA_DEPARTMENTS.flatMap(([department,title])=>[
+  {role:'manager',key:'manager-'+department,label:title+' Manager',department,
+   id:'EMP-MANAGER-'+department.toUpperCase()+'-2026'},
+  {role:'staff',key:'staff-'+department,label:title+' Staff',department,
+   id:'EMP-STAFF-'+department.toUpperCase()+'-2026'}
+ ])
 ]);
 export function isPublicFictionalReview(env,config){
  if(config?.sandbox!==true||config?.prod!==false||config?.staging===true||

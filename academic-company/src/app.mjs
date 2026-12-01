@@ -352,14 +352,14 @@ const fictionalReviewEntry=isPublicFictionalReview(env,config);
 app.get('/api/review/roles',(_req,res)=>{
  if(!fictionalReviewEntry)return res.status(404).json({error:'Review-only entry is unavailable.'});
  res.json({available:true,fictionalOnly:true,paymentsDisabled:true,
-  roles:DEMO_ROLES.map(({role,label})=>({role,label}))});
+  roles:DEMO_ROLES.map(({role,key,label,department})=>({role,key:key||role,label,department:department||null}))});
 });
 app.post('/api/review/enter',wrap(async(req,res)=>{
  if(!fictionalReviewEntry)return res.status(404).json({error:'Review-only entry is unavailable.'});
  if(await throttle.limited(req,'academic-review-workspace-entry',90))
   return res.status(429).json({error:'Too many review entry attempts. Please retry.'});
- const chosen=DEMO_ROLES.find(x=>x.role===req.body?.role);
- if(!chosen)return res.status(400).json({error:'Choose one of the five fictional IPS review workspaces.'});
+ const chosen=DEMO_ROLES.find(x=>(x.key||x.role)===req.body?.role);
+ if(!chosen)return res.status(400).json({error:'Choose an authorized fictional IPS review workspace.'});
  if(chosen.role==='root'){
   const root=await db.rootCredentials.findOne({id:rootEmail},{projection:{sessionVersion:1}});
   if(!root)return res.status(503).json({error:'Fictional Root review identity is unavailable.'});
@@ -369,6 +369,7 @@ app.post('/api/review/enter',wrap(async(req,res)=>{
    role:'root',status:'active',verified:true,approved:true}});
  }
  const a=await db.accounts.findOne({id:chosen.id,role:chosen.role,
+  ...(chosen.department?{department:chosen.department}:{}),
   synthetic:true,verified:true,status:'active'});
  if(!a||(chosen.role==='specialist'&&!a.approved))
   return res.status(503).json({error:'The selected fictional review identity is unavailable.'});

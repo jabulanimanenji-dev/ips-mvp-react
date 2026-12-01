@@ -22,8 +22,8 @@ try{
     assert.equal(h.environment,'ISOLATED_ACADEMIC_REVIEW');
     assert.equal(h.payments,'integration-pending');
     assert.equal(r.fictionalOnly,true);
-    assert.equal(r.roles.length,5);
-    assert.deepEqual(r.roles.map(x=>x.role),DEMO_ROLES.map(x=>x.role));
+    assert.equal(r.roles.length,17);
+    assert.deepEqual(r.roles.map(x=>x.key),DEMO_ROLES.map(x=>x.key||x.role));
     ready=true;break;
    }
    reason='Health '+health.status+', review roles '+roles.status;
@@ -39,12 +39,13 @@ try{
  const page=await browser.newPage({viewport:{width:1450,height:970}});
  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
  await page.locator('.review-entry-role').first().waitFor({timeout:30000});
- assert.equal(await page.locator('.review-entry-role').count(),5);
+ assert.equal(await page.locator('.review-entry-role').count(),17);
  let i=0;
- for(const {role,label} of DEMO_ROLES){
-  const choice=page.locator('.review-entry-role[data-id="'+role+'"]');
-  if(i){await page.getByRole('button',{name:'Switch review workspace'}).click();await choice.waitFor()}
-  await choice.click();
+ for(const {role,key=role,label,department,id} of DEMO_ROLES){
+  if(i)await page.getByRole('button',{name:'Switch review workspace'}).click();
+  if(department)await page.locator('details.review-dept-roles summary').click();
+  const choice=page.locator('.review-entry-role[data-id="'+key+'"]');
+  await choice.waitFor();await choice.click();
   // Unlike the initial entrance, switching starts with an existing workspace.
   // A generic .workspace wait succeeds immediately on the PREVIOUS identity.
   // Wait for the session actor AND freshly rendered role-specific navigation.
@@ -54,21 +55,25 @@ try{
     if(!r.ok)return false;
     const d=await r.json();
     const sidebar=document.querySelector('.workspace .sidebar');
-    if(!sidebar||d.account?.role!==expected)return false;
+    if(!sidebar||d.account?.role!==expected.role||
+       (expected.id&&d.account?.id!==expected.id)||
+       (expected.department&&d.account?.department!==expected.department))return false;
     const expectedNav={
      student:'My quotations',specialist:'Assignments & files',
      manager:'My team',staff:'Support',root:'Command centre'
     }[expected];
     return sidebar.textContent?.includes(expectedNav);
    }catch{return false}
-  },role,{timeout:20000,polling:160});
+  },{role,id,department},{timeout:20000,polling:160});
   let stableRoleReads=0,observed=null;
   for(let tryCount=0;tryCount<24;tryCount++){
    observed=await page.evaluate(async()=>{
     const r=await fetch('/api/session',{credentials:'same-origin',cache:'no-store'});
     return {status:r.status,data:await r.json()}
    });
-   if(observed.status===200&&observed.data.account?.role===role){
+   if(observed.status===200&&observed.data.account?.role===role&&
+      (!id||observed.data.account?.id===id)&&
+      (!department||observed.data.account?.department===department)){
     stableRoleReads++;
     if(stableRoleReads>=3)break;
    }else stableRoleReads=0;
@@ -85,16 +90,16 @@ try{
    await page.locator('.sidebar').getByRole('button',{name:'Specialists',exact:true}).click();
    await page.locator('table.directory-table').waitFor({timeout:15000});
   }
-  await page.screenshot({path:output+'/'+String(++i).padStart(2,'0')+'-'+role+'.png',
+  await page.screenshot({path:output+'/'+String(++i).padStart(2,'0')+'-'+key+'.png',
    fullPage:true,animations:'disabled'});
-  console.log('IPS_LIVE_ROLE_REVIEW_PASS '+role+' — '+label+', authenticated real workroom');
+  console.log('IPS_LIVE_ROLE_REVIEW_PASS '+key+' — '+label+', authenticated role-scoped workroom');
  }
  await page.setViewportSize({width:390,height:850});
  await page.getByRole('button',{name:'Switch review workspace'}).click();
  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
  assert.ok(overflow<=7,'Review chooser must fit mobile viewport (overflow '+overflow+')');
  await page.screenshot({path:output+'/06-mobile-switcher.png',fullPage:true});
- console.log('IPS_LIVE_REVIEW_FIVE_ROLES_GREEN; functioning source, genuine sessions and responsive role switcher verified against deployed free IPS.');
+ console.log('IPS_LIVE_REVIEW_SEVENTEEN_ROLES_GREEN; genuine role and department sessions, responsive selector, fictional database.');
 }catch(err){
  console.error('IPS_LIVE_REVIEW_ROLE_ACCESS_FAIL',err?.stack||String(err));
  process.exitCode=1;

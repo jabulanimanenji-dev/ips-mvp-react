@@ -57,6 +57,14 @@ const fictionalReviewRoles=[
  ['manager','Client Relations Manager','Enquiries, team management and escalations'],
  ['root','Nyoro · Root Admin','Entire operating system, departments, QA, finance and assisted workspaces']
 ];
+const departmentalReviewRoles=[
+ ['academic_delivery','Academic Delivery'],['specialist_network','Specialist Network'],
+ ['communications','Communications'],['quality_assurance','Quality Assurance'],
+ ['finance','Finance & Billing'],['governance','Governance & Security']
+].flatMap(([department,label])=>[
+ ['manager-'+department,label+' Manager','Department leadership and authorized queues'],
+ ['staff-'+department,label+' Staff','Department tasks and scoped permissions']
+]);
 // Render a workroom only after the HTTP-only signed session has become
 // consistently readable. A successful POST response alone is not proof that
 // the browser has finished persisting the new session cookie.
@@ -83,6 +91,11 @@ const reviewWorkspaceSelector=()=>state.reviewEntryEnabled&&(!state.account||sta
  '<div class="review-entry-grid">'+fictionalReviewRoles.map(([role,label,desc])=>
  '<button type="button" class="review-entry-role" data-action="review-enter" data-id="'+e(role)+'">'+
  '<strong>'+e(label)+'</strong><small>'+e(desc)+'</small></button>').join('')+'</div>'+
+ '<details class="review-dept-roles"><summary>Inspect all seven departments</summary>'+
+ '<p>The additional six departments open as fictional Managers or Staff, retaining real authorization limits.</p>'+
+ '<div class="review-entry-grid">'+departmentalReviewRoles.map(([key,label,desc])=>
+ '<button type="button" class="review-entry-role" data-action="review-enter" data-id="'+e(key)+'">'+
+ '<strong>'+e(label)+'</strong><small>'+e(desc)+'</small></button>').join('')+'</div></details>'+
  '<p class="review-entry-caveat">Review-only access: fictional profiles and cases. This is the actual application, not a scripted tour. Real payments and real provider delivery are not active.</p>'+
  '</section>':'';
 const shell=content=>{root.innerHTML=header()+banner()+reviewWorkspaceSelector()+((state.page!=='home'&&state.page!=='workspace'&&state.page!=='root-login')?'<div class="toolbar global-toolbar">'+b('← Back','back','','back-btn')+'</div>':'')+content+footer();document.title='IPS Academic Services | '+(state.account?'Private workspace':state.page==='services'?'Academic services':'Academic & Research Support')};
@@ -1674,11 +1687,12 @@ document.addEventListener('click',async ev=>{
   selectedButton.setAttribute('aria-busy','true');
   try{
    const result=await api('/review/enter',{method:'POST',body:{role:id}});
-   const verified=await confirmedReviewSession(id,result.account?.id);
+   const expectedRole=id.startsWith('manager-')?'manager':id.startsWith('staff-')?'staff':id;
+    const verified=await confirmedReviewSession(expectedRole,result.account?.id);
    state.account=verified;state.page='workspace';state.tab='overview';
    state.opened='';state.rootLens=null;state.reviewSwitchOpen=false;
    state.message='';state.error='';state.backStack=[];
-   if(state.rootEntry&&id!=='root'){location.replace('/');return;}
+   if(state.rootEntry&&expectedRole!=='root'){location.replace('/');return;}
   }catch(err){
    // Never keep showing a previous role after a failed identity transition.
    state.account=null;state.rootLens=null;state.opened='';
