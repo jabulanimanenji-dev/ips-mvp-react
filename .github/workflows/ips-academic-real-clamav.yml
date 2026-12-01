@@ -1,0 +1,72 @@
+name: IPS Academic Services — Genuine isolated ClamAV upload proof
+on:
+  pull_request:
+    branches:
+      - company/ips-academic-services-2026
+    paths:
+      - 'academic-company/src/document-scan.mjs'
+      - 'academic-company/src/routes-academic.mjs'
+      - 'academic-company/src/routes-operations.mjs'
+      - 'academic-company/src/app.mjs'
+      - 'academic-company/scripts/verify-real-clamav.mjs'
+      - '.github/workflows/ips-academic-real-clamav.yml'
+  push:
+    branches:
+      - company/ips-academic-services-2026
+    paths:
+      - 'academic-company/src/document-scan.mjs'
+      - 'academic-company/src/routes-academic.mjs'
+      - 'academic-company/src/routes-operations.mjs'
+      - 'academic-company/src/app.mjs'
+      - 'academic-company/scripts/verify-real-clamav.mjs'
+      - '.github/workflows/ips-academic-real-clamav.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  genuine-clamav:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: academic-company
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore pinned dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Start official scanner and independent synthetic database on loopback only
+        run: |
+          set -euo pipefail
+          docker run -d --name ips-academic-scanner-mongo \
+            -p 127.0.0.1:27019:27017 mongo:7 --bind_ip_all
+          docker pull clamav/clamav:stable
+          docker image inspect --format '{{index .RepoDigests 0}}' clamav/clamav:stable
+          # The image includes signatures. This is an engine integration test,
+          # not a claim that the production signature-update job is configured.
+          docker run -d --name ips-academic-clamav-ci \
+            -p 127.0.0.1:13310:3310 \
+            -e CLAMAV_NO_FRESHCLAMD=true -e CLAMD_STARTUP_TIMEOUT=180 \
+            clamav/clamav:stable
+          ready=0
+          for i in $(seq 1 60); do
+            if docker exec ips-academic-scanner-mongo mongosh --quiet --eval 'db.runCommand({ping:1}).ok' 2>/dev/null | grep -q '1'; then ready=1; break; fi
+            sleep 1
+          done
+          test "$ready" -eq 1
+      - name: Test real authenticated upload, EICAR rejection, and real scanner outage
+        env:
+          IPS_REAL_CLAMAV_CI: 'true'
+        run: |
+          node --check scripts/verify-real-clamav.mjs
+          node scripts/verify-real-clamav.mjs
+      - name: Preserve scanner failure diagnostics
+        if: failure()
+        run: docker logs --tail 60 ips-academic-clamav-ci 2>/dev/null || true
+      - name: Remove isolated containers
+        if: always()
+        run: |
+          docker rm -f ips-academic-clamav-ci 2>/dev/null || true
+          docker rm -f ips-academic-scanner-mongo 2>/dev/null || true
