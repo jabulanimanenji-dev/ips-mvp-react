@@ -4,6 +4,8 @@ import {SERVICE_MAP,DEPARTMENTS} from './catalogue.mjs';
 import {SPECIALIST_AGREEMENT} from './specialist-agreement.mjs';
 import {withdrawSpecialistOffers} from './specialist-continuity.mjs';
 import {prepareChallenge,dispatchChallenge,issueChallenge} from './challenge-delivery.mjs';
+import {applicationVersion} from './routes-specialist-application.mjs';
+import {exactField} from './case-lifecycle.mjs';
 
 export function registerIdentityRoutes(ctx){
  const {app,db,env,config,security,throttle,sendEmail,rootEmail,notify,audit,authorize,department,wrap,now,uid}=ctx;
@@ -68,7 +70,8 @@ export function registerIdentityRoutes(ctx){
    privacyConsentAt:now(),privacyNoticeVersion:PRIVACY_NOTICE_VERSION,
    createdAt:now(),lastLoginAt:null,
    ...(role==='specialist'?{qualification:String(req.body.qualification||'').slice(0,300),
-     experience:String(req.body.experience||'').slice(0,200)}:{})};
+     experience:String(req.body.experience||'').slice(0,1200),disciplines:String(req.body.disciplines||'').slice(0,300),
+     languages:String(req.body.languages||'').slice(0,200),applicationVersion:1}:{institution:String(req.body.institution||'').trim().slice(0,200)})};
   const prepared=prepareChallenge(ctx,'verify',item.id,item.email);
   Object.assign(item,prepared.fields);
   try{await db.accounts.insertOne(item)}catch(e){if(e.code===11000)return res.status(409).json({error:'Email or username already registered.'});throw e}
@@ -175,6 +178,15 @@ export function registerIdentityRoutes(ctx){
   if(a.role==='specialist'&&!a.approved)return res.json({success:true,reviewRequired:true});
   security.set(res,{id:a.id,role:a.role,version:a.sessionVersion});
   res.json({success:true,account:readonlyUser(a)});
+ }));
+ app.patch('/api/profile/academic-details',wrap(async(req,res)=>{
+  if(!authorize(req,res,['student']))return;
+  const institution=String(req.body?.institution||'').trim();
+  if(institution.length>200)return res.status(400).json({error:'Keep the optional institution name within 200 characters.'});
+  const changed=await db.accounts.updateOne({id:req.actor.id,role:'student',verified:true,status:'active'},{$set:{institution,updatedAt:now()}});
+  if(!changed.matchedCount)return res.status(409).json({error:'Your account state changed. Sign in again.'});
+  await audit(req.actor,'academic_optional_institution_updated',req.actor.id);
+  res.json({success:true,institution});
  }));
  app.patch('/api/profile',wrap(async(req,res)=>{
   if(!authorize(req,res,['student','specialist']))return;
@@ -406,11 +418,15 @@ export function registerIdentityRoutes(ctx){
      !target.specialistAgreementSignature||!target.qualification?.trim())
      return res.status(409).json({error:'The Specialist must first sign the current confidentiality agreement and submit a professional qualification.'});
    }
+   const version=req.body?.applicationVersion;
+   if(!Number.isSafeInteger(version)||version!==applicationVersion(target))
+    return res.status(409).json({error:'Review the current Specialist application and its latest credential evidence before deciding.'});
    const approved=decision==='approve_specialist',stamp=now();
-   const changed=await db.accounts.updateOne({id:target.id,status:'pending_review',verified:true},
+   const changed=await db.accounts.updateOne({id:target.id,status:'pending_review',verified:true,
+    applicationVersion:exactField(target,'applicationVersion')},
     {$set:{approved,status:approved?'active':'rejected',reviewedBy:req.actor.id,
      reviewedAt:stamp,credentialReviewNote:reviewNote,
-     credentialEvidenceReviewed:approved,credentialReviewDecision:approved?'approved':'rejected'},
+     credentialEvidenceReviewed:approved,credentialReviewDecision:approved?'approved':'rejected',reviewedApplicationVersion:version},
      $inc:{sessionVersion:1}});
    if(!changed.modifiedCount)return res.status(409).json({error:'Another IPS reviewer has already decided this application.'});
    const decisionMessage=approved?

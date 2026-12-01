@@ -305,8 +305,30 @@ function auth(title,subtitle,formContent,extras=''){
 }
 function login(){state.page='login';auth('Welcome back','Sign in to your Student / Researcher, Specialist or authorized IPS staff workspace.',
  form('login',field('Email or Student username','email','text','Email or private username')+field('Password','password','password'),'Open my IPS workspace'),
- '<div class="action-row">'+buttonRoute('Get started','register')+buttonRoute('Forgot password?','recover')+buttonRoute('Resend email verification','resend')+'</div>')}
-function rootLogin(){
+ '<div class="action-row">'+buttonRoute('Get started','register')+buttonRoute('Forgot password?','recover')+buttonRoute('Resend email verification','resend')+buttonRoute('Pending Specialist application','applicant-access')+'</div>')}
+function applicantAccess(){
+ state.page='applicant-access';auth('Review your Specialist application','This restricted area lets verified pending applicants submit professional evidence. It does not grant academic job access.',
+  form('applicant-access',field('Verified email','email','email','you@example.com')+field('Password','password','password'),'Open my application'),
+  '<div class="action-row">'+buttonRoute('Back to sign in','login')+'</div>');
+ }
+ function applicantPage(){
+ const a=state.application;if(!a)return applicantAccess();
+ state.page='applicant';shell('<main class="page quote-page">'+intro('SPECIALIST APPLICATION','Your professional application',
+  'Your email is verified. Academic assignment access requires IPS approval.')+flash()+
+  panel('Credential review requests','Read any written requirements from IPS and add the requested evidence.',a.requests.length?a.requests.map(x=>'<p>'+e(x.message)+' · '+date(x.at)+'</p>').join(''):empty('No additional evidence requested yet.'))+
+  panel('Professional information','Application version '+e(a.version),form('applicant-update',
+   '<input type="hidden" name="version" value="'+e(a.version)+'">'+
+   field('Professional qualification','qualification','text','Degree or professional training')+
+   textarea('Relevant experience','experience','Describe your work',false)+
+   field('Disciplines','disciplines','text','Academic fields',false)+field('Working languages','languages','text','Languages',false)+
+   '<fieldset class="field full"><legend>Professional service expertise</legend>'+selectService().map(x=>'<label class="check"><input type="checkbox" name="expertise" value="'+e(x[0])+'" '+(a.expertise.includes(x[0])?'checked':'')+'> '+e(x[1])+'</label>').join('')+'</fieldset>','Save application information'))+
+  panel('Private credential documents','Upload only relevant evidence you are authorized to share. Documents are available only to you and authorized IPS credential reviewers.',
+   a.files.map(f=>'<p><a download href="/api/specialist/application/credentials/'+e(f.id)+'">'+e(f.filename)+'</a> · '+e(f.scanStatus)+'</p>').join('')+
+   form('applicant-evidence','<input type="hidden" name="version" value="'+e(a.version)+'">'+field('Credential document (PDF, DOCX, TXT; 5 MB maximum)','upload','file','','true'),'Submit screened document'))+
+  '<div class="case-actions">'+buttonRoute('Back to sign in','login')+'</div></main>');
+ for(const name of ['qualification','experience','disciplines','languages']){const f=root.querySelector('[name='+name+']');if(f)f.value=a[name]||''}
+ }
+ function rootLogin(){
  state.page='root-login';
  auth('Nyoro · Root Administration','Direct secure entry to IPS Academic Services company administration. Root authentication is required. Other accounts cannot use this address.',
  form('login',field('Root email address','email','email','Root account email')+field('Password','password','password','Root Admin password'),'Sign in as Nyoro Root Admin'),
@@ -339,10 +361,12 @@ function register(role='student'){
  field('Confirm password','confirmPassword','password','Re-enter the same secure password')+
  (specialist?field('Academic qualification','qualification','text','Degree, field or training')+
  field('Professional experience','experience','text','Relevant research or editing experience',false)+
+ field('Academic disciplines (optional)','disciplines','text','Research or teaching fields',false)+
+ field('Professional working languages (optional)','languages','text','Languages you can work in',false)+
  '<fieldset class="field full expertise-choices"><legend>Academic services you can professionally provide</legend>'+
  '<div class="expertise-grid">'+selectService().map(x=>'<label class="check"><input type="checkbox" name="expertise" value="'+e(x[0])+'"> '+e(x[1])+'</label>').join('')+
  '</div><small>Select all services that match your qualifications.</small></fieldset>':'')+
- (specialist?specialistAgreementFields():'')+
+ (specialist?specialistAgreementFields():field('Academic institution (optional)','institution','text','University or institution',false))+
  privacyCheck;
  auth(specialist?'Join our academic specialist network':'Get started with IPS',
  specialist?'Qualified Specialists use their real names and must pass review before assignment.':
@@ -742,6 +766,10 @@ async function loadTab(activeEpoch){
     [['workspace','IPS workspace'],['email','Email'],
      ...(a.telegramLinked?[['telegram','Telegram (verified)']]:[])]),'Save changes')+
    '<div class="case-actions">'+buttonRoute('Email me a password reset link','recover')+'</div>'));
+  if(a.role==='student'&&!rootAssisted){
+   html+=panel('Optional academic institution','You can leave this blank. It is not required for quotations or registration.',
+    form('academic-details','<label class="field"><span>Institution</span><input name="institution" maxlength="200" value="'+e(a.institution||'')+'"></label>','Save academic details'));
+  }
   if(!rootAssisted&&['student','specialist'].includes(a.role)){
    const bot=state.catalogue.telegramBotUsername;
    html+=panel('Private Telegram updates',
@@ -972,6 +1000,8 @@ async function peopleManagementDetail(p,a,people){
  const specialistContinuity=p.role==='specialist'&&(a.role==='root'||a.role==='manager'&&a.department==='specialist_network')?
   await api('/administration/people/'+encodeURIComponent(p.id)+'/specialist-continuity'):null;
  const reviewer=canApprove(a,p);
+ const dossier=p.role==='specialist'&&p.verified&&(a.role==='root'||a.role==='manager'&&a.department==='specialist_network')?
+  (await api('/administration/people/'+encodeURIComponent(p.id)+'/application')).application:null;
  const managerChoices=people.filter(x=>x.role==='manager'&&x.department===p.department&&
   x.status==='active'&&x.verified&&x.id!==p.managerId).map(x=>[x.id,x.name||x.email]);
  const history=r.history.length?'<div class="small-list">'+r.history.map(h=>
@@ -980,7 +1010,15 @@ async function peopleManagementDetail(p,a,people){
  return panel('Manage IPS person · '+(p.username||p.name||p.id),
   e(p.role)+' · '+e(p.status)+' · '+e(p.department||'Academic account'),
   '<div class="case-actions">'+b('← Back to directory','close-case')+'</div>'+note+
-  (reviewer?form('specialist-review',id+
+  (dossier?panel('Professional evidence and application','Current application version '+e(dossier.version),
+   '<p><strong>Qualification:</strong> '+e(dossier.qualification)+'</p><p><strong>Experience:</strong> '+e(dossier.experience)+'</p>'+
+   '<p><strong>Disciplines:</strong> '+e(dossier.disciplines)+' · <strong>Languages:</strong> '+e(dossier.languages)+'</p>'+
+   '<p><strong>Agreement:</strong> '+e(dossier.agreementVersion)+'</p>'+
+   '<p><strong>Expertise:</strong> '+e(dossier.expertise.join(', '))+'</p>'+
+   dossier.files.map(f=>'<p><a download href="/api/administration/people/'+e(p.id)+'/application/credentials/'+e(f.id)+'">'+e(f.filename)+'</a> · '+e(f.scanStatus)+'</p>').join('')+
+   dossier.requests.map(r=>'<p>Requested evidence: '+e(r.message)+' · '+date(r.at)+'</p>').join('')+
+   (reviewer?form('specialist-request-credentials',id+'<input type="hidden" name="version" value="'+e(dossier.version)+'">'+textarea('Required evidence','message','Specify the credential or clarification needed'),'Request additional evidence'):'')):'')+
+  (reviewer?form('specialist-review',id+'<input type="hidden" name="applicationVersion" value="'+e(dossier.version)+'">'+
    options('Application decision','decision',[['approve_specialist','Approve after credential review'],['reject_specialist','Reject with written explanation']])+
    textarea('Credential evidence and decision explanation','reviewNote',
     'Record the actual credential checks, academic experience and reason for approval or refusal')+
@@ -1379,7 +1417,7 @@ function render(){
  if(state.account&&!['quote','services','service','how','privacy','contact','recover','resend'].includes(state.page))return work();
  switch(state.page){case 'services':services();break;case 'service':serviceDetail();break;
  case 'how':how();break;case 'privacy':privacy();break;case 'contact':contact();break;case 'quote':quote();break;
- case 'login':login();break;case 'recover':case 'recovery':recovery();break;case 'resend':resendVerification();break;
+ case 'login':login();break;case 'applicant-access':applicantAccess();break;case 'applicant':applicantPage();break;case 'recover':case 'recovery':recovery();break;case 'resend':resendVerification();break;
  case 'register':register(state.registerRole==='specialist'?'specialist':'student');break;
  case 'specialist':register('specialist');break;case 'recovery':recovery();break;
  default:home();}
@@ -1658,10 +1696,22 @@ async function submit(name,formNode){
   state.opened='';
   return 'The staff reporting manager was changed with old sessions revoked.';
  }
+ if(name==='applicant-access'){
+  const r=await api('/specialist/application/access',{method:'POST',body:data});state.application=r.application;state.account=null;state.page='applicant';return 'Restricted application access opened.';
+ }
+ if(name==='applicant-update'){
+  const r=await api('/specialist/application',{method:'PATCH',body:{...data,version:Number(data.version)}});state.application=r.application;return 'Your professional information is saved for review.';
+ }
+ if(name==='applicant-evidence'){
+  const payload=await filePayload(formNode);const r=await api('/specialist/application/evidence',{method:'POST',body:{...payload,version:Number(data.version)}});state.application=r.application;return 'Screened credential document saved for review.';
+ }
+ if(name==='specialist-request-credentials'){
+  await api('/administration/people/'+encodeURIComponent(data.personId)+'/request-credentials',{method:'POST',body:{message:data.message,version:Number(data.version)}});return 'Credential request recorded for the applicant.';
+ }
  if(name==='specialist-review'){
   await api('/administration/people/'+encodeURIComponent(data.personId)+'/decision',
    {method:'POST',body:{decision:data.decision,reviewNote:data.reviewNote,
-    credentialEvidenceReviewed:!!formNode.querySelector('[name=credentialEvidenceReviewed]:checked')}});
+    applicationVersion:Number(data.applicationVersion),credentialEvidenceReviewed:!!formNode.querySelector('[name=credentialEvidenceReviewed]:checked')}});
   state.opened='';
   return 'The recorded Specialist Network decision was queued for written delivery.';
  }
@@ -1752,6 +1802,7 @@ async function submit(name,formNode){
   await api('/specialist/availability',{method:'PATCH',body:data});
   return 'Your availability and assignment capacity are saved for IPS Academic Delivery.';
  }
+ if(name==='academic-details'){const r=await api('/profile/academic-details',{method:'PATCH',body:data});state.account.institution=r.institution;return 'Optional academic information saved.'}
  if(name==='contact-preference'){await api('/profile',{method:'PATCH',body:data});state.account.contactPreference=data.contactPreference;return 'Your preferred written contact channel was saved.'}
  if(name==='privacy-request'){
   const r=await api('/profile/privacy-requests',{method:'POST',

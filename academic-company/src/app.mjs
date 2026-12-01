@@ -9,6 +9,7 @@ import {SERVICES,CATEGORIES,DEPARTMENTS,ACADEMIC_LEVELS,academicIntegrityNotice}
 import {SPECIALIST_AGREEMENT} from './specialist-agreement.mjs';
 import {email,validEmail,hashPassword,publicAccount,ensureRuntime,createSecurity,Throttle,now,uid,strongToken} from './security.mjs';
 import {registerIdentityRoutes} from './routes-identity.mjs';
+import {registerSpecialistApplicationRoutes} from './routes-specialist-application.mjs';
 import {registerAcademicRoutes} from './routes-academic.mjs';
 import {registerAssignmentOfferRoutes} from './routes-assignment-offers.mjs';
 import {registerPublicContactRoutes} from './routes-public-contact.mjs';
@@ -369,7 +370,7 @@ async function resolveActor(req){
    verified:true,department:'',approved:true}:null;
  }
  const row=await db.accounts.findOne({id:token.id,status:'active',verified:true,sessionVersion:token.version});
- if(!row||!['student','specialist','manager','staff'].includes(row.role))return null;
+ if(!row||token.role!==row.role||!['student','specialist','manager','staff'].includes(row.role))return null;
  if(row.role==='specialist'&&row.approved!==true)return null;
  // A permanently departed or missing reporting manager cannot authorize a
  // late staff relationship. Temporary suspension remains a Root coverage issue.
@@ -477,7 +478,7 @@ app.use('/api',async(req,res,next)=>{
   if(!/^(?:STU|SPC)-[A-Z0-9-]{4,55}$/.test(targetId))
    return res.status(400).json({error:'Choose a real Student or Specialist workspace from the IPS directory.'});
   if(!(/^(?:\/academic\/|\/support(?:\/|$)|\/notifications(?:\/|$))/.test(req.path)||
-   (['GET','HEAD'].includes(req.method)&&(/^\/finance\/(?:my-billing|work-logs|disputes)$/.test(req.path)||
+   (['GET','HEAD'].includes(req.method)&&(/^\/finance\/(?:my-billing|work-logs|disputes|my-compensation)$/.test(req.path)||
     /^\/finance\/compensation\/[^/]+$/.test(req.path)))||
    /^\/operations\/inbox$/.test(req.path)||/^\/operations\/[^/]+\/(?:files|upload|upload-reference-binary)$/.test(req.path)||
    (['GET','HEAD'].includes(req.method)&&(/^\/operations\/direct-message$/.test(req.path)||
@@ -545,6 +546,7 @@ app.get('/api/session',wrap(async(req,res)=>{
  res.json({account:req.actor});
 }));
 registerIdentityRoutes(ctx);
+registerSpecialistApplicationRoutes(ctx);
 registerAcademicRoutes(ctx);
 registerAssignmentOfferRoutes(ctx);
 registerPublicContactRoutes(ctx);

@@ -121,6 +121,9 @@ try{
   studentCookie=verified.cookie;assert.ok(studentCookie.startsWith('ips_academic_session='));
   const row=await db.collection('academic_accounts').findOne({email:studentMail});
   assert.equal(row.name,'');assert.equal(row.verified,true);assert.ok(row.username.startsWith('PrivateScholar'));
+  await call('/profile/academic-details',{method:'PATCH',cookie:studentCookie,body:{institution:'Optional Evaluation University'}});
+  assert.equal((await call('/session',{cookie:studentCookie})).data.account.institution,'Optional Evaluation University');
+  await call('/profile/academic-details',{method:'PATCH',cookie:studentCookie,body:{institution:''}});
   const aliasCookie=await signIn(row.username,'StudentAcademic2026!');
   assert.ok(aliasCookie.startsWith('ips_academic_session='));
   await call('/auth/login',{method:'POST',body:{email:row.username,password:'IncorrectAcademic2026!'}},401);
@@ -162,14 +165,34 @@ try{
   assert.equal(person.specialistAgreementVersion,SPECIALIST_AGREEMENT.version);
   assert.equal(person.specialistAgreementSha256,SPECIALIST_AGREEMENT.sha256);
   assert.equal(person.specialistAgreementSignature,'Evaluation Academic Nursing Editor');
+  const application=await call('/administration/people/'+person.id+'/application',{cookie:rootCookie});
+  assert.equal(application.data.application.qualification,'MSc Nursing Research');
+  await call('/administration/people/'+person.id+'/application',{cookie:studentCookie},403);
+  const access=await call('/specialist/application/access',{method:'POST',body:{email:specialistMail,password:'SpecialistAcademic2026!'}});
+  assert.equal(access.data.workAccess,false);
+  await call('/academic/commissions',{cookie:access.cookie},401);
+  const credentials=await call('/specialist/application/evidence',withAuth(access.cookie,{version:application.data.application.version,
+   filename:'evaluation-credential.txt',mime:'text/plain',data:Buffer.from('Synthetic credential witness for independent academic review.').toString('base64')}),201);
+  const file=credentials.data.application.files[0];
+  assert.equal(file.scanStatus,'clean');
+  await call('/administration/people/'+person.id+'/application/credentials/'+file.id,{cookie:studentCookie},403);
+  await call('/administration/people/'+person.id+'/application/credentials/'+file.id,{cookie:rootCookie});
+  const requested=await call('/administration/people/'+person.id+'/request-credentials',withAuth(rootCookie,{
+   version:credentials.data.application.version,message:'Provide a clear explanation of your professional academic editing experience.'}));
+  const currentApplication=(await call('/specialist/application',{cookie:access.cookie})).data.application;
+  assert.equal(currentApplication.version,requested.data.application.version);
+  assert.ok(currentApplication.requests.length);
+  await call('/administration/people/'+person.id+'/decision',withAuth(rootCookie,{decision:'approve_specialist',applicationVersion:1,
+   credentialEvidenceReviewed:true,reviewNote:'An old credential review cannot approve an updated professional application.'}),409);
   await call('/administration/people/'+person.id+'/decision',withAuth(rootCookie,
    {decision:'approve_specialist'}),400);
   await call('/administration/people/'+person.id+'/decision',withAuth(rootCookie,{
    decision:'approve_specialist',
    reviewNote:'Verified professional MSc qualification, nursing research skills and institutional experience using independent credential evidence.'}),400);
   await call('/administration/people/'+person.id+'/decision',withAuth(rootCookie,{
-   decision:'approve_specialist',credentialEvidenceReviewed:true,
+   decision:'approve_specialist',applicationVersion:currentApplication.version,credentialEvidenceReviewed:true,
    reviewNote:'Verified professional MSc qualification, nursing research skills and institutional experience using independent credential evidence.'}));
+  await call('/specialist/application',{cookie:access.cookie},403);
   const accepted=await db.collection('academic_accounts').findOne({id:person.id});
   assert.equal(accepted.credentialEvidenceReviewed,true);
   assert.ok(accepted.credentialReviewNote.includes('independent credential'));
@@ -1754,7 +1777,7 @@ try{
    decision:'reject_specialist',reviewNote:'Brief.'}),400);
   const reason='IPS Specialist Network could not verify the submitted professional qualification against satisfactory independent evidence.';
   await call('/administration/people/'+applicant.id+'/decision',withAuth(rootCookie,{
-   decision:'reject_specialist',reviewNote:reason}));
+   decision:'reject_specialist',applicationVersion:applicant.applicationVersion||1,reviewNote:reason}));
   const record=await db.collection('academic_accounts').findOne({id:applicant.id});
   assert.equal(record.status,'rejected');
   assert.equal(record.approved,false);
