@@ -83,13 +83,13 @@ async function confirmedReviewSession(role,accountId){
  }
  throw Error('IPS could not establish a stable review session. Choose the workspace again.');
 }
-const reviewWorkspaceSelector=()=>state.reviewEntryEnabled&&(!state.account||state.reviewSwitchOpen)?
+const reviewWorkspaceSelector=()=>state.reviewEntryEnabled&&(state.reviewSwitchOpen||(!state.account&&state.page==='home'))?
  '<section class="review-entry" aria-label="Fictional IPS company workspaces">'+
  '<div class="review-entry-top"><div><span class="kicker">PRIVATE OWNER REVIEW / FICTIONAL DATA</span>'+
  '<h2>Open the functioning IPS company</h2>'+
  '<p>Enter any role directly. All actions operate on the isolated review database; payments and external messages are disabled.</p></div>'+
  (state.account?b('Close role chooser','review-switch'):'')+'</div>'+
- (state.error?'<div class="notice error" role="alert">'+e(state.error)+'</div>':'')+
+ (state.error&&state.page==='home'?'<div class="notice error" role="alert">'+e(state.error)+'</div>':'')+
  '<div class="review-entry-grid">'+fictionalReviewRoles.map(([role,label,desc])=>
  '<button type="button" class="review-entry-role" data-action="review-enter" data-id="'+e(role)+'">'+
  '<strong>'+e(label)+'</strong><small>'+e(desc)+'</small></button>').join('')+'</div>'+
