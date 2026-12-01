@@ -1997,6 +1997,7 @@ try{
    type:'access',requestId:id,details:''}));
   assert.equal(duplicate.data.duplicate,true);
   assert.equal(duplicate.data.reference,opened.data.reference);
+  await call('/profile/privacy-requests',withAuth(studentCookie,{type:'portability',requestId:id}),409);
   const auditRecord=await db.collection('academic_public_contacts').findOne({id:opened.data.reference});
   assert.equal(auditRecord.sourceAccountId,student.id);
   assert.equal(auditRecord.contactVerified,true);
@@ -2016,6 +2017,22 @@ try{
   const queues=await call('/administration/queues',{cookie:rootCookie});
   assert.ok(queues.data.queues.some(q=>q.department==='governance'&&
    q.items?.some(item=>item.id===opened.data.reference)));
+  const route='/administration/public-contacts/'+opened.data.reference+'/privacy-review';
+  const copyRoute='/profile/privacy-requests/'+opened.data.reference+'/copy';
+  const decision={reviewVersion:0,decision:'copy_ready',summary:'Reviewed limited account profile and submitted academic briefs copy. Other records require a separate disclosure review.'};
+  await call(copyRoute,withAuth(studentCookie,{password:'RecoveredAcademic2027!'}),403);
+  await call(route,withAuth(managerCookie,decision),403);
+  await call(route,withAuth(rootCookie,decision));
+  await call(route,withAuth(rootCookie,decision),409);
+  await call(copyRoute,withAuth(otherCookie,{password:'not-the-owner'}),403);
+  await call(copyRoute,withAuth(studentCookie,{password:'incorrect-password'}),403);
+  const copy=await call(copyRoute,withAuth(studentCookie,{password:'RecoveredAcademic2027!'}));
+  assert.equal(copy.data.profile.accountId,student.id);
+  assert.equal(copy.data.profile.email,studentMail);
+  assert.ok(!JSON.stringify(copy.data).includes('passwordHash'));
+  assert.ok(!JSON.stringify(copy.data).includes('challengeHash'));
+  assert.ok(copy.data.submittedBriefs.every(x=>!Object.hasOwn(x,'privateNotes')&&!Object.hasOwn(x,'assignedTo')));
+  assert.equal((await db.collection('academic_accounts').findOne({id:student.id})).status,'active');
  });
  await assertCheck('Unregistered people can verify written appeals and privacy requests without phone or login',async()=>{
   const mail=emailFor('public-appeal');

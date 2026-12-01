@@ -240,7 +240,7 @@ export function registerIdentityRoutes(ctx){
    if(err?.code!==11000)throw err;
    const prior=await db.publicContacts.findOne({
     sourceAccountId:req.actor.id,requestId,category:'privacy_request'});
-   if(!prior)return res.status(409).json({error:'Privacy request identifier is already in use.'});
+   if(!prior||prior.rightType!==type||prior.message!==item.message)return res.status(409).json({error:'Privacy request identifier is already in use for different information.'});
    return res.json({reference:prior.id,status:prior.status,duplicate:true});
   }
   await audit(req.actor,'academic_verified_account_privacy_requested',item.id,
@@ -259,10 +259,11 @@ export function registerIdentityRoutes(ctx){
   if(!authorize(req,res,['student','specialist']))return;
   const rows=await db.publicContacts.find({sourceAccountId:req.actor.id,
    category:'privacy_request'},
-   {projection:{_id:0,id:1,rightType:1,status:1,createdAt:1,updatedAt:1}})
+   {projection:{_id:0,id:1,rightType:1,status:1,createdAt:1,updatedAt:1,privacyReview:1}})
    .sort({createdAt:-1}).limit(50).toArray();
   res.json({requests:rows.map(r=>({reference:r.id,type:r.rightType,
-   status:r.status,createdAt:r.createdAt,updatedAt:r.updatedAt})),
+   status:r.status,createdAt:r.createdAt,updatedAt:r.updatedAt,
+   review:r.privacyReview?{decision:r.privacyReview.decision,summary:r.privacyReview.summary,at:r.privacyReview.at,copyScope:r.privacyReview.copyScope}:null})),
    noAutomaticDeletion:true});
  }));
  // A Specialist declares actual capacity before the company may assign paid work.

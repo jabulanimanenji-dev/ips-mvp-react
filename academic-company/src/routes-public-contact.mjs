@@ -22,6 +22,7 @@ export function registerPublicContactRoutes(ctx){
  const publicView=d=>({id:d.id,category:d.category,subject:d.subject,
   message:d.message,email:d.email,status:d.status,assignedTo:d.assignedTo||'',
   receivedAt:d.receivedAt||null,createdAt:d.createdAt,updatedAt:d.updatedAt,replyPending:!!d.activeReplyId,
+  ...(d.category==='privacy_request'?{rightType:d.rightType||'',accountRequest:!!d.sourceAccountId,privacyReview:d.privacyReview||null}:{}),
   replyNeedsResolution:!!d.replies?.length&&!d.replies.at(-1).resolvedAt&&unresolvedReplyStates.includes(d.replies.at(-1).status),
   ...(d.replies?.length?{replies:d.replies}: {})});
 

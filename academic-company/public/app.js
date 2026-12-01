@@ -626,6 +626,15 @@ async function loadTab(activeEpoch){
      form('contact-handoff','<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
       options('Responsible employee','assigneeId',contactCoverage.employees.map(x=>[x.id,x.name+' · '+x.role]))+
       textarea('Reason','reason','Document why this correspondence changes owner'),'Transfer responsibility')+'</details>':'')+
+    (item.category==='privacy_request'&&(a.role==='root'||a.role==='manager'&&a.department==='governance'&&canRespond)?panel('Privacy review','A written decision is separate from delivery. This action never erases any record.',
+     (item.privacyReview?'<p>'+e(item.privacyReview.decision)+' · '+e(item.privacyReview.summary)+'</p>':'')+
+     form('privacy-review','<input type="hidden" name="contactId" value="'+e(item.id)+'"><input type="hidden" name="reviewVersion" value="'+e(item.privacyReview?.version||0)+'">'+
+      options('Review outcome','decision',[
+       ['further_review','Further review required'],
+       ...(item.accountRequest&&['access','portability'].includes(item.rightType)?[['copy_ready','Approve limited profile and submitted briefs copy']]:[]),
+       ...(item.rightType==='erasure'?[['retention_assessment','Record retention assessment (no deletion)']]:[])
+      ])+textarea('Account-holder-facing outcome','summary','Explain the reviewed decision, scope and next steps')+
+      field('Internal evidence reference (required for retention assessment)','evidence','text','Reviewed retention evidence reference',false),'Record reviewed outcome')):'')+
     (item.replyNeedsResolution&&a.role==='root'?form('contact-delivery-resolution',
      '<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
      textarea('Delivery investigation and safe next action','reason','Document the verified provider exception and follow-up decision'),'Review exception without resending'):'')+
@@ -789,7 +798,9 @@ async function loadTab(activeEpoch){
     'Ask IPS to provide, correct, restrict or review deletion of your personal records. IPS reviews retention obligations before any deletion.',
     (rights.requests.length?'<div class="small-list">'+rights.requests.map(r=>
      record('Data request · '+e(r.type),date(r.createdAt),
-      r.reference,r.status)).join('')+'</div>':'')+
+      r.reference,r.status)+(r.review?'<p class="muted">'+e(r.review.summary)+'</p>':'')+
+     (r.review?.decision==='copy_ready'?form('privacy-copy','<input type="hidden" name="reference" value="'+e(r.reference)+'">'+
+      field('Copy page','page','number','1',false)+field('Confirm current password','password','password','','true'),'Download my approved profile and briefs copy'):'')).join('')+'</div>':'')+
     form('privacy-request',
      '<input type="hidden" name="requestId" value="'+e('PRIV-'+crypto.randomUUID())+'">'+
      options('Request type','type',[
@@ -1821,6 +1832,16 @@ async function submit(name,formNode){
  }
  if(name==='academic-details'){const r=await api('/profile/academic-details',{method:'PATCH',body:data});state.account.institution=r.institution;return 'Optional academic information saved.'}
  if(name==='contact-preference'){await api('/profile',{method:'PATCH',body:data});state.account.contactPreference=data.contactPreference;return 'Your preferred written contact channel was saved.'}
+ if(name==='privacy-review'){
+  await api('/administration/public-contacts/'+encodeURIComponent(data.contactId)+'/privacy-review',{method:'POST',body:{reviewVersion:Number(data.reviewVersion),decision:data.decision,summary:data.summary,evidence:data.evidence||''}});
+  return 'Privacy review recorded. No data has been erased.';
+ }
+ if(name==='privacy-copy'){
+  const r=await api('/profile/privacy-requests/'+encodeURIComponent(data.reference)+'/copy',{method:'POST',body:{password:data.password,page:Number(data.page||1)}});
+  const href=URL.createObjectURL(new Blob([JSON.stringify(r,null,2)],{type:'application/json'}));
+  const link=document.createElement('a');link.href=href;link.download='IPS-personal-copy-'+r.page+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(href),30000);
+  return r.hasNext?'Copy page '+r.page+' downloaded. Request the next page for more submitted briefs.':'Copy downloaded. Other records remain subject to the separate Governance review.';
+ }
  if(name==='privacy-request'){
   const r=await api('/profile/privacy-requests',{method:'POST',
    body:{type:data.type,details:data.details||'',requestId:data.requestId}});

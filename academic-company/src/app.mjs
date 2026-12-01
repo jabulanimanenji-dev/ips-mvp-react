@@ -9,6 +9,7 @@ import {SERVICES,CATEGORIES,DEPARTMENTS,ACADEMIC_LEVELS,academicIntegrityNotice}
 import {SPECIALIST_AGREEMENT} from './specialist-agreement.mjs';
 import {email,validEmail,hashPassword,publicAccount,ensureRuntime,createSecurity,Throttle,now,uid,strongToken} from './security.mjs';
 import {registerIdentityRoutes} from './routes-identity.mjs';
+import {registerPrivacyReviewRoutes} from './routes-privacy-review.mjs';
 import {registerSpecialistApplicationRoutes} from './routes-specialist-application.mjs';
 import {registerAcademicRoutes} from './routes-academic.mjs';
 import {registerAssignmentOfferRoutes} from './routes-assignment-offers.mjs';
@@ -548,6 +549,7 @@ app.get('/api/session',wrap(async(req,res)=>{
  res.json({account:req.actor});
 }));
 registerIdentityRoutes(ctx);
+registerPrivacyReviewRoutes(ctx);
 registerSpecialistApplicationRoutes(ctx);
 registerAcademicRoutes(ctx);
 registerAssignmentOfferRoutes(ctx);
