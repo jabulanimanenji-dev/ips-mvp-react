@@ -25,7 +25,22 @@ export function replyResolutionFilter(contact,job){
  const latest=contact.replies?.at(-1);
  if(!latest||latest.id!==job.publicReplyId||latest.resolvedAt||
   contact.activeReplyId&&contact.activeReplyId!==latest.id)return null;
- return {id:contact.id,contactVerified:true,'replies.id':latest.id,
+ return {id:contact.id,contactVerified:true,
   activeReplyId:contact.activeReplyId||{$exists:false},
   'replies':{$elemMatch:{id:latest.id,resolvedAt:{$exists:false}}}};
+}
+
+// Retry only a known failed job within the conservative idempotency window.
+export function deliveryRetryFilter(id,at,sandbox){
+ return {id,status:'failed',retryProhibited:{$ne:true},
+  ...(sandbox?{}:{$and:[{$or:[{providerMessageId:{$exists:false}},{providerMessageId:''}]},
+   {$or:[{providerAttemptStartedAt:{$exists:false}},{channel:{$ne:'telegram'},
+    providerAttemptStartedAt:{$gt:new Date(at.getTime()-12*3600000)}}]}]})};
+}
+export function mayRetryDelivery(job,at,sandbox){
+ if(job?.status!=='failed'||job.retryProhibited)return false;
+ if(sandbox)return true;
+ if(job.providerMessageId)return false;
+ if(!job.providerAttemptStartedAt)return true;
+ return job.channel!=='telegram'&&new Date(job.providerAttemptStartedAt)>new Date(at.getTime()-12*3600000);
 }

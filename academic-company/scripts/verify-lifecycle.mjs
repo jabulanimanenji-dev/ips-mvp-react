@@ -1966,8 +1966,14 @@ try{
   const before=await call('/administration/public-contacts',{cookie:rootCookie});
   assert.ok(!before.data.cases.some(c=>c.id===reference),
    'Unverified email senders must not appear in real management queues');
+  const originalLetter=await inbox(mail,'Confirm your written IPS Academic Services request');
+  const originalCode=token(originalLetter,'contactverify');
+  await call('/public/contact/resend-verification',{method:'POST',body:{email:mail,reference}},202);
   const letter=await inbox(mail,'Confirm your written IPS Academic Services request');
   const code=token(letter,'contactverify');
+  assert.notEqual(code,originalCode);
+  await call('/public/contact/verify',{method:'POST',body:{email:mail,reference,token:originalCode}},400);
+  assert.equal(await db.collection('academic_public_contacts').countDocuments({id:reference}),1);
   await call('/public/contact/verify',{method:'POST',body:{
    email:mail,token:code,reference}});
   await call('/public/contact/verify',{method:'POST',body:{
@@ -2007,7 +2013,10 @@ try{
   await call('/administration/public-contacts/'+reference+'/resolve-delivery',withAuth(managerCookie,{reason:'Unrelated management must not resolve the delivery exception.'}),403);
   const resolution=await call('/administration/public-contacts/'+reference+'/resolve-delivery',withAuth(rootCookie,{reason:'Synthetic provider outcome reviewed; retain correspondence and require an independently considered written follow-up.'}));
   assert.equal(resolution.data.case.status,'open');assert.equal(resolution.data.noAutomaticResend,true);
-  assert.equal((await contactQueue.findOne({publicReplyId:queued.data.replyId})).retryProhibited,true);
+  const fencedJob=await contactQueue.findOne({publicReplyId:queued.data.replyId});
+  assert.equal(fencedJob.retryProhibited,true);
+  await contactQueue.updateOne({id:fencedJob.id},{$set:{status:'failed'}});
+  await call('/operations/delivery/'+fencedJob.id+'/retry',withAuth(rootCookie,{}),409);
   assert.ok(!JSON.stringify(verified.data).includes('verificationHash'));
   await call('/administration/public-contacts?category=privacy_request',{cookie:managerCookie},403);
   const privacyMail=emailFor('public-privacy');

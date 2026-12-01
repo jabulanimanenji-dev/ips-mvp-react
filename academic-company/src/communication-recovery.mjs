@@ -54,7 +54,7 @@ export async function projectDeliveryOutcome(db,job){
     'replies.$.providerMessageId':state.providerMessageId,
     ...(job.acceptedAt?{'replies.$.acceptedAt':job.acceptedAt}:{})}});
   if(accepted)await db.publicContacts.updateOne({id:job.publicContactId,
-   activeReplyId:job.publicReplyId},{$set:{status:'replied',lastReplyAt:job.acceptedAt||job.createdAt},
+   activeReplyId:job.publicReplyId},{$set:{status:'replied',lastReplyAt:job.acceptedAt||job.createdAt,replyProjectionPending:false},
     $unset:{activeReplyId:''}});
  }
  await db.notificationDeliveries.updateOne({id:job.id,status:job.status},

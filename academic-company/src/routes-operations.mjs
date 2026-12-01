@@ -9,6 +9,7 @@ import {caseStaffScope,caseFilter} from './case-access.mjs';
 import {studentDocumentVisible,exactField,updatedMilestones} from './case-lifecycle.mjs';
 import {syncSpecialistCapacity,acceptedAgreement,ensureAcceptedFee} from './assignment-recovery.mjs';
 import {departments,caseCoveragePolicy,managerMayTransfer,replacementFilter,caseTransferPlan} from './department-handoff.mjs';
+import {deliveryRetryFilter,mayRetryDelivery} from './communication-identity.mjs';
 
 export function registerOperationsRoutes(ctx){
  const {app,db,documentBucket,inspectAcademicUpload,config,rootEmail,notify,notifyQuotation,audit,authorize,throttle,wrap,now,uid}=ctx;
@@ -100,20 +101,21 @@ export function registerOperationsRoutes(ctx){
    Promise.all(statuses.map(async status=>[status,
     await db.notificationDeliveries.countDocuments({status})])),
    db.notificationDeliveries.find({status:{$in:['failed','bounced','complained','suppressed','delivery_uncertain']}},
-    {projection:{_id:0,id:1,kind:1,status:1,attempts:1,createdAt:1,lastError:1}})
+    {projection:{_id:0,id:1,kind:1,status:1,attempts:1,createdAt:1,lastError:1,
+     retryProhibited:1,channel:1,providerAttemptStartedAt:1,providerMessageId:1}})
     .sort({createdAt:-1}).limit(40).toArray()
   ]);
-  res.json({counts:Object.fromEntries(counts),exceptions});
+  res.json({counts:Object.fromEntries(counts),exceptions:exceptions.map(x=>({id:x.id,kind:x.kind,
+   status:x.status,attempts:x.attempts,createdAt:x.createdAt,lastError:x.lastError,
+   retryAllowed:mayRetryDelivery(x,now(),config.sandbox)}))});
  }));
  app.post('/api/operations/delivery/:id/retry',wrap(async(req,res)=>{
   if(!authorize(req,res,['root']))return;
-  const job=await db.notificationDeliveries.findOneAndUpdate({
-   id:req.params.id,status:'failed',
-   $or:[{providerAttemptStartedAt:{$exists:false}},{channel:{$ne:'telegram'},providerAttemptStartedAt:{$gt:new Date(Date.now()-12*3600000)}}]},{
+  const job=await db.notificationDeliveries.findOneAndUpdate(deliveryRetryFilter(req.params.id,now(),config.sandbox),{
     $set:{status:'pending',attempts:0,nextAttemptAt:now()},
     $unset:{lockedAt:'',lastError:''}
    },{returnDocument:'after'});
-  if(!job)return res.status(409).json({error:'This delivery is not in the failed exception queue.'});
+  if(!job)return res.status(409).json({error:'This delivery is not eligible for a safe retry. Preserve its provider outcome for review.'});
   await audit(req.actor,'academic_notification_retry_requested',job.id,{kind:job.kind});
   res.json({success:true,status:'pending'});
  }));

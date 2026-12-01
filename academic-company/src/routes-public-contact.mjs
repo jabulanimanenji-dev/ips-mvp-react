@@ -23,6 +23,15 @@ export function registerPublicContactRoutes(ctx){
   receivedAt:d.receivedAt||null,createdAt:d.createdAt,updatedAt:d.updatedAt,replyPending:!!d.activeReplyId,
   replyNeedsResolution:!!d.replies?.length&&!d.replies.at(-1).resolvedAt&&unresolvedReplyStates.includes(d.replies.at(-1).status),
   ...(d.replies?.length?{replies:d.replies}: {})});
+ async function sendContactVerification(d,token){
+  await sendEmail(d.email,'Confirm your written IPS Academic Services request',
+   'IPS received a written '+nameFor[d.category].toLowerCase()+
+   '. Verify ownership of this email within 20 minutes before IPS staff can review it.\n'+
+   'Verification: '+config.origin+'/#contactverify='+token+
+   '&email='+encodeURIComponent(d.email)+'&ref='+encodeURIComponent(d.id)+
+   '\nReference: '+d.id+'\nDo not forward the verification link. IPS does not telephone customers.',
+   'CONTACT-'+security.digest('public-contact-delivery:'+d.id+':'+token));
+ }
  app.post('/api/public/contact',wrap(async(req,res)=>{
   if(await throttle.limited(req,'academic-public-contact',4))
    return res.status(429).json({error:'Too many requests. Try again after the current verification window.'});
@@ -41,19 +50,30 @@ export function registerPublicContactRoutes(ctx){
    privacyNoticeVersion:PRIVACY_NOTICE_VERSION,
    createdAt:at,updatedAt:at,replies:[]};
   await db.publicContacts.insertOne(d);
-  try{
-   await sendEmail(mail,'Confirm your written IPS Academic Services request',
-    'IPS received a written '+nameFor[category].toLowerCase()+
-    '. Verify ownership of this email within 20 minutes before IPS staff can review it.\n'+
-    'Verification: '+config.origin+'/#contactverify='+token+
-    '&email='+encodeURIComponent(mail)+'&ref='+encodeURIComponent(d.id)+
-    '\nReference: '+d.id+'\nDo not forward the verification link. IPS does not telephone customers.');
-  }catch{
-   await db.publicContacts.deleteOne({id:d.id,status:'awaiting_verification'});
-   return res.status(503).json({error:'IPS could not issue the required email verification. No contact case was activated.'});
-  }
-  res.status(202).json({reference:d.id,verificationRequired:true,
-   message:'Check your email for a one-use confirmation link. IPS can review and reply only after verification.'});
+  let providerAccepted=true;
+  try{await sendContactVerification(d,token)}
+  catch{providerAccepted=false}
+  res.status(202).json({reference:d.id,verificationRequired:true,verificationDispatched:providerAccepted,
+   message:providerAccepted?'Check your email for a one-use confirmation link. IPS can review and reply only after verification.':
+    'Email delivery could not be confirmed. Your unverified request is retained temporarily. Use the reference to request another verification link within 20 minutes.'});
+ }));
+ app.post('/api/public/contact/resend-verification',wrap(async(req,res)=>{
+  if(await throttle.limited(req,'academic-public-contact-resend',4))
+   return res.status(429).json({error:'Please wait before requesting another verification link.'});
+  const mail=email(req.body?.email),reference=String(req.body?.reference||'').trim();
+  if(!validEmail(mail)||!/^IPS-CONT-[A-F0-9]{18}$/.test(reference))
+   return res.status(400).json({error:'Enter your original reply email and written request reference.'});
+  if(config.staging&&!config.allowedStagingEmails.includes(mail))
+   return res.status(403).json({error:'Provider staging is limited to approved testing identities.'});
+  const token=strongToken(),at=now(),hash=security.digest('public-contact:'+token);
+  const d=await db.publicContacts.findOneAndUpdate({id:reference,email:mail,
+   status:'awaiting_verification',contactVerified:false,verificationUntil:{$gt:at}},
+   {$set:{verificationHash:hash,verificationUntil:new Date(at.getTime()+20*60000),updatedAt:at}},
+   {returnDocument:'after'});
+  if(d){try{await sendContactVerification(d,token)}
+   catch{return res.status(503).json({error:'Email delivery could not be confirmed. Retry verification while the request remains valid.'})}}
+  // No disclosure of whether another person's email/reference exists.
+  res.status(202).json({accepted:true,message:'If the written request is still awaiting verification, IPS issued a replacement one-use link. Check your email.'});
  }));
  app.post('/api/public/contact/verify',wrap(async(req,res)=>{
   if(await throttle.limited(req,'academic-public-contact-verify',15))
@@ -165,7 +185,7 @@ export function registerPublicContactRoutes(ctx){
   const fenced=await db.notificationDeliveries.updateOne({id:job.id,status:job.status},
    {$set:{retryProhibited:true,exceptionReviewedAt:now(),exceptionReviewedBy:req.actor.id}});
   if(fenced.matchedCount!==1)return res.status(409).json({error:'Delivery state changed; review its current outcome.'});
-  const at=now(),changed=await db.publicContacts.findOneAndUpdate(filter,{$set:{status:'open',updatedAt:at,
+  const at=now(),changed=await db.publicContacts.findOneAndUpdate(filter,{$set:{status:'open',updatedAt:at,replyProjectionPending:false,
    'replies.$.resolvedAt':at,'replies.$.resolutionReason':reason,'replies.$.resolvedBy':req.actor.id},
    $unset:{activeReplyId:''},$push:{history:{action:'delivery_exception_reviewed',replyId:latest.id,by:req.actor.id,at,reason}}},
    {returnDocument:'after'});

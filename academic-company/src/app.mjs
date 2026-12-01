@@ -157,6 +157,12 @@ await Promise.all([
  db.billingDisputes.createIndex({studentId:1,openedAt:-1}),
  db.rateLimits.createIndex({expiresAt:1},{expireAfterSeconds:0})
 ]);
+// Preserve existing confirmed unique chat links. Old queued deliveries without
+// a generation are deliberately not retroactively authorized to transmit.
+await db.accounts.updateMany({telegramChatId:{$type:'number'},telegramVerifiedAt:{$type:'date'},
+ telegramConnectionStatus:'confirmed',verified:true,telegramGeneration:{$exists:false}},[
+ {$set:{telegramGeneration:{$concat:['LEGACY-',{$toString:'$_id'},'-',{$toString:'$telegramVerifiedAt'}]}}}
+]);
 // Resume historical genuine decisions from the older non-atomic route once.
 // Fictional seeded examples without a client decision timestamp are excluded.
 await db.quotes.updateMany({status:'accepted',scopeDecision:'approved',

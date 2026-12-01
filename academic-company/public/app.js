@@ -221,7 +221,10 @@ function contact(){
  field('Reply email address','email','email','you@example.com')+
  field('Subject','subject','text','What should IPS help you with?')+
  textarea('Your request','message','Describe the question or review you need. Do not include passwords or confidential documents.')+
- privacyCheck,'Send private request'))+'</main>');
+ privacyCheck,'Send private request'))+
+ panel('Already submitted a written request?','If the email did not arrive, use your reference and original email to request another link before the verification window expires.',
+  form('contact-resend-verification',field('Original email','email','email','you@example.com')+
+   field('Written request reference','reference','text','IPS-CONT-…'),'Resend verification link'))+'</main>');
  const selected=root.querySelector('select[name=category]');if(selected)selected.value=state.contactKind||'general';
  const mail=root.querySelector('input[name=email]');if(mail&&state.account?.email)mail.value=state.account.email;
 }
@@ -910,7 +913,7 @@ async function loadTab(activeEpoch){
     kpi('Failed',totals.failed||0,'Action needed')+'</div>'+
     (delivery.exceptions.length?'<div class="small-list">'+delivery.exceptions.map(x=>
      record('Undelivered IPS notification',x.kind+' · attempted '+x.attempts+' times',x.id,x.status,
-      x.status==='failed'?b('Retry delivery','delivery-retry',x.id,'small'):
+      x.retryAllowed?b('Retry delivery','delivery-retry',x.id,'small'):
        '<small>Do not retry automatically; review consent and destination.</small>')).join('')+'</div>':
      '<p>No permanently failed email notifications.</p>'));
   }
@@ -1473,7 +1476,10 @@ async function submit(name,formNode){
  }
  if(name==='public-contact'){
   const r=await api('/public/contact',{method:'POST',body:data});
-  state.page='contact';return 'IPS sent a one-use email verification link for request '+r.reference+'. Verify before we review it.';
+  state.page='contact';return (r.verificationDispatched?'IPS issued a one-use email verification link for request ':'Email delivery could not be confirmed for request ')+r.reference+'. '+r.message;
+ }
+ if(name==='contact-resend-verification'){
+  const r=await api('/public/contact/resend-verification',{method:'POST',body:data});return r.message;
  }
  if(name==='contactverify'){
   const r=await api('/public/contact/verify',{method:'POST',body:data});
