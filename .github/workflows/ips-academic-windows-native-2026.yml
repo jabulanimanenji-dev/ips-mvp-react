@@ -6,6 +6,7 @@ on:
       - work/ips-autonomous-windows-edge-qa-20261123
       - company/ips-academic-services-2026
       - work/ips-academic-cloud-visual-evidence-20261201
+      - work/ips-academic-final-company-20261201
   workflow_dispatch:
 
 permissions:
@@ -47,6 +48,9 @@ jobs:
           node --check scripts/qualify-windows-edge.mjs
           node --check scripts/verify-lifecycle.mjs
           node --check scripts/verify-browser.mjs
+          node --check public/academic-tour-core.js
+          node --check public/academic-tour-stages.js
+          node --check public/academic-tour.js
       - name: Install Playwright video recorder for source-bound Edge evidence
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '0'
