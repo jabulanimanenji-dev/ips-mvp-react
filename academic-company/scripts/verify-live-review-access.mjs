@@ -116,7 +116,10 @@ try{
   console.log('IPS_LIVE_ROLE_REVIEW_PASS '+key+' — '+label+', authenticated role-scoped workroom');
  }
  await page.setViewportSize({width:390,height:850});
- await page.getByRole('button',{name:'Switch review workspace'}).click();
+ await page.locator('details.mobile-nav summary').click();
+ assert.equal(await page.locator('details.mobile-nav button[data-action="review-switch"]').isVisible(),true,
+  'The actual mobile Menu must expose Switch review workspace');
+ await page.locator('details.mobile-nav button[data-action="review-switch"]').click();
  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
  assert.ok(overflow<=7,'Review chooser must fit mobile viewport (overflow '+overflow+')');
  await page.screenshot({path:output+'/06-mobile-switcher.png',fullPage:true});
@@ -127,9 +130,10 @@ try{
  tourPage=await browser.newPage({viewport:{width:1440,height:940},
   recordVideo:{dir:output+'/videos',size:{width:1280,height:800}}});
  await tourPage.goto(origin+'/',{waitUntil:'domcontentloaded'});
- await tourPage.locator('#ips-company-tour').waitFor({timeout:30000});
- assert.match(await tourPage.locator('#ips-tour-state').innerText(),/IDLE/);
- await tourPage.locator('#ips-company-tour [data-tour-control="collapse"]').click();
+ await tourPage.locator('#ips-company-tour').waitFor({state:'attached',timeout:30000});
+ assert.match(await tourPage.locator('#ips-tour-state').textContent(),/IDLE/);
+ await tourPage.locator('.topnav button[data-action="tour-toggle"]').click();
+ await tourPage.locator('#ips-company-tour').waitFor({state:'visible',timeout:8000});
  // An owner explicitly clicks START. Never automatically start a tour on page load.
  await tourPage.locator('#ips-company-tour [data-tour-control="start"]').click();
  await tourPage.waitForFunction(()=>{
