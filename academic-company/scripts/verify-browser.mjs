@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import mongoose from 'mongoose';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {mkdir} from 'node:fs/promises';
+import {mkdir,stat,writeFile,readdir} from 'node:fs/promises';
+import {createReadStream} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {basename,join} from 'node:path';
 import {chromium} from 'playwright';
 
 const origin='http://127.0.0.1:18122';
@@ -19,13 +22,37 @@ const vars={...process.env,NODE_ENV:'test',IPS_ACADEMIC_MODE:'evaluation',
  RESEND_API_KEY:'',FROM_EMAIL:'',IPS_ACADEMIC_TEST_SETTLEMENT:'false'};
 const proc=spawn(process.execPath,['src/app.mjs'],{env:vars,stdio:['ignore','pipe','pipe']});
 let mongo,browser,log='',count=0;
+const proofEnabled=process.env.IPS_ACADEMIC_VIDEO_PROOF==='true';
+const evidenceRoot='academic-browser-evidence';
+const proofChecks=[],proofPages=[];
+const rolesByEmail=new Map([[vars.ROOT_EMAIL,'Nyoro Root Admin']]);
 for(const stream of [proc.stdout,proc.stderr])stream.on('data',d=>log=(log+String(d)).slice(-1900));
-const pass=async(label,fn)=>{await fn();count++;console.log('PASS ACADEMIC '+browserLabel+' '+label)};
-const pageOpen=async mobile=>browser.newPage({viewport:mobile?{width:390,height:844}:{width:1440,height:910}});
+const pass=async(label,fn)=>{
+ const startedAt=new Date().toISOString(),started=Date.now();
+ try{
+  await fn();count++;
+  proofChecks.push({label,status:'PASS',startedAt,durationMs:Date.now()-started});
+  console.log('PASS ACADEMIC '+browserLabel+' '+label);
+ }catch(error){
+  proofChecks.push({label,status:'FAIL',startedAt,durationMs:Date.now()-started,
+   errorType:error?.name||'Error'});
+  throw error;
+ }
+};
+const pageOpen=async(mobile,customViewport)=>{
+ const viewport=customViewport||(mobile?{width:390,height:844}:{width:1440,height:910});
+ const page=await browser.newPage({viewport,...(proofEnabled?{
+  recordVideo:{dir:join(evidenceRoot,'videos'),size:{width:1280,height:800}}
+ }:{})});
+ if(proofEnabled)proofPages.push({page,role:'Public visitor',viewport});
+ return page;
+};
 const overflow=async page=>{const n=await page.evaluate(()=>({width:document.documentElement.scrollWidth,inner:innerWidth}));
  assert.ok(n.width<=n.inner+7,'Academic screen horizontal overflow '+JSON.stringify(n))};
 const screen=async(page,id)=>page.screenshot({path:'academic-browser-evidence/'+id+'.png',fullPage:true,animations:'disabled'});
 async function signIn(page,email,password){
+ const videoEntry=proofPages.find(p=>p.page===page);
+ if(videoEntry)videoEntry.role=rolesByEmail.get(email)||'Fictional authenticated user';
  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
  await page.getByRole('button',{name:'Login',exact:true}).click();
  await page.locator('input[name=email]').fill(email);
@@ -46,8 +73,11 @@ try{
   a.findOne({role:'staff',department:'client_relations'})
  ]);
  for(const identity of [student,specialist,manager,staff])assert.ok(identity?.email,'Missing lifecycle identity before Chrome journey');
+ for(const [identity,role] of [[student,'Student / Researcher'],[specialist,'Specialist'],[manager,'Client Relations Manager'],[staff,'Client Relations Staff']])
+  rolesByEmail.set(identity.email,role);
  browser=await chromium.launch({channel:browserChannel,headless:true,args:['--no-sandbox']});
- await mkdir('academic-browser-evidence',{recursive:true});
+ await mkdir(evidenceRoot,{recursive:true});
+ if(proofEnabled)await mkdir(join(evidenceRoot,'videos'),{recursive:true});
  const publicPage=await pageOpen(false);
  await pass('IPS ACADEMIC SERVICES homepage with research and academic identity',async()=>{
   await publicPage.goto(origin+'/',{waitUntil:'domcontentloaded'});
@@ -851,7 +881,7 @@ try{
  });
  await pass('Responsive academic workspaces also fit tablet and laptop viewports',async()=>{
   for(const width of [768,1024,1280]){
-   const page=await browser.newPage({viewport:{width,height:850}});
+   const page=await pageOpen(false,{width,height:850});
    await signIn(page,vars.ROOT_EMAIL,vars.ROOT_PASSWORD);
    await overflow(page);
    const y=await page.locator('.metric').first().evaluate(x=>x.getBoundingClientRect().top);
@@ -862,4 +892,49 @@ try{
  });
  console.log('IPS_ACADEMIC_'+browserLabel+'_QUALIFICATION_GREEN '+count+' desktop/mobile role journeys and visual evidence');
 }catch(err){console.error('IPS_ACADEMIC_'+browserLabel+'_FAIL',String(err),log.slice(-1600));process.exitCode=1}
-finally{try{await browser?.close()}catch{}try{await mongo?.close()}catch{}proc.kill('SIGTERM')}
+finally{
+ const videos=[],recordingFailures=[];
+ if(proofEnabled&&browser){
+  for(const item of proofPages){
+   try{
+    await item.page.context().close();
+    const video=item.page.video();
+    if(!video)throw Error('Missing Playwright video');
+    const file=await video.path(),meta=await stat(file);
+    if(meta.size<2048)throw Error('Video file is empty or incomplete');
+    const digest=createHash('sha256');
+    for await(const part of createReadStream(file))digest.update(part);
+    videos.push({name:basename(file),role:item.role,viewport:item.viewport,
+     bytes:meta.size,sha256:digest.digest('hex')});
+   }catch(error){recordingFailures.push({role:item.role,errorType:error?.name||'Error',
+    explanation:String(error?.message||error).slice(0,180)});}
+  }
+  if(videos.length<6||recordingFailures.length){
+   process.exitCode=1;
+   console.error('IPS_EDGE_VIDEO_PROOF_INCOMPLETE',{recorded:videos.length,errors:recordingFailures.length});
+  }
+ }
+ try{
+  const screenshots=[];
+  for(const entry of await readdir(evidenceRoot,{withFileTypes:true})){
+   if(!entry.isFile()||!entry.name.endsWith('.png'))continue;
+   const file=join(evidenceRoot,entry.name),meta=await stat(file);
+   const digest=createHash('sha256');
+   for await(const part of createReadStream(file))digest.update(part);
+   screenshots.push({name:entry.name,bytes:meta.size,sha256:digest.digest('hex')});
+  }
+  const manifest={product:'IPS Academic Services',environment:'ISOLATED_TEST_MONGODB',
+   sourceCommit:process.env.GITHUB_SHA||null,platform:process.platform,browser:browserLabel,
+   fictionalTestAccounts:true,realProviderReceiptsVerified:false,paymentsVerified:false,
+   generatedAt:new Date().toISOString(),result:process.exitCode?'FAILED_OR_INCOMPLETE':'PASSED_TEST_SCOPE_ONLY',
+   executedChecks:proofChecks,passed:proofChecks.filter(x=>x.status==='PASS').length,
+   failed:proofChecks.filter(x=>x.status==='FAIL').length,
+   videos,recordingFailures,screenshots,individualCompanyScenarioRegisterAccepted:false};
+  await writeFile(join(evidenceRoot,'SOURCE_BOUND_PROOF_MANIFEST.json'),JSON.stringify(manifest,null,2)+'\n');
+  console.log('IPS_SOURCE_BOUND_VISUAL_EVIDENCE',{checks:manifest.passed,videos:videos.length,
+   screenshots:screenshots.length,result:manifest.result});
+ }catch(error){process.exitCode=1;console.error('IPS_VISUAL_EVIDENCE_EXPORT_FAIL',error);}
+ try{await browser?.close()}catch{}
+ try{await mongo?.close()}catch{}
+ proc.kill('SIGTERM');
+}

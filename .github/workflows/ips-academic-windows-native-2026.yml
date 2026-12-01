@@ -46,12 +46,19 @@ jobs:
           node --check scripts/qualify-windows-edge.mjs
           node --check scripts/verify-lifecycle.mjs
           node --check scripts/verify-browser.mjs
+      - name: Install Playwright video recorder for source-bound Edge evidence
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '0'
+        run: npx playwright install ffmpeg
       - name: Qualify actual IPS MongoDB 7 lifecycle and Edge visual role journeys
+        env:
+          IPS_ACADEMIC_VIDEO_PROOF: 'true'
         run: node scripts/qualify-windows-edge.mjs
-      - name: Upload real Windows Edge screenshots and diagnostics
+      - name: Upload source-bound Windows Edge videos, screenshots and outcomes
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: ips-academic-autonomous-windows-edge-proof
           path: academic-company/academic-browser-evidence/
-          if-no-files-found: warn
+          if-no-files-found: error
+          retention-days: 14
