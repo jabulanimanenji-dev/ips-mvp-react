@@ -5,14 +5,15 @@ export function createTourContext(roles,control) {
  const ctx={quoteId:'',commissionId:'',subject:'',payment:'synthetic_test_only'};
  const roleMap=new Map(roles.map(x=>[x.key||x.role,x]));
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
- ctx.wait=async(fn,ms=20000)=>{
+ ctx.wait=async(fn,ms=20000,expected='company action')=>{
   const limit=Date.now()+ms;let err;
   while(Date.now()<limit){
    await control.gate();
    try{const item=await fn();if(item)return item}catch(e){err=e}
    await sleep(220);
   }
-  throw Error('Timed out waiting for real IPS result'+(err?': '+String(err.message||err).slice(0,100):''));
+  throw Error('Timed out waiting for real IPS result: '+expected+
+   (err?': '+String(err.message||err).slice(0,100):''));
  };
  ctx.api=async(path,body)=>{
   const res=await fetch('/api'+path,{method:body===undefined?'GET':'POST',
@@ -47,14 +48,19 @@ export function createTourContext(roles,control) {
  ctx.go=async(key)=>{
   const expected=roleMap.get(key);if(!expected)throw Error('Unknown tour role '+key);
   const target='button[data-action="review-enter"][data-id="'+key+'"]';
-  // This dock may initialize before the main application renders its first
-  // review chooser. Wait for either actual navigation surface before deciding
-  // whether to switch roles. Never click a nonexistent switch control.
-  await ctx.wait(()=>document.querySelector(target)||
-   document.querySelector('button[data-action="review-switch"]'),26000);
-  if(!document.querySelector(target))
-   await ctx.click('button[data-action="review-switch"]');
-  await ctx.wait(()=>document.querySelector(target),26000);
+  // Two real races exist: a fresh tour may start before review-entry renders,
+  // and a cross-role switch may be pressed while the last form is still busy.
+  // Wait for the actual chooser; if Switch was ignored while busy, retry until
+  // the chooser becomes visible. Do not repeatedly toggle an open chooser.
+  await ctx.wait(async()=>{
+   const choice=document.querySelector(target);
+   if(choice)return choice;
+   const switcher=document.querySelector('button[data-action="review-switch"]');
+   if(!switcher||switcher.disabled)return false;
+   switcher.click();
+   await sleep(150);
+   return document.querySelector(target);
+  },26000,'review chooser for '+key);
   // Departmental selectors live in collapsed <details>. Expand visibly:
   // direct element.click() on a hidden button is not acceptable visual proof.
   if(expected.department){
@@ -74,7 +80,7 @@ export function createTourContext(roles,control) {
     expected.role==='manager'?'My team':'My queue';
    return good&&sidebar?.textContent.includes(expectedNav)&&
     document.querySelector('.work-title');
-  },26000);
+  },26000,'authenticated '+key+' workroom');
  };
  ctx.tab=async(key)=>{
   await ctx.click('.sidebar button[data-tab="'+key+'"]');
@@ -104,7 +110,7 @@ export function createTourContext(roles,control) {
  ctx.case=async(status)=>ctx.wait(async()=>{
   const d=await ctx.api('/academic/commissions');
   return d.commissions.find(x=>x.id===ctx.commissionId&&x.status===status);
- },30000);
+ },30000,'commission '+ctx.commissionId+' reaches '+status);
  ctx.attach=async(name,text)=>{
   const f=await ctx.wait(()=>document.querySelector('form[data-form="case-upload"]'));
   ctx.set(f,'purpose','deliverable');
