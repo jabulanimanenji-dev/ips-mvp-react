@@ -50,9 +50,10 @@ try{
  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
  await page.locator('.review-entry-role').first().waitFor({timeout:30000});
  assert.equal(await page.locator('.review-entry-role').count(),17);
- assert.equal(await page.locator('#ips-company-tour').count(),1,
-  'IPS manual-start journey dock must be present in review');
- assert.match(await page.locator('#ips-tour-state').innerText(),/IDLE/,
+ // The authentic tour script independently fetches two safety gates before
+ // inserting its dock. The main workspace chooser may render sooner.
+ await page.locator('#ips-company-tour').waitFor({state:'attached',timeout:25000});
+ assert.match(await page.locator('#ips-tour-state').textContent(),/IDLE/,
   'Manual-start tour must remain idle until explicitly activated');
  let i=0;
  for(const {role,key=role,label,department,id} of DEMO_ROLES){
