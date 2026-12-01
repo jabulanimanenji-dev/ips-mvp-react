@@ -1,4 +1,4 @@
-name: IPS Academic Services — Real Five-Workspace Review Admission
+name: IPS Academic Services — Hosted 17-Workspace and Connected Tour Admission
 
 on:
   push:
@@ -27,14 +27,17 @@ jobs:
         run: npm ci --no-audit --no-fund
       - name: Install real browser driver
         run: npm install --no-save --ignore-scripts playwright@1.56.1
+      - name: Install Playwright video recorder for genuine hosted end-to-end proof
+        run: npx playwright install ffmpeg
       - name: Verify production/legacy role-entry isolation first
         run: node scripts/verify-review-access-gate.mjs
-      - name: Open real free deployed IPS and exercise all five workspaces in Chrome
+      - name: Open hosted IPS in Chrome, verify 17 workspaces and 15-stage connected tour
         run: node scripts/verify-live-review-access.mjs
-      - name: Preserve real review screenshot evidence and failed navigation
+      - name: Preserve real hosted review videos, source-bound journey and failure evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ips-live-five-workspace-review-evidence
+          name: ips-academic-hosted-17-role-connected-tour-evidence
           path: academic-company/academic-browser-evidence/review-workspaces/
-          if-no-files-found: warn
+          if-no-files-found: error
+          retention-days: 14
