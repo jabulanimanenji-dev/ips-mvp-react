@@ -100,6 +100,10 @@ const db={
 };
 await Promise.all([
  db.accounts.createIndex({email:1},{unique:true}),
+ db.accounts.createIndex({'verificationDelivery.status':1,'verificationDelivery.nextAttemptAt':1}),
+ db.accounts.createIndex({'recoveryDelivery.status':1,'recoveryDelivery.nextAttemptAt':1}),
+ db.accounts.createIndex({'invitationDelivery.status':1,'invitationDelivery.nextAttemptAt':1}),
+ db.publicContacts.createIndex({'verificationDelivery.status':1,'verificationDelivery.nextAttemptAt':1}),
  db.accounts.createIndex({managerId:1,department:1,role:1}),
  db.rootCredentials.createIndex({id:1},{unique:true}),
  db.accounts.createIndex({usernameKey:1},{unique:true,partialFilterExpression:{usernameKey:{$type:'string'}}}),

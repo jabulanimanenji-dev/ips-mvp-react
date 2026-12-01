@@ -105,7 +105,18 @@ try{
   await call('/auth/register',{method:'POST',body:{role:'student',email:studentMail,username:user,
    password:'StudentAcademic2026!',confirmPassword:'StudentAcademic2026!',privacyConsent:true}},202);
   await call('/auth/login',{method:'POST',body:{email:studentMail,password:'StudentAcademic2026!'}},403);
+  const pendingRow=await db.collection('academic_accounts').findOne({email:studentMail});
+  assert.equal(pendingRow.verificationDelivery.status,'synthetic_dispatched');
   const m=await inbox(studentMail,'Confirm your IPS Academic Services email');
+  assert.ok(!JSON.stringify(pendingRow).includes(token(m,'verify')),'Raw token must not be stored in account');
+  // Model interruption after durable challenge recording but before acknowledgement.
+  await db.collection('academic_accounts').updateOne({id:pendingRow.id},{$set:{'verificationDelivery.status':'pending','verificationDelivery.nextAttemptAt':new Date(0)}});
+  for(let i=0;i<35;i++){
+   const current=await db.collection('academic_accounts').findOne({id:pendingRow.id});
+   if(current.verificationDelivery.status==='synthetic_dispatched')break;await sleep(300);
+  }
+  assert.equal((await db.collection('academic_accounts').findOne({id:pendingRow.id})).verificationDelivery.status,'synthetic_dispatched');
+  assert.equal(await db.collection('academic_evaluation_mail').countDocuments({idempotencyKey:pendingRow.verificationDelivery.id}),1);
   const verified=await call('/auth/verify',{method:'POST',body:{email:studentMail,token:token(m,'verify')}});
   studentCookie=verified.cookie;assert.ok(studentCookie.startsWith('ips_academic_session='));
   const row=await db.collection('academic_accounts').findOne({email:studentMail});
@@ -176,7 +187,11 @@ try{
   const m=await call('/administration/invite',withAuth(rootCookie,{name:'Academic Client Relations Manager',
    email:managerMail,department:'client_relations'}),201);
   assert.equal(m.data.employee.role,'manager');
+  const oldInvite=token(await inbox(managerMail,'Your IPS Academic Services department invitation'),'invite');
+  await call('/administration/people/'+m.data.employee.id+'/resend-invitation',withAuth(rootCookie,{}),202);
   const mt=token(await inbox(managerMail,'Your IPS Academic Services department invitation'),'invite');
+  assert.notEqual(mt,oldInvite);
+  await call('/auth/invitation/accept',{method:'POST',body:{email:managerMail,token:oldInvite,password:'ManagerAcademic2026!',confirmPassword:'ManagerAcademic2026!'}},400);
   managerCookie=(await call('/auth/invitation/accept',{method:'POST',body:{email:managerMail,token:mt,password:'ManagerAcademic2026!',confirmPassword:'ManagerAcademic2026!'}})).cookie;
   staffMail=emailFor('clientrelations-staff');
   const s=await call('/administration/invite',withAuth(managerCookie,{name:'Academic Client Relations Associate',email:staffMail}),201);

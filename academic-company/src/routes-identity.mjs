@@ -3,6 +3,7 @@ import {PRIVACY_NOTICE_VERSION,email,username,validEmail,validUsername,validPass
 import {SERVICE_MAP,DEPARTMENTS} from './catalogue.mjs';
 import {SPECIALIST_AGREEMENT} from './specialist-agreement.mjs';
 import {withdrawSpecialistOffers} from './specialist-continuity.mjs';
+import {prepareChallenge,dispatchChallenge,issueChallenge} from './challenge-delivery.mjs';
 
 export function registerIdentityRoutes(ctx){
  const {app,db,env,config,security,throttle,sendEmail,rootEmail,notify,audit,authorize,department,wrap,now,uid}=ctx;
@@ -19,20 +20,7 @@ export function registerIdentityRoutes(ctx){
   normalizeName(body?.specialistSignature)===normalizeName(name);
 
  async function mailChallenge(a,reason='verify'){
-  const token=strongToken(),hash=security.digest(reason+':'+token),deadline=requestedAt();
-  const keys=reason==='verify'?{challengeHash:hash,challengeUntil:deadline}:{recoveryHash:hash,recoveryUntil:deadline};
-  await db.accounts.updateOne({id:a.id},{$set:keys});
-  const fragment=reason==='verify'?'verify':'recover';
-  try{
-   await sendEmail(a.email,reason==='verify'?'Confirm your IPS Academic Services email':'Your private IPS password recovery',
-     (reason==='verify'?'Confirm that you own this email address. ':'Use this one-time password recovery link. ')+
-     'Open within 20 minutes: '+config.origin+'/#'+fragment+'='+token+'&email='+encodeURIComponent(a.email)+
-     '\n\nIPS communicates in writing. Never share your token with an administrator.',uid('AUTH-MAIL'));
-  }catch(e){
-   // A lost provider acknowledgement does not invalidate a link that may
-   // already have reached the verified mailbox. It remains one-use and expiring.
-   throw e;
-  }
+  return issueChallenge(ctx,reason,a);
  }
  app.get('/api/specialist/agreement',(_req,res)=>res.json(SPECIALIST_AGREEMENT));
  app.post('/api/specialist/agreement/accept',wrap(async(req,res)=>{
@@ -81,11 +69,14 @@ export function registerIdentityRoutes(ctx){
    createdAt:now(),lastLoginAt:null,
    ...(role==='specialist'?{qualification:String(req.body.qualification||'').slice(0,300),
      experience:String(req.body.experience||'').slice(0,200)}:{})};
+  const prepared=prepareChallenge(ctx,'verify',item.id,item.email);
+  Object.assign(item,prepared.fields);
   try{await db.accounts.insertOne(item)}catch(e){if(e.code===11000)return res.status(409).json({error:'Email or username already registered.'});throw e}
-  try{await mailChallenge(item,'verify')}
-  catch{return res.status(503).json({error:'Email delivery could not be confirmed. Your account remains inactive. Use Resend verification email to obtain another link.'})}
+  const delivery=await dispatchChallenge(ctx,'verify',item.id,prepared.id);
   await audit(item,'academic_registration_requested',item.id,{role});
-  res.status(202).json({success:true,verificationRequired:true,message:'IPS emailed a private verification link. No account can sign in before verification.'});
+  res.status(202).json({success:true,verificationRequired:true,verificationDispatched:delivery.accepted,
+   message:delivery.accepted?'IPS issued your private verification link. No account can sign in before verification.':
+   'Registration recorded. IPS is processing the verification email. Use Resend verification email if needed.'});
  }));
  app.post('/api/auth/verify',wrap(async(req,res)=>{
   if(await throttle.limited(req,'academic-verify',15))return res.status(429).json({error:'Please wait before trying again.'});
@@ -93,7 +84,7 @@ export function registerIdentityRoutes(ctx){
   if(!validEmail(mail)||!validToken(token))return res.status(400).json({error:'Verification link invalid or expired.'});
   const found=await db.accounts.findOneAndUpdate({email:mail,verified:false,status:'pending_verification',
     challengeHash:security.digest('verify:'+token),challengeUntil:{$gt:now()}},
-   [{$set:{verified:true,status:{$cond:[{$eq:['$role','specialist']},'pending_review','active']}}},{$unset:['challengeHash','challengeUntil']}],
+   [{$set:{verified:true,status:{$cond:[{$eq:['$role','specialist']},'pending_review','active']}}},{$unset:['challengeHash','challengeUntil','verificationDelivery']}],
    {returnDocument:'after'});
   if(!found)return res.status(400).json({error:'Verification link expired, used or invalid.'});
   if(found.role==='specialist'){
@@ -115,7 +106,7 @@ export function registerIdentityRoutes(ctx){
   if(!validEmail(mail))return res.status(400).json({error:'Enter a valid email address.'});
   const a=await db.accounts.findOne({email:mail,verified:false,status:'pending_verification'});
   if(a){try{await mailChallenge(a,'verify')}catch{return res.status(503).json({error:'Verification delivery temporarily unavailable.'})}}
-  res.status(202).json({accepted:true,message:'If verification is pending, IPS has sent a new one-use link.'});
+  res.status(202).json({accepted:true,message:'If verification is pending, IPS is processing a new one-use link. Check your email.'});
  }));
  app.post('/api/auth/login',wrap(async(req,res)=>{
   if(await throttle.limited(req,'academic-login',13))return res.status(429).json({error:'Too many login attempts.'});
@@ -147,25 +138,14 @@ export function registerIdentityRoutes(ctx){
   if(await throttle.limited(req,'academic-recover',6))return res.status(429).json({error:'Please wait before requesting another link.'});
   const mail=email(req.body?.email);
   if(validEmail(mail)&&mail===rootEmail){
-   const token=strongToken(),digest=security.digest('root-recover:'+token);
-   await db.rootCredentials.updateOne({id:rootEmail},
-    {$set:{recoveryHash:digest,recoveryUntil:requestedAt()}});
-   try{
-    await sendEmail(rootEmail,'Nyoro IPS Root Admin password recovery',
-     'A one-use password recovery was requested for IPS Root Administration.\n'+
-     'Open this private link within 20 minutes: '+config.origin+
-     '/#recover='+token+'&email='+encodeURIComponent(rootEmail)+
-     '\n\nIf this was not you, ignore the message. IPS will never ask for your password.',uid('ROOT-MAIL'));
-   }catch{
-    // Retain the existing expiring one-use challenge if delivery is ambiguous.
-    return res.status(503).json({error:'IPS could not send a secure account recovery email.'});
-   }
+   const root=await db.rootCredentials.findOne({id:rootEmail});
+   if(root)await issueChallenge(ctx,'root_recover',root);
    await audit({id:'anonymous',role:'system'},'nyoro_root_recovery_requested');
   }else if(validEmail(mail)){
    const a=await db.accounts.findOne({email:mail,verified:true,status:{$in:['active','pending_review']}});
    if(a){try{await mailChallenge(a,'recover')}catch{return res.status(503).json({error:'Recovery email delivery is unavailable.'})}}
   }
-  res.status(202).json({accepted:true,message:'If a verified account exists, IPS sent a one-use password recovery email.'});
+  res.status(202).json({accepted:true,message:'If a verified account exists, IPS is processing a one-use password recovery email.'});
  }));
  app.post('/api/auth/recovery/complete',wrap(async(req,res)=>{
   if(await throttle.limited(req,'academic-complete',12))return res.status(429).json({error:'Too many attempts.'});
@@ -178,7 +158,7 @@ export function registerIdentityRoutes(ctx){
     id:rootEmail,recoveryHash:security.digest('root-recover:'+token),
     recoveryUntil:{$gt:now()}
    },{$set:{passwordHash:hashPassword(password),updatedAt:now()},
-     $inc:{sessionVersion:1},$unset:{recoveryHash:'',recoveryUntil:''}},
+     $inc:{sessionVersion:1},$unset:{recoveryHash:'',recoveryUntil:'',recoveryDelivery:''}},
     {returnDocument:'after'});
    if(!root)return res.status(400).json({error:'This Root recovery link has expired or was used.'});
    await audit({id:rootEmail,role:'root'},'nyoro_root_password_recovered');
@@ -189,7 +169,7 @@ export function registerIdentityRoutes(ctx){
   const a=await db.accounts.findOneAndUpdate({email:mail,verified:true,status:{$in:['active','pending_review']},
     recoveryHash:security.digest('recover:'+token),recoveryUntil:{$gt:now()}},
    {$set:{passwordHash:hashPassword(password)},$inc:{sessionVersion:1},
-    $unset:{recoveryHash:'',recoveryUntil:''}},{returnDocument:'after'});
+    $unset:{recoveryHash:'',recoveryUntil:'',recoveryDelivery:''}},{returnDocument:'after'});
   if(!a)return res.status(400).json({error:'This recovery link has expired or was used.'});
   await audit(a,'academic_password_recovered',a.id);
   if(a.role==='specialist'&&!a.approved)return res.json({success:true,reviewRequired:true});
@@ -363,20 +343,30 @@ export function registerIdentityRoutes(ctx){
   if(!validEmail(mail)||name.length<3||name.length>120||!Object.hasOwn(DEPARTMENTS,dep)||mail===rootEmail)
    return res.status(400).json({error:'Provide a valid professional email, name and IPS department.'});
   if(await db.accounts.findOne({email:mail}))return res.status(409).json({error:'This email already belongs to an IPS account.'});
-  const t=strongToken(),a={id:uid('EMP'),role,email:mail,name,username:'',verified:false,approved:true,
+  if(config.staging&&!config.allowedStagingEmails.includes(mail))return res.status(403).json({error:'Provider staging admits only approved test identities.'});
+  const a={id:uid('EMP'),role,email:mail,name,username:'',verified:false,approved:true,
    status:'invited',department:dep,managerId:role==='staff'?req.actor.id:'',
-   invitationHash:security.digest('invitation:'+t),invitationUntil:new Date(Date.now()+24*3600000),
    sessionVersion:1,createdAt:now()};
-  await db.accounts.insertOne(a);
-  try{await sendEmail(mail,'Your IPS Academic Services department invitation',
-   'You have been invited to IPS Academic Services as '+role+' in '+DEPARTMENTS[dep]+
-   '. Only you may choose your password. This private link expires in 24 hours: '+
-    config.origin+'/#invite='+t+'&email='+encodeURIComponent(mail))}
-  catch{await db.accounts.deleteOne({id:a.id,status:'invited'});return res.status(503).json({error:'Invitation email delivery was not confirmed.'})}
+  const prepared=prepareChallenge(ctx,'invite',a.id,a.email);
+  Object.assign(a,prepared.fields);
+  try{await db.accounts.insertOne(a)}catch(e){if(e?.code===11000)return res.status(409).json({error:'This email already belongs to an IPS account.'});throw e}
+  const delivery=await dispatchChallenge(ctx,'invite',a.id,prepared.id);
   await audit(req.actor,'academic_employee_invited',a.id,{role,department:dep});
-  res.status(201).json({success:true,employee:readonlyUser(a)});
+  res.status(201).json({success:true,employee:readonlyUser(a),invitationDispatched:delivery.accepted});
+ }));
+ app.post('/api/administration/people/:id/resend-invitation',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root','manager']))return;
+  if(await throttle.limited(req,'academic-invitation-resend',6))return res.status(429).json({error:'Please wait before reissuing an invitation.'});
+  const a=await db.accounts.findOne({id:req.params.id,status:'invited',verified:false,role:{$in:['manager','staff']}});
+  if(!a)return res.status(404).json({error:'Pending invitation not found.'});
+  if(req.actor.role!=='root'&&(a.role!=='staff'||a.managerId!==req.actor.id||a.department!==req.actor.department))
+   return res.status(403).json({error:'Only authorized personnel management may reissue this invitation.'});
+  const delivery=await issueChallenge(ctx,'invite',a);
+  await audit(req.actor,'academic_employee_invitation_reissued',a.id);
+  res.status(202).json({success:true,invitationDispatched:delivery.accepted});
  }));
  app.post('/api/auth/invitation/accept',wrap(async(req,res)=>{
+  if(await throttle.limited(req,'academic-invitation-accept',15))return res.status(429).json({error:'Please wait before trying another invitation.'});
   const mail=email(req.body?.email),token=String(req.body?.token||''),password=String(req.body?.password||'');
   if(!validEmail(mail)||!validToken(token)||!validPassword(password)||req.body?.confirmPassword!==password)return res.status(400).json({error:'Invitation or confirmed password is invalid.'});
   const pending=await db.accounts.findOne({email:mail,status:'invited',
@@ -388,7 +378,7 @@ export function registerIdentityRoutes(ctx){
   const a=await db.accounts.findOneAndUpdate({id:pending.id,email:mail,status:'invited',
     managerId:pending.managerId,invitationHash:security.digest('invitation:'+token),invitationUntil:{$gt:now()}},
    {$set:{verified:true,status:'active',passwordHash:hashPassword(password)},
-    $unset:{invitationHash:'',invitationUntil:''}},{returnDocument:'after'});
+    $unset:{invitationHash:'',invitationUntil:'',invitationDelivery:''}},{returnDocument:'after'});
   if(!a)return res.status(400).json({error:'The one-use invitation has expired or already been accepted.'});
   await audit(a,'academic_employee_joined',a.id);
   security.set(res,{id:a.id,role:a.role,version:a.sessionVersion});
@@ -469,7 +459,7 @@ export function registerIdentityRoutes(ctx){
   if(!allowed)return res.status(403).json({error:'You cannot initiate another department’s account recovery.'});
   try{await mailChallenge(target,'recover')}catch{return res.status(503).json({error:'Recovery email could not be delivered.'})}
   await audit(actor,'academic_recovery_assistance_sent',target.id);
-  res.status(202).json({success:true,message:'IPS emailed the account owner a one-use recovery link. Staff never see the new password.'});
+  res.status(202).json({success:true,message:'IPS is processing a one-use recovery email for the account owner. Staff never see the new password.'});
  }));
  app.get('/api/administration/audit',wrap(async(req,res)=>{
   if(!authorize(req,res,['root','manager']))return;

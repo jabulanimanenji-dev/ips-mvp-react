@@ -1008,6 +1008,7 @@ async function peopleManagementDetail(p,a,people){
     '<p class="subtle">Resolve or transfer accepted work and clear pending offers before permanent departure. Finance records are retained.</p>')):'')+
   '<details class="optional-admin-tools account-security-tools"><summary>Account access and security actions</summary>'+
    '<p>Only use these when needed. IPS records each access or status change; passwords are never shown to staff.</p>'+
+   (p.status==='invited'&&managesWorkforce?'<div class="case-actions">'+b('Reissue secure invitation','person-reinvite',p.id,'small')+'</div>':'')+
    (canRecover(a,p)?'<div class="case-actions">'+b('Email password reset link','person-recover',p.id,'small')+'</div>':'')+
    (canSuspend(a,p)?'<div class="case-actions">'+b('Suspend account','person-suspend',p.id,'small danger')+'</div>':'')+
    (p.status==='suspended'&&a.role==='root'?'<div class="case-actions">'+b('Reactivate account','person-reactivate',p.id,'small')+'</div>':'')+
@@ -1444,7 +1445,7 @@ async function submit(name,formNode){
  if(name==='login'){const r=await api('/auth/login',{method:'POST',body:data});if(state.rootEntry&&r.account.role!=='root'){await api('/auth/logout',{method:'POST'});throw Error('This address is restricted to Nyoro Root Administration. Use the standard IPS login for other accounts.')}state.account=r.account;state.rootLens=null;state.firstLogin=!!r.account.firstLogin;state.page='workspace';state.tab='overview';state.opened='';return 'Signed in securely.'}
  if(name==='register'){
   if(data.password!==data.confirmPassword)throw Error('Confirm password must match the password exactly.');
-  const r=await api('/auth/register',{method:'POST',body:data});state.page='login';return 'IPS sent your verification link. Confirm your mailbox before signing in.';
+  const r=await api('/auth/register',{method:'POST',body:data});state.page='login';return r.message;
  }
  if(name==='guest-quote'||name==='student-quote'){
   // Keep the same request identity for a retry of the same form payload.
@@ -1490,7 +1491,7 @@ async function submit(name,formNode){
  if(name==='guestconfirm'){const result=await api('/academic/guest-confirm',{method:'POST',body:data});history.replaceState(null,'',location.pathname+location.search);state.guestVerifiedEmail=data.email;state.page='home';return result.message;}
  if(name==='verify'){const r=await api('/auth/verify',{method:'POST',body:data});history.replaceState(null,'',location.pathname+location.search);if(r.account){state.account=r.account;state.page='workspace';state.firstLogin=true;state.tab='overview'}else state.page='login';return r.reviewRequired?'Your specialist email is verified. IPS must approve your professional application.':'Your email is verified. Welcome to IPS.'}
  if(name==='recovery'){await api('/auth/recovery/request',{method:'POST',body:data});state.page=state.account?'workspace':'login';if(state.account)state.tab='profile';return 'If this account is verified, a one-use recovery link is being emailed now.'}
- if(name==='resend-verification'){await api('/auth/resend-verification',{method:'POST',body:data});state.page='login';return 'If verification is pending, IPS has emailed a new link.'}
+ if(name==='resend-verification'){const r=await api('/auth/resend-verification',{method:'POST',body:data});state.page='login';return r.message}
  if(name==='recover'||name==='invite'){if(data.password!==data.confirmPassword)throw Error('Passwords do not match.');
   const r=await api(name==='recover'?'/auth/recovery/complete':'/auth/invitation/accept',{method:'POST',body:data});history.replaceState(null,'',location.pathname+location.search);if(r.account){state.account=r.account;state.page='workspace';state.tab='overview'}else state.page='login';return 'Your private IPS account credentials were updated successfully.'}
  if(name==='quote-upload'){
@@ -1623,7 +1624,7 @@ async function submit(name,formNode){
   return 'Private reply recorded.';
  }
  if(name==='claim-quote'){await api('/academic/quotes/claim',{method:'POST',body:data});return 'Your previously verified guest academic enquiry is now attached to your account.'}
- if(name==='staff-invite'){await api('/administration/invite',{method:'POST',body:data});return 'IPS sent a secure department invitation.'}
+ if(name==='staff-invite'){const r=await api('/administration/invite',{method:'POST',body:data});return r.invitationDispatched?'IPS issued a secure department invitation.':'Invitation recorded; IPS is processing its email delivery.'}
  if(name==='person-session-revoke'){
   await api('/administration/people/'+encodeURIComponent(data.personId)+'/revoke-sessions',
    {method:'POST',body:{reason:data.reason}});
@@ -2010,7 +2011,8 @@ if(act==='service'){remember();state.service=id;state.page='service';serviceDeta
      'Suspend this account? The person will lose access until an authorized employee reactivates it.'))return;
    if(act==='person-reactivate'&&!window.confirm(
      'Reactivate access for this previously suspended account?'))return;
-   if(act==='person-recover'){await api('/administration/people/'+encodeURIComponent(id)+'/send-recovery',{method:'POST'});state.message='IPS emailed a secure recovery link to the account owner.'}
+   if(act==='person-reinvite'){const r=await api('/administration/people/'+encodeURIComponent(id)+'/resend-invitation',{method:'POST'});state.message=r.invitationDispatched?'IPS issued a replacement invitation.':'Replacement invitation recorded for delivery.'}
+   if(act==='person-recover'){const r=await api('/administration/people/'+encodeURIComponent(id)+'/send-recovery',{method:'POST'});state.message=r.message}
    else{const decision=act==='person-reactivate'?'reactivate':'suspend';await api('/administration/people/'+encodeURIComponent(id)+'/decision',{method:'POST',body:{decision}});state.message='Governed account decision recorded.'}
   }
   else if(act==='support-claim'){await api('/support/'+encodeURIComponent(id)+'/claim',{method:'POST'});state.message='You are now responsible for this support request.'}

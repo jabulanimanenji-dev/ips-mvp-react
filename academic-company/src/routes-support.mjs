@@ -1,4 +1,5 @@
 import {telegramDestinationFilter} from './communication-identity.mjs';
+import {recoverChallengeDeliveries} from './challenge-delivery.mjs';
 // Central IPS communications, support ownership, academic queues and safe automation.
 import {publicDocument} from './security.mjs';
 import {reconcileResendDelivery} from './routes-resend-webhook.mjs';
@@ -379,6 +380,7 @@ export function beginCompanyAutomation(ctx){
  const tick=async()=>{
   if(busy)return;busy=true;
   try{
+   await recoverChallengeDeliveries(ctx,escalate);
    await recoverCommunicationProjections(ctx,escalate);
    // A recorded decision survives loss of a web response or a restart between
    // the quote, commission and billing writes. Recovery never invents consent.
