@@ -1,5 +1,7 @@
 /* IPS Academic Services — independent public site and authenticated company workspaces. */
 const root=document.getElementById('app');
+// Discard stale asynchronous workroom results after a role, tab or case transition.
+let workEpoch=0;
 const state={account:null,catalogue:null,page:'home',category:'all',registerRole:'student',service:'',tab:'overview',opened:'',
  message:'',error:'',busy:false,workPage:0,backStack:[],isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestOfferLink:null,guestOffer:null,guestOfferError:'',contactPage:1,contactKind:'general'};
 // Every screen has a Back control. Native browser Back restores the same in-app context.
@@ -382,6 +384,7 @@ async function openRootLens(accountId){
  render();
 }
 function work(){
+ const activeEpoch=++workEpoch;
  const a=state.rootLens?.account||state.account;
  const tabs=departmentsForRole(a);
  if(!tabs.some(x=>x[0]===state.tab))state.tab='overview';
@@ -417,7 +420,7 @@ function work(){
  a.role==='specialist'?'Your professional academic assignments, approvals, submissions and IPS coordination.':
  'Manage real academic-service responsibilities and clients within your approved authority.')+'</p></div>'+flash()+
  '<div id="workbody" aria-live="polite"><div class="boot">Loading real academic company records…</div></div></main></div>');
- void loadTab();
+ void loadTab(activeEpoch);
 }
 const realActivityChart=metrics=>{
  const bars=[['Enquiries',metrics.enquiries],['Commissions',metrics.academicCommissions],['Support',metrics.support],['Alerts',metrics.alerts]].map(([label,count])=>[label,Math.max(0,Number(count)||0)]);
@@ -462,7 +465,7 @@ function filterWorklist(reset=false){
  if(next)next.disabled=state.workPage>=pages-1;
 }
 const record=(heading,desc,id,stage,buttons='')=>'<article class="record"><div><h3>'+e(heading)+'</h3><p>'+e(short(desc))+'</p><small class="subtle">'+e(id)+'</small></div><aside>'+stat(stage)+buttons+'</aside></article>';
-async function loadTab(){
+async function loadTab(activeEpoch){
  const a=state.rootLens?.account||state.account,tab=state.tab;
  const target=root.querySelector('#workbody');if(!target)return;
  const rootAssisted=!!state.rootLens,canSimulate=!rootAssisted||state.isEvaluation;
@@ -886,8 +889,9 @@ async function loadTab(){
      '<p>No permanently failed email notifications.</p>'));
   }
  }
- const current=root.querySelector('#workbody');if(current){current.innerHTML=html;filterWorklist();}
- }catch(err){const current=root.querySelector('#workbody');if(current)current.innerHTML='<div class="notice error" role="alert">'+e(err.message)+'</div>'}
+ const current=root.querySelector('#workbody');
+ if(activeEpoch===workEpoch&&current){current.innerHTML=html;filterWorklist();}
+ }catch(err){const current=root.querySelector('#workbody');if(activeEpoch===workEpoch&&current)current.innerHTML='<div class="notice error" role="alert">'+e(err.message)+'</div>'}
 }
 function directCompose(id,people){
  const p=people.find(x=>x.id===id);if(!p)return '';

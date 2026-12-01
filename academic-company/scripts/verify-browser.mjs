@@ -559,6 +559,7 @@ try{
   const file=await mongo.db.collection('academic_private_files').findOne({id:p.pendingFileId});
   assert.ok(file?.blobId,'Root direct upload must use GridFS instead of the 5 MB legacy JSON route');
   assert.equal(file.byteLength,6*1024*1024);
+  await rootPage.locator('form[data-form=quality]').waitFor({state:'visible',timeout:15000});
   assert.equal(await rootPage.locator('form[data-form=quality]').count(),1,
    'IPS quality review must be the immediate next step after Root submission');
   await overflow(rootPage);
