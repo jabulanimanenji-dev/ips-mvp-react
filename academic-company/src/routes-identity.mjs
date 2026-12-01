@@ -424,8 +424,18 @@ export function registerIdentityRoutes(ctx){
   }else if(['suspend','reactivate'].includes(decision)){
    const permitted=req.actor.role==='root'||(target.role==='staff'&&target.managerId===req.actor.id);
    if(!permitted)return res.status(403).json({error:'Only Root or the employee’s own manager may change this state.'});
-   if(decision==='reactivate'&&!target.verified)return res.status(409).json({error:'The account must verify email before activation.'});
-   await db.accounts.updateOne({id:target.id},{$set:{status:decision==='suspend'?'suspended':'active'},$inc:{sessionVersion:1}});
+   if(decision==='suspend'&&target.status!=='active')return res.status(409).json({error:'Only active accounts may be suspended.'});
+   if(decision==='reactivate'&&(target.status!=='suspended'||!target.verified||
+      target.role==='specialist'&&!target.approved))
+    return res.status(409).json({error:'Only an eligible verified suspended account may be reactivated. Offboarded or rejected accounts require a separate governed review.'});
+   if(decision==='reactivate'&&target.role==='staff'){
+    const manager=await db.accounts.findOne({id:target.managerId,role:'manager',
+     department:target.department,verified:true,status:'active'});
+    if(!manager)return res.status(409).json({error:'Assign an active departmental manager before reactivating this employee.'});
+   }
+   const changed=await db.accounts.updateOne({id:target.id,status:target.status,sessionVersion:target.sessionVersion},
+    {$set:{status:decision==='suspend'?'suspended':'active'},$inc:{sessionVersion:1}});
+   if(!changed.modifiedCount)return res.status(409).json({error:'Account state changed. Refresh before continuing.'});
   }else return res.status(400).json({error:'Choose a valid governed account action.'});
   await audit(req.actor,'academic_account_'+decision,target.id);
   res.json({success:true});

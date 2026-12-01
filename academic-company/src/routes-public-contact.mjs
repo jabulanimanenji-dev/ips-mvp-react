@@ -12,6 +12,8 @@ export function registerPublicContactRoutes(ctx){
   privacy_request:'Privacy and data rights request'};
  const permitted=(a,kind)=>!!a&&(a.role==='root'||
   ['manager','staff'].includes(a.role)&&kinds[kind]===a.department);
+ const canRead=(a,item)=>permitted(a,item.category)&&
+  (a.role!=='staff'||!item.assignedTo||item.assignedTo===a.id);
  const publicView=d=>({id:d.id,category:d.category,subject:d.subject,
   message:d.message,email:d.email,status:d.status,assignedTo:d.assignedTo||'',
   receivedAt:d.receivedAt||null,createdAt:d.createdAt,updatedAt:d.updatedAt,
@@ -88,7 +90,8 @@ export function registerPublicContactRoutes(ctx){
    Object.keys(kinds).filter(k=>kinds[k]===a.department);
   if(category&&!allowed.includes(category))
    return res.status(403).json({error:'The requested written case belongs to another IPS department.'});
-  const filter={category:{$in:category?[category]:allowed},contactVerified:true};
+  const filter={category:{$in:category?[category]:allowed},contactVerified:true,
+   ...(a.role==='staff'?{$or:[{assignedTo:a.id},{assignedTo:''},{assignedTo:null},{assignedTo:{$exists:false}}]}:{})};
   const [rows,total]=await Promise.all([
    db.publicContacts.find(filter).sort({receivedAt:-1,id:1})
     .skip((page-1)*50).limit(50).toArray(),
@@ -100,8 +103,8 @@ export function registerPublicContactRoutes(ctx){
   if(!authorize(req,res,['root','manager','staff']))return;
   const item=await db.publicContacts.findOne({id:req.params.id,contactVerified:true});
   if(!item)return res.status(404).json({error:'No verified public correspondence matches this reference.'});
-  if(!permitted(req.actor,item.category))
-   return res.status(403).json({error:'Another company department owns this private written request.'});
+  if(!canRead(req.actor,item))
+   return res.status(403).json({error:'This private written request is outside your assigned responsibility.'});
   res.json({case:publicView(item)});
  }));
  app.post('/api/administration/public-contacts/:id/claim',wrap(async(req,res)=>{

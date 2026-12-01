@@ -35,10 +35,10 @@ export function registerAcademicRoutes(ctx){
  // Confidential academic enquiries belong to Client Relations until commissioned.
  // Academic Delivery and QA operate on case-scoped jobs, not the intake directory.
  const intakeQuoteFilter=a=>a.role==='root'||
-  a.role==='manager'&&a.department==='client_relations'?{}:
+  a.role==='manager'&&a.department==='client_relations'?{status:{$ne:'awaiting_contact_verification'}}:
   a.role==='student'?{studentId:a.id}:
   a.role==='staff'&&a.department==='client_relations'?
-   {$or:[{assignedTo:a.id},{assignedTo:''},{assignedTo:null},
+   {status:{$ne:'awaiting_contact_verification'},$or:[{assignedTo:a.id},{assignedTo:''},{assignedTo:null},
     {assignedTo:{$exists:false}}]}:null;
  const canSee=(a,p)=>!!a&&(studentOwner(a,p)||specialistOwner(a,p)||adminOf(a,p));
  const denial=(res)=>res.status(403).json({error:'You do not have access to this private academic record.'});
@@ -382,7 +382,7 @@ export function registerAcademicRoutes(ctx){
   if(!authorize(req,res,['root','manager']))return;
   if(req.actor.role==='manager'&&req.actor.department!=='client_relations')
    return res.status(403).json({error:'Client Relations management is required.'});
-  const q=await db.quotes.findOne({id:req.params.id},{projection:{
+  const q=await db.quotes.findOne({id:req.params.id,status:{$ne:'awaiting_contact_verification'}},{projection:{
    id:1,assignedTo:1,assignedBy:1,ownerAssignedAt:1,ownershipHistory:1}});
   if(!q)return res.status(404).json({error:'Academic enquiry not found.'});
   res.json({reference:q.id,assignedTo:q.assignedTo||'',assignedBy:q.assignedBy||'',

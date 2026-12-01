@@ -950,6 +950,8 @@ async function peopleManagementDetail(p,a,people){
  const id='<input type="hidden" name="personId" value="'+e(p.id)+'">';
  const reason=textarea('Written governance reason','reason','Explain the business need and approved authority');
  const isManagedStaff=p.role==='staff'&&(a.role==='root'||a.role==='manager'&&p.managerId===a.id);
+ const managesWorkforce=isManagedStaff||a.role==='root'&&p.role==='manager';
+ const coverage=managesWorkforce?await api('/administration/people/'+encodeURIComponent(p.id)+'/workload'):null;
  const reviewer=canApprove(a,p);
  const managerChoices=people.filter(x=>x.role==='manager'&&x.department===p.department&&
   x.status==='active'&&x.verified&&x.id!==p.managerId).map(x=>[x.id,x.name||x.email]);
@@ -965,13 +967,23 @@ async function peopleManagementDetail(p,a,people){
     'Record the actual credential checks, academic experience and reason for approval or refusal')+
    '<label class="field full"><span><input type="checkbox" name="credentialEvidenceReviewed"> I personally verified professional credential evidence (mandatory for approval).</span></label>',
    'Record Specialist review'):'')+
+  (coverage?panel('Workload and continuity','Transfer live responsibilities before absence, permanent departure or management changes.',
+   '<p>'+e(coverage.total)+' active responsibilities · '+e(coverage.reports)+' reporting staff</p>'+
+   '<div class="small-list">'+Object.entries(coverage.counts).map(([kind,count])=>
+    record(kind.replace(/([A-Z])/g,' $1'),String(count)+' active','',count?'Coverage required':'Clear')).join('')+'</div>'+
+   (coverage.total&&coverage.choices.length?form('people-handover',id+
+    options('Authorized coverage employee','replacementId',coverage.choices.map(x=>[x.id,x.name+' · '+x.role]))+
+    reason,'Transfer active responsibilities'):'')+
+   (coverage.total&&!coverage.choices.length?'<p>Appoint an eligible same-department replacement before transferring these duties.</p>':'')+
+   (coverage.reports?'<p>Reassign reporting staff before permanently offboarding this manager.</p>':'')):'')+
   '<details class="optional-admin-tools account-security-tools"><summary>Account access and security actions</summary>'+
    '<p>Only use these when needed. IPS records each access or status change; passwords are never shown to staff.</p>'+
    (canRecover(a,p)?'<div class="case-actions">'+b('Email password reset link','person-recover',p.id,'small')+'</div>':'')+
    (canSuspend(a,p)?'<div class="case-actions">'+b('Suspend account','person-suspend',p.id,'small danger')+'</div>':'')+
    (p.status==='suspended'&&a.role==='root'?'<div class="case-actions">'+b('Reactivate account','person-reactivate',p.id,'small')+'</div>':'')+
    (a.role==='root'||isManagedStaff?form('person-session-revoke',id+reason,'Revoke all sessions'):'')+
-   (isManagedStaff?form('people-offboard',id+reason,'Offboard employee without deleting records'):'')+
+   (managesWorkforce&&p.status!=='disabled'&&!coverage.total&&!coverage.reports?
+    form('people-offboard',id+reason,'Offboard employee without deleting records'):'')+
    (a.role==='root'&&p.role==='staff'&&managerChoices.length?
     form('people-reassign',id+options('New departmental manager','managerId',managerChoices)+reason,
      'Reassign employee'):'')+
@@ -1548,6 +1560,12 @@ async function submit(name,formNode){
   await api('/administration/people/'+encodeURIComponent(data.personId)+'/revoke-sessions',
    {method:'POST',body:{reason:data.reason}});
   return 'Account sessions revoked. The account owner must sign in again.';
+ }
+ if(name==='people-handover'){
+  const r=await api('/administration/people/'+encodeURIComponent(data.personId)+'/handover',
+   {method:'POST',body:{replacementId:data.replacementId,reason:data.reason}});
+  return r.complete?'Active responsibilities were transferred. Historical records and audit trails remain intact.':
+   'Some responsibilities changed during handover. Review the remaining workload before offboarding.';
  }
  if(name==='people-offboard'){
   await api('/administration/people/'+encodeURIComponent(data.personId)+'/offboard',

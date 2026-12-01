@@ -16,7 +16,7 @@ export function registerOperationsRoutes(ctx){
  const caseAccess=(a,p)=>a&&(a.role==='root'||a.role==='student'&&p.studentId===a.id||
    a.role==='specialist'&&p.specialistId===a.id||
    staff(a)&&caseStaffScope(a,p));
- const quoteAccess=(a,q)=>!!a&&(a.role==='root'||
+ const quoteAccess=(a,q)=>!!a&&q.status!=='awaiting_contact_verification'&&(a.role==='root'||
   a.role==='student'&&q.studentId===a.id||
   a.role==='manager'&&a.department==='client_relations'||
   a.role==='staff'&&a.department==='client_relations'&&
@@ -172,9 +172,9 @@ export function registerOperationsRoutes(ctx){
    (status!=='all'&&!/^[a-z_]{3,45}$/.test(status)))
    return res.status(400).json({error:'Choose a valid private inbox search, status and page.'});
   const qFilter=a.role==='student'?{studentId:a.id}:
-   a.role==='root'||a.role==='manager'&&a.department==='client_relations'?{}:
+   a.role==='root'||a.role==='manager'&&a.department==='client_relations'?{status:{$ne:'awaiting_contact_verification'}}:
    a.role==='staff'&&a.department==='client_relations'?
-    {$or:[{assignedTo:a.id},{assignedTo:''},{assignedTo:null},
+    {status:{$ne:'awaiting_contact_verification'},$or:[{assignedTo:a.id},{assignedTo:''},{assignedTo:null},
       {assignedTo:{$exists:false}}]}:{id:'none'};
   const cFilter=a.role==='student'?{studentId:a.id}:
    a.role==='specialist'?{specialistId:a.id}:

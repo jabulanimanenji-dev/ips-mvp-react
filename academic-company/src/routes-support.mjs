@@ -1,6 +1,7 @@
 // Central IPS communications, support ownership, academic queues and safe automation.
 import {publicDocument} from './security.mjs';
 import {reconcileResendDelivery} from './routes-resend-webhook.mjs';
+import {caseFilter} from './case-access.mjs';
 export function registerSupportRoutes(ctx){
  const {app,db,rootEmail,notify,audit,authorize,department,wrap,now,uid}=ctx;
  const canSee=(a,t)=>a&&(a.role==='root'||a.id===t.ownerId||
@@ -183,9 +184,9 @@ export function registerSupportRoutes(ctx){
    queues.push({department:'client_relations',name:'Academic enquiries awaiting review or reply',
     count:await db.quotes.countDocuments({status:{$in:['received','clarify','offer_delivery_failed']},...ownership}),items:cases.map(q=>({id:q.id,service:q.serviceName,subject:q.subject,
       stage:q.status,assignedTo:q.assignedTo||'',createdAt:q.createdAt}))});
-   const support=await db.support.find({status:'open'}).sort({createdAt:1}).limit(50).toArray();
+   const support=await db.support.find({status:'open',...ownership}).sort({createdAt:1}).limit(50).toArray();
    queues.push({department:'client_relations',name:'Written student/specialist support',
-    count:await db.support.countDocuments({status:'open'}),items:support.map(t=>({id:t.id,service:'Support',subject:t.subject,
+    count:await db.support.countDocuments({status:'open',...ownership}),items:support.map(t=>({id:t.id,service:'Support',subject:t.subject,
       stage:t.status,createdAt:t.createdAt}))});
   }
   if(root||dept==='specialist_network'){
@@ -196,15 +197,19 @@ export function registerSupportRoutes(ctx){
       subject:a.name,type:'specialist',stage:'pending_review',createdAt:a.createdAt}))});
   }
   if(root||dept==='quality_assurance'){
-   const waiting=await db.projects.find({status:'qa_pending'}).sort({updatedAt:1}).limit(50).toArray();
+   const qaQueue=root?{status:'qa_pending'}:{status:'qa_pending',
+    $or:[caseFilter(a),{qaOwnerId:''},{qaOwnerId:null},{qaOwnerId:{$exists:false}}]};
+   const waiting=await db.projects.find(qaQueue).sort({updatedAt:1}).limit(50).toArray();
    queues.push({department:'quality_assurance',name:'Academic deliverables awaiting QA',
-    count:await db.projects.countDocuments({status:'qa_pending'}),items:waiting.map(p=>({id:p.id,service:p.serviceName,subject:p.subject,
+    count:await db.projects.countDocuments(qaQueue),items:waiting.map(p=>({id:p.id,service:p.serviceName,subject:p.subject,
       stage:'qa_pending',ownerId:p.qaOwnerId||'',createdAt:p.updatedAt}))});
   }
   if(root||dept==='academic_delivery'){
-   const ready=await db.projects.find({status:'ready_for_assignment'}).sort({updatedAt:1}).limit(50).toArray();
+   const deliveryQueue=root?{status:'ready_for_assignment'}:{status:'ready_for_assignment',
+    $or:[caseFilter(a),{deliveryOwnerId:''},{deliveryOwnerId:null},{deliveryOwnerId:{$exists:false}}]};
+   const ready=await db.projects.find(deliveryQueue).sort({updatedAt:1}).limit(50).toArray();
    queues.push({department:'academic_delivery',name:'Commissioned academic work awaiting a qualified Specialist',
-    count:await db.projects.countDocuments({status:'ready_for_assignment'}),items:ready.map(p=>({id:p.id,service:p.serviceName,subject:p.subject,
+    count:await db.projects.countDocuments(deliveryQueue),items:ready.map(p=>({id:p.id,service:p.serviceName,subject:p.subject,
       stage:p.status,ownerId:p.deliveryOwnerId||'',createdAt:p.updatedAt}))});
   }
   if(root||dept==='finance'){
@@ -247,7 +252,8 @@ export function registerSupportRoutes(ctx){
    ['specialist_appeal','specialist_network','Specialist application appeals and reviews'],
    ['privacy_request','governance','Privacy and data-rights requests']]){
    if(!root&&dept!==owner)continue;
-   const filter={category,contactVerified:true,status:'open'};
+   const filter={category,contactVerified:true,status:'open',
+    ...(a.role==='staff'?{$or:[{assignedTo:a.id},{assignedTo:''},{assignedTo:null},{assignedTo:{$exists:false}}]}:{})};
    const cases=await db.publicContacts.find(filter).sort({receivedAt:1}).limit(50).toArray();
    queues.push({department:owner,name,
     count:await db.publicContacts.countDocuments(filter),

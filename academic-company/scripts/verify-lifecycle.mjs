@@ -302,6 +302,14 @@ try{
   await db.collection('academic_quotations').updateOne({id:guestReference},
    {$unset:{intakeEmailAccepted:''},$set:{intakeEmailLease:'expired-test-lease',intakeEmailLeaseUntil:new Date(0)}});
   const replay=await call('/academic/guest-quote',{method:'POST',body:payload},202);
+  // No employee can read or respond to the unverified guest's private brief.
+  for(const cookie of [rootCookie,managerCookie,staffCookie]){
+   assert.ok(!(await call('/academic/quotes',{cookie})).data.quotes.some(x=>x.id===guestReference));
+   await call('/academic/quotes/'+guestReference+'/messages',{cookie},403);
+   await call('/academic/quotes/'+guestReference+'/files',{cookie},403);
+   const privateInbox=await call('/operations/inbox?search='+encodeURIComponent(guestReference),{cookie});
+   assert.ok(!privateInbox.data.inbox.some(x=>x.id===guestReference));
+  }
   assert.equal(replay.data.reference,guestReference);
   assert.equal(await db.collection('academic_quotations').countDocuments({id:guestReference}),1);
   assert.equal(await db.collection('academic_evaluation_mail').countDocuments({
@@ -1598,6 +1606,21 @@ try{
   assert.equal((await db.collection('academic_commissions').findOne({id:scopeCase})).coordinatorManagerId,
    secondManager.id,'Historical manager snapshot is not the authorization source');
   assert.equal(Object.hasOwn((await call('/session',{cookie:managerCookie})).data.account,'managedStaffIds'),false);
+  // Permanent departure must not orphan the active commission. Coverage is
+  // an explicit governed transfer, with the old employee denied afterwards.
+  const beforeCoverage=await call('/administration/people/'+secondStaff.id+'/workload',{cookie:managerCookie});
+  assert.equal(beforeCoverage.data.counts.commissions,1);
+  await call('/administration/people/'+secondStaff.id+'/offboard',
+   withAuth(managerCookie,{reason:'Cannot retire this employee while private academic work remains assigned.'}),409);
+  await call('/administration/people/'+secondStaff.id+'/handover',
+   withAuth(secondManagerCookie,{replacementId:secondManager.id,reason:'Former manager has no continuing authority over this employee.'}),403);
+  const handed=await call('/administration/people/'+secondStaff.id+'/handover',
+   withAuth(managerCookie,{replacementId:firstManager.id,reason:'Transfer active academic case to the authorized current manager before departure.'}));
+  assert.equal(handed.data.transferred.commissions,1);
+  assert.equal(handed.data.complete,true);
+  await call('/academic/commissions/'+scopeCase,{cookie:secondStaffCookie},403);
+  await call('/academic/commissions/'+scopeCase,{cookie:managerCookie});
+  assert.equal((await db.collection('academic_commissions').findOne({id:scopeCase})).coordinatorId,firstManager.id);
   await db.collection('academic_commissions').deleteOne({id:scopeCase});
   const history=await call('/administration/people/'+secondStaff.id+'/history',{cookie:rootCookie});
   assert.ok(history.data.history.some(x=>x.action==='academic_staff_manager_reassigned'));
@@ -1620,6 +1643,8 @@ try{
    ref:secondStaff.id,action:{$in:['academic_staff_manager_reassigned','academic_person_sessions_revoked','academic_employee_offboarded']}});
   assert.equal(preserved,3);
   assert.equal((await db.collection('academic_accounts').findOne({id:secondStaff.id})).status,'disabled');
+  await call('/administration/people/'+secondStaff.id+'/decision',withAuth(rootCookie,{decision:'reactivate'}),409);
+  await call('/administration/people/'+secondManager.id+'/decision',withAuth(rootCookie,{decision:'reactivate'}),409);
  });
  await assertCheck('Documented Specialist rejection is private, role-controlled and queued for written delivery',async()=>{
   // Reuse the fully verified, agreement-signed pending applicant from the previous

@@ -10,6 +10,35 @@ const canManageStaff=(actor,target)=>employee(target)&&
   target.role==='staff'&&target.managerId===actor.id);
 const validReason=reason=>reason.length>=15&&reason.length<=900;
 
+// An active workload is a business obligation, not a removable account detail.
+// A separately authorized handover precedes permanent offboarding.
+const ownerFields={client_relations:['coordinatorId','coordinatorManagerId'],
+ academic_delivery:['deliveryOwnerId','deliveryManagerId'],
+ quality_assurance:['qaOwnerId','qaManagerId']};
+const contactKinds={client_relations:'general',specialist_network:'specialist_appeal',governance:'privacy_request'};
+const openCommission={status:{$nin:['completed','cancelled','closed']}};
+const openQuote={status:{$in:['received','clarify','scoped','offered','offer_delivery_failed']}};
+const openSupport={status:{$nin:['resolved','closed']}};
+function duties(db,target){
+ const list=[];
+ if(target.department==='client_relations')list.push(
+  {key:'quotations',collection:db.quotes,field:'assignedTo',filter:openQuote,history:'ownershipHistory'},
+  {key:'support',collection:db.support,field:'assignedTo',filter:openSupport,history:'ownershipHistory'});
+ const fields=ownerFields[target.department];
+ if(fields)list.push({key:'commissions',collection:db.projects,field:fields[0],managerField:fields[1],
+  filter:openCommission,history:'caseOwnershipHistory'});
+ const category=contactKinds[target.department];
+ if(category)list.push({key:'writtenContacts',collection:db.publicContacts,field:'assignedTo',
+  filter:{category,contactVerified:true,status:'open'},history:'history'});
+ return list;
+}
+async function workload(db,target){
+ const rows=duties(db,target);
+ const entries=await Promise.all(rows.map(async x=>[x.key,
+  await x.collection.countDocuments({...x.filter,[x.field]:target.id})]));
+ return Object.fromEntries(entries);
+}
+
 export function registerPeopleGovernanceRoutes(ctx){
  const {app,db,authorize,wrap,audit,now,notify,rootEmail}=ctx;
  const getTarget=async(req,res)=>{
@@ -56,15 +85,69 @@ export function registerPeopleGovernanceRoutes(ctx){
    status:'active',verified:true,department:target.department});
   if(!manager)return res.status(409).json({error:'Select an active verified manager of the same IPS department.'});
   if(target.managerId===manager.id)return res.status(409).json({error:'This person already reports to the selected manager.'});
+  if(target.status==='disabled')return res.status(409).json({error:'An offboarded employee cannot be transferred.'});
   const previous=target.managerId||'';
-  await db.accounts.updateOne({id:target.id,role:'staff'},{$set:{
+  const changed=await db.accounts.updateOne({id:target.id,role:'staff',managerId:target.managerId,
+   status:target.status,sessionVersion:target.sessionVersion},{$set:{
    managerId:manager.id,managerChangedBy:req.actor.id,managerChangedAt:now()},
    $inc:{sessionVersion:1}});
+  if(!changed.modifiedCount)return res.status(409).json({error:'Employee state changed. Refresh before transferring.'});
   await audit(req.actor,'academic_staff_manager_reassigned',target.id,
    {previousManagerId:previous,newManagerId:manager.id,reason});
   await notify(target.id,'IPS Administration updated your reporting manager. Please sign in again.','workforce');
   await notify(manager.id,'A staff member has been assigned to your IPS department team.','workforce');
   res.json({success:true,managerId:manager.id,previousManagerId:previous,sessionsRevoked:true});
+ }));
+ // A manager can cover their own employee with themselves or another member
+ // of their active team. Nyoro can choose any active same-department employee.
+ const replacements=async(actor,target)=>{
+  const filter={role:{$in:['manager','staff']},department:target.department,
+   id:{$ne:target.id},verified:true,status:'active'};
+  if(actor.role!=='root')filter.$or=[{id:actor.id},{role:'staff',managerId:actor.id}];
+  return db.accounts.find(filter,{projection:{id:1,name:1,role:1,managerId:1,_id:0}})
+   .sort({name:1,id:1}).toArray();
+ };
+ app.get('/api/administration/people/:id/workload',wrap(async(req,res)=>{
+  const target=await getTarget(req,res);if(!target)return;
+  if(!canManageStaff(req.actor,target))return res.status(403).json({error:'Only authorized workforce management can inspect coverage.'});
+  const [counts,choices,reports]=await Promise.all([
+   workload(db,target),replacements(req.actor,target),
+   target.role==='manager'?db.accounts.countDocuments({role:'staff',managerId:target.id,status:{$ne:'disabled'}}):0]);
+  res.json({counts,choices,reports,total:Object.values(counts).reduce((a,b)=>a+b,0)});
+ }));
+ app.post('/api/administration/people/:id/handover',wrap(async(req,res)=>{
+  const target=await getTarget(req,res);if(!target)return;
+  if(!canManageStaff(req.actor,target))return res.status(403).json({error:'Only authorized workforce management can transfer this workload.'});
+  const replacementId=String(req.body?.replacementId||''),reason=String(req.body?.reason||'').trim();
+  if(!validReason(reason))return res.status(400).json({error:'Document the coverage reason in 15–900 characters.'});
+  const replacement=(await replacements(req.actor,target)).find(x=>x.id===replacementId);
+  if(!replacement)return res.status(409).json({error:'Choose an active verified replacement within the permitted department and team.'});
+  const transferred={};
+  // Every collection update matches the current owner and active business state;
+  // concurrent case decisions or a repeated handover cannot overwrite a new owner.
+  // This is a resumable multi-collection action, not an all-or-nothing transaction.
+  for(const d of duties(db,target)){
+   const at=now(),set={[d.field]:replacement.id,updatedAt:at};
+   if(d.field==='assignedTo')set.assignedAt=at;
+   if(d.key==='quotations'){set.assignedBy=req.actor.id;set.ownerAssignedAt=at}
+   if(d.managerField)set[d.managerField]=replacement.role==='manager'?replacement.id:replacement.managerId||'';
+   const records=await d.collection.find({...d.filter,[d.field]:target.id},{projection:{id:1,_id:0}}).toArray();
+   let count=0;
+   for(const record of records){
+    const changed=await d.collection.updateOne({id:record.id,...d.filter,[d.field]:target.id},{
+     $set:set,$push:{[d.history]:{action:'workforce_handover',department:target.department,
+      from:target.id,to:replacement.id,by:req.actor.id,reason,at}}});
+    if(changed.modifiedCount){count++;await audit(req.actor,'academic_workforce_case_handed_over',record.id,
+     {kind:d.key,from:target.id,to:replacement.id,reason})}
+   }
+   transferred[d.key]=count;
+  }
+  const remaining=await workload(db,target);
+  await audit(req.actor,'academic_employee_workload_handover',target.id,
+   {replacementId,reason,transferred,remaining});
+  if(Object.values(transferred).some(Boolean))await notify(replacement.id,
+   'IPS transferred academic responsibilities to your workspace. Review your assigned queues.','workforce');
+  res.json({success:true,transferred,remaining,complete:Object.values(remaining).every(n=>n===0)});
  }));
  app.post('/api/administration/people/:id/offboard',wrap(async(req,res)=>{
   const target=await getTarget(req,res);if(!target)return;
@@ -75,18 +158,16 @@ export function registerPeopleGovernanceRoutes(ctx){
   if(!validReason(reason))return res.status(400).json({error:'Explain the employee offboarding in writing.'});
   if(target.role==='manager'){
    const count=await db.accounts.countDocuments({role:'staff',managerId:target.id,
-    status:{$nin:['disabled','suspended']}});
+    status:{$ne:'disabled'}});
    if(count)return res.status(409).json({error:'Transfer active staff to another manager before offboarding this manager.'});
   }
-  const unsettledQuotes=await db.quotes.countDocuments({assignedTo:target.id,
-   status:{$nin:['accepted','declined','expired','cancelled','completed']}});
-  const unresolvedSupport=await db.support.countDocuments({assignedTo:target.id,
-   status:{$nin:['resolved','closed']}});
-  if(unsettledQuotes||unresolvedSupport)
-   return res.status(409).json({error:'Reassign active quotations and support cases before disabling this employee.',unsettledQuotes,unresolvedSupport});
-  await db.accounts.updateOne({id:target.id,status:{$ne:'disabled'}},{$set:{
+  const counts=await workload(db,target);
+  if(Object.values(counts).some(Boolean))
+   return res.status(409).json({error:'Transfer every active academic responsibility before offboarding this employee.',counts});
+  const changed=await db.accounts.updateOne({id:target.id,status:target.status,sessionVersion:target.sessionVersion},{$set:{
    status:'disabled',offboardedAt:now(),offboardedBy:req.actor.id,
    accountDisableReason:reason},$inc:{sessionVersion:1}});
+  if(!changed.modifiedCount)return res.status(409).json({error:'Employee state changed. Refresh before offboarding.'});
   await audit(req.actor,'academic_employee_offboarded',target.id,{reason,
    historicalRecordsPreserved:true});
   res.json({success:true,disabled:true,sessionsRevoked:true,recordsPreserved:true});
