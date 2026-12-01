@@ -116,7 +116,13 @@ try{
   console.log('IPS_LIVE_ROLE_REVIEW_PASS '+key+' — '+label+', authenticated role-scoped workroom');
  }
  await page.setViewportSize({width:390,height:850});
- await page.getByRole('button',{name:'Switch review workspace'}).click();
+ // On mobile the owner intentionally opens the accessible native Menu first.
+ // A hidden desktop button is not a valid or clickable mobile action.
+ await page.locator('details.mobile-nav summary').click();
+ const mobileSwitch=page.locator('details.mobile-nav button[data-action="review-switch"]');
+ await mobileSwitch.waitFor({state:'visible',timeout:15000});
+ await mobileSwitch.click();
+ await page.locator('.review-entry-role').first().waitFor({state:'visible',timeout:15000});
  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
  assert.ok(overflow<=7,'Review chooser must fit mobile viewport (overflow '+overflow+')');
  await page.screenshot({path:output+'/06-mobile-switcher.png',fullPage:true});
@@ -127,9 +133,13 @@ try{
  tourPage=await browser.newPage({viewport:{width:1440,height:940},
   recordVideo:{dir:output+'/videos',size:{width:1280,height:800}}});
  await tourPage.goto(origin+'/',{waitUntil:'domcontentloaded'});
- await tourPage.locator('#ips-company-tour').waitFor({timeout:30000});
- assert.match(await tourPage.locator('#ips-tour-state').innerText(),/IDLE/);
- await tourPage.locator('#ips-company-tour [data-tour-control="collapse"]').click();
+ await tourPage.locator('#ips-company-tour').waitFor({state:'attached',timeout:30000});
+ assert.match(await tourPage.locator('#ips-tour-state').textContent(),/IDLE/);
+ // The review's idle floating dock is deliberately hidden; the actual owner
+ // launches it through IPS's in-header Company tour button.
+ await tourPage.locator('.topnav button[data-action="tour-toggle"]').click();
+ await tourPage.locator('#ips-company-tour [data-tour-control="start"]')
+  .waitFor({state:'visible',timeout:15000});
  // An owner explicitly clicks START. Never automatically start a tour on page load.
  await tourPage.locator('#ips-company-tour [data-tour-control="start"]').click();
  await tourPage.waitForFunction(()=>{
