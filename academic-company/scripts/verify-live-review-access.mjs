@@ -8,6 +8,9 @@ import {basename} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {EVAL_REVIEW_URL,DEMO_ROLES} from '../src/review-access-gate.mjs';
 const origin=EVAL_REVIEW_URL;
+const expectedSource=process.env.GITHUB_SHA;
+if(!/^[a-f0-9]{40}$/.test(String(expectedSource||'')))
+ throw Error('Live hosted qualification requires an exact CI source SHA');
 const output='academic-browser-evidence/review-workspaces';
 let tourPage;
 let browser;
@@ -27,6 +30,11 @@ try{
     assert.equal(r.fictionalOnly,true);
     assert.equal(r.roles.length,17);
     assert.deepEqual(r.roles.map(x=>x.key),DEMO_ROLES.map(x=>x.key||x.role));
+    if(h.sourceCommit!==expectedSource){
+     reason='Hosted review is not yet running the exact accepted source';
+     await sleep(4000);
+     continue;
+    }
     ready=true;break;
    }
    reason='Health '+health.status+', review roles '+roles.status;
@@ -34,9 +42,8 @@ try{
   await sleep(4000);
  }
  assert.ok(ready,'Live fictional review was not accessible: '+reason);
- // This job starts on the SAME company-branch push as Render's automatic
- // deployment. Never inspect sessions while an old container is draining.
- await sleep(55000);
+ // The exact source commit was verified above, rather than relying on
+ // an arbitrary sleep that can accidentally examine an older deployment.
  browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-sandbox']});
  await mkdir(output,{recursive:true});
  const page=await browser.newPage({viewport:{width:1450,height:970}});
@@ -98,6 +105,12 @@ try{
    await page.locator('.sidebar').getByRole('button',{name:'Specialists',exact:true}).click();
    await page.locator('table.directory-table').waitFor({timeout:15000});
   }
+  const workbody=page.locator('#workbody');
+  await workbody.locator('.boot').waitFor({state:'detached',timeout:20000});
+  assert.equal(await workbody.locator('.notice.error').count(),0,
+   'An authenticated workroom returned an operating error for '+key);
+  assert.ok((await workbody.innerText()).trim().length>=20,
+   'A role label is not functional visual evidence: '+key);
   await page.screenshot({path:output+'/'+String(++i).padStart(2,'0')+'-'+key+'.png',
    fullPage:true,animations:'disabled'});
   console.log('IPS_LIVE_ROLE_REVIEW_PASS '+key+' — '+label+', authenticated role-scoped workroom');
@@ -126,6 +139,17 @@ try{
  const result=await tourPage.locator('#ips-tour-state').innerText();
  await tourPage.screenshot({path:output+'/18-connected-hosted-company-journey-'+
   (result==='COMPLETE'?'pass':'fail')+'.png',fullPage:true,animations:'disabled'});
+ if(result!=='COMPLETE'){
+  const diagnostics=await tourPage.evaluate(async()=>{
+   let role='no authenticated role';
+   try{const r=await fetch('/api/session',{credentials:'same-origin',cache:'no-store'});
+    if(r.ok)role=(await r.json()).account?.role||role}catch{}
+   return {actorRole:role,workspaceRendered:!!document.querySelector('.workspace'),
+    reviewButtons:document.querySelectorAll('.review-entry-role').length,
+    visibleError:(document.querySelector('.notice.error')?.textContent||'').slice(0,160)};
+  });
+  console.error('IPS_HOSTED_VISUAL_TOUR_FAILURE_DIAGNOSTICS',JSON.stringify(diagnostics));
+ }
  assert.equal(result,'COMPLETE','Hosted application must complete the actual tour: '+result);
  assert.equal(await tourPage.locator('#ips-tour-history .pass').count(),15);
  assert.equal(await tourPage.locator('#ips-tour-history .fail').count(),0);
@@ -151,7 +175,7 @@ try{
  assert.ok(metadata.size>50000,'Hosted company recording is empty');
  const sha=createHash('sha256').update(await readFile(videoPath)).digest('hex');
  await writeFile(output+'/18-hosted-tour-video-provenance.json',JSON.stringify({
-  source:process.env.GITHUB_SHA||null,
+  source:expectedSource,
   environment:'HOSTED_RENDER_SYNTHETIC_ATLAS',runId:proof.runId,
   video:basename(videoPath),sha256:sha,bytes:metadata.size,
   quoteId:proof.quoteId,commissionId:proof.commissionId,

@@ -44,10 +44,23 @@ const form=(id,content,label,extra='')=>'<form data-form="'+e(id)+'" class="form
 const panel=(heading,description,inner)=>'<section class="panel"><h2>'+e(heading)+'</h2>'+(description?'<p>'+e(description)+'</p>':'')+inner+'</section>';
 const empty=t=>'<div class="empty">'+e(t)+'</div>';
 const brand=()=>'<a href="#" class="mark" data-nav="home"><span class="crest">IPS</span><span><strong>IPS ACADEMIC SERVICES</strong><small>ACADEMIC & RESEARCH SUPPORT</small></span></a>';
-const header=()=>'<div class="masthead"><header class="top">'+brand()+'<nav aria-label="Primary navigation" class="topnav">'+
- (state.account?'<span class="pill">'+e(state.account.role==='root'?'NYORO · ROOT ADMIN':state.account.role==='student'?'STUDENT / RESEARCHER':state.account.role.toUpperCase())+'</span>'+(state.rootLens?b('Return to Root','root-lens-exit'):'')+(state.reviewEntryEnabled?b('Switch review workspace','review-switch'):'')+b('Sign out','logout'):
- [buttonRoute('Academic services','services'),buttonRoute('How IPS works','how'),buttonRoute('Privacy','privacy'),buttonRoute('Contact IPS','contact'),buttonRoute('Student / Researcher','register'),buttonRoute('Join our specialist network','specialist'),buttonRoute('Login','login','primary')].join(''))+
- '</nav></header></div>';
+const headerLinks=()=>(
+ state.account?'<span class="pill">'+e(state.account.role==='root'?'NYORO · ROOT ADMIN':state.account.role==='student'?'STUDENT / RESEARCHER':state.account.role.toUpperCase())+'</span>'+
+ (state.rootLens?b('Return to Root','root-lens-exit'):'')+
+ (state.reviewEntryEnabled?b('Switch review workspace','review-switch'):'')+
+ b('Sign out','logout'):
+ [buttonRoute('Academic services','services'),buttonRoute('How IPS works','how'),
+  buttonRoute('Privacy','privacy'),buttonRoute('Contact IPS','contact'),
+  buttonRoute('Student / Researcher','register'),
+  buttonRoute('Join our specialist network','specialist'),
+  buttonRoute('Login','login','primary')].join('')
+);
+const tourHeaderLink=()=>state.isEvaluation?b('Company tour','tour-toggle'):'';
+const header=()=>'<div class="masthead"><header class="top">'+brand()+
+ '<nav aria-label="Primary navigation" class="topnav">'+tourHeaderLink()+headerLinks()+'</nav>'+
+ '<details class="mobile-nav"><summary aria-label="Open navigation menu">Menu</summary>'+
+ '<nav aria-label="Mobile navigation">'+tourHeaderLink()+headerLinks()+'</nav></details>'+
+ '</header></div>';
 const footer=()=>'<footer class="foot"><span>© IPS Academic Services · Academic & research support</span><span>'+buttonRoute('Privacy policy','privacy','quiet')+' · '+buttonRoute('Contact IPS','contact','quiet')+' · Written correspondence only</span></footer>';
 const banner=()=>state.isEvaluation?'<div class="banner" role="status">REVIEW ENVIRONMENT · Fictional accounts and academic records · No payments or external messages</div>':
  state.isStaging?'<div class="banner" role="status">ISOLATED IPS PROVIDER TESTING · Approved test identities only · External written messages may be real · No payments</div>':'';
@@ -1694,6 +1707,12 @@ document.addEventListener('click',async ev=>{
     state.message='FICTIONAL TEST ONLY: the payment integration was NOT used; the recorded academic case is ready for Specialist assignment.';
    }catch(err){state.error=err.message}
    render();return;
+  }
+ if(act==='tour-toggle'){
+   const mobileMenu=document.querySelector('details.mobile-nav[open]');
+   if(mobileMenu)mobileMenu.removeAttribute('open');
+   document.dispatchEvent(new Event('ips-academic-tour-toggle'));
+   return;
   }
  if(act==='review-switch'){
   state.reviewSwitchOpen=!state.reviewSwitchOpen;

@@ -29,3 +29,7 @@
  body.ips-tour-expanded .page{padding-right:max(390px,27vw)}
  body.ips-tour-expanded .foot{padding-right:390px}
 }
+
+/* The owner opens the tour from IPS's real navigation. No floating idle
+   button may obscure Student, Specialist, staff or Root touch targets. */
+#ips-company-tour.collapsed{display:none!important}
