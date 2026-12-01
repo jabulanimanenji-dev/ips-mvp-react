@@ -326,7 +326,7 @@ function applicantAccess(){
   panel('Private credential documents','Upload only relevant evidence you are authorized to share. Documents are available only to you and authorized IPS credential reviewers.',
    a.files.map(f=>'<p><a download href="/api/specialist/application/credentials/'+e(f.id)+'">'+e(f.filename)+'</a> · '+e(f.scanStatus)+'</p>').join('')+
    form('applicant-evidence','<input type="hidden" name="version" value="'+e(a.version)+'">'+field('Credential document (PDF, DOCX, TXT; 5 MB maximum)','upload','file','','true'),'Submit screened document'))+
-  '<div class="case-actions">'+buttonRoute('Back to sign in','login')+'</div></main>');
+  '<div class="case-actions">'+form('applicant-session-end','','End private application session')+'</div></main>');
  for(const name of ['qualification','experience','disciplines','languages']){const f=root.querySelector('[name='+name+']');if(f)f.value=a[name]||''}
  }
  function rootLogin(){
@@ -1723,6 +1723,9 @@ async function submit(name,formNode){
    {method:'POST',body:{managerId:data.managerId,reason:data.reason}});
   state.opened='';
   return 'The staff reporting manager was changed with old sessions revoked.';
+ }
+ if(name==='applicant-session-end'){
+  await api('/auth/logout',{method:'POST'});state.application=null;state.account=null;state.page='login';return 'Private application session ended.';
  }
  if(name==='applicant-access'){
   const r=await api('/specialist/application/access',{method:'POST',body:data});state.application=r.application;state.account=null;state.page='applicant';return 'Restricted application access opened.';

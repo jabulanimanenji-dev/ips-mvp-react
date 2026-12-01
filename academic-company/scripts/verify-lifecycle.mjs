@@ -42,7 +42,11 @@ async function call(endpoint,opts={},expected=200){
  return r;
 }
 async function inbox(emailAddr,fragment){
- const doc=await db.collection('academic_evaluation_mail').find({to:emailAddr,subject:{$regex:fragment}}).sort({createdAt:-1}).limit(1).toArray();
+ let doc=[];
+ for(let i=0;i<30;i++){
+  doc=await db.collection('academic_evaluation_mail').find({to:emailAddr,subject:{$regex:fragment}}).sort({createdAt:-1}).limit(1).toArray();
+  if(doc.length)break;await sleep(300);
+ }
  assert.equal(doc.length,1,'Expected one real sandbox outbox record for '+fragment);return doc[0];
 }
 const token=(doc,name)=>{const m=doc.text.match(new RegExp('#'+name+'=([A-Za-z0-9_-]{43})'));assert.ok(m,name+' email token missing');return m[1]};

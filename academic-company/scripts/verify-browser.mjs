@@ -99,13 +99,13 @@ try{
   await publicPage.getByRole('heading',{name:'Tell IPS what you need.'}).waitFor();
   assert.equal(await publicPage.locator('form[data-form=public-contact]').count(),1);
   await publicPage.locator('select[name=category]').selectOption('privacy_request');
-  await publicPage.locator('input[name=email]').fill('privacy-browser-evaluation@example.org');
+  await publicPage.locator('form[data-form=public-contact] input[name=email]').fill('privacy-browser-evaluation@example.org');
   await publicPage.locator('input[name=subject]').fill('Request review of my IPS data');
   await publicPage.locator('textarea[name=message]').fill(
    'Please explain how to obtain my records and correct any inaccurate information.');
   await publicPage.locator('input[name=privacyConsent]').check();
   await publicPage.getByRole('button',{name:'Send private request'}).click();
-  await publicPage.getByText('IPS sent a one-use email verification link',{exact:false}).waitFor();
+  await publicPage.getByText('IPS issued a one-use email verification link',{exact:false}).waitFor();
   const mail=await mongo.db.collection('academic_evaluation_mail').findOne({
    to:'privacy-browser-evaluation@example.org',
    subject:'Confirm your written IPS Academic Services request'});
@@ -145,6 +145,42 @@ try{
   await overflow(publicPage);
   await screen(publicPage,'25-specialist-signed-confidentiality');
   await publicPage.getByRole('button',{name:'Academic services',exact:true}).click();
+ });
+ await pass('Verified pending Specialist has a private professional evidence page without academic job authority',async()=>{
+  const applicant=await pageOpen(false),mail='credential-browser-'+Date.now()+'@example.org',password='BrowserApplicant2026!';
+  try{
+   await applicant.goto(origin+'/',{waitUntil:'domcontentloaded'});
+   await applicant.getByRole('button',{name:'Join our specialist network'}).click();
+   const registration=applicant.locator('form[data-form=register]');
+   await registration.locator('input[name=fullName]').fill('Fictional Browser Credential Applicant');
+   await registration.locator('input[name=email]').fill(mail);
+   await registration.locator('input[name=password]').fill(password);
+   await registration.locator('input[name=confirmPassword]').fill(password);
+   await registration.locator('input[name=qualification]').fill('Synthetic academic credential test');
+   await registration.locator('input[name=expertise][value=academic-editing]').check();
+   await registration.locator('input[name=specialistSignature]').fill('Fictional Browser Credential Applicant');
+   await registration.locator('input[name=specialistAgreementAccepted]').check();
+   await registration.locator('input[name=privacyConsent]').check();
+   await registration.getByRole('button',{name:'Submit Specialist application'}).click();
+   await applicant.getByRole('heading',{name:'Welcome back'}).waitFor();
+   let message;for(let i=0;i<30;i++){message=await mongo.db.collection('academic_evaluation_mail').findOne({to:mail,subject:'Confirm your IPS Academic Services email'});if(message)break;await sleep(300)}
+   assert.ok(message?.text);const link=message.text.match(/https?:\/\/[^\s]+\/#verify=[^\s]+/)?.[0];assert.ok(link);
+   await applicant.goto(link,{waitUntil:'domcontentloaded'});
+   await applicant.getByRole('button',{name:'Verify my email'}).click();
+   await applicant.getByRole('button',{name:'Pending Specialist application'}).click();
+   const access=applicant.locator('form[data-form=applicant-access]');
+   await access.locator('input[name=email]').fill(mail);await access.locator('input[name=password]').fill(password);
+   await access.getByRole('button',{name:'Open my application'}).click();
+   await applicant.getByRole('heading',{name:'Your professional application'}).waitFor();
+   const evidence=applicant.locator('form[data-form=applicant-evidence]');
+   await evidence.locator('input[name=upload]').setInputFiles({name:'fictional-credential.txt',mimeType:'text/plain',buffer:Buffer.from('Synthetic professional evidence only, not a real credential.')});
+   await evidence.getByRole('button',{name:'Submit screened document'}).click();
+   await applicant.getByRole('link',{name:'fictional-credential.txt'}).waitFor();
+   assert.equal((await applicant.request.get(origin+'/api/academic/commissions')).status(),401);
+   const stored=await mongo.db.collection('academic_accounts').findOne({email:mail});
+   assert.equal(stored.status,'pending_review');assert.equal(stored.approved,false);assert.equal(stored.credentialFiles.length,1);
+   await overflow(applicant);await screen(applicant,'48-restricted-specialist-credential-evidence');
+  }finally{await applicant.close()}
  });
  await pass('Academic catalogue contains 16 real disciplines and detailed subject-specific enquiries',async()=>{
   await publicPage.getByRole('button',{name:'Academic services',exact:true}).click();
@@ -301,10 +337,11 @@ try{
   await p.getByRole('heading',{name:'Resend your verification link'}).waitFor();
   await p.locator('input[name=email]').fill(student.email);
   await p.getByRole('button',{name:'Resend verification email'}).click();
-  await p.getByText('If verification is pending, IPS has emailed a new link.').waitFor();
+  await p.getByText('If verification is pending, IPS is processing a new one-use link. Check your email.').waitFor();
   await overflow(p);
   await p.close();
  });
+ let browserPrivacyRef='';
  const studentPage=await pageOpen(false);
  await pass('Authenticated private student academic quotes and completed thesis commission',async()=>{
   await signIn(studentPage,student.email,'RecoveredAcademic2027!');
@@ -332,7 +369,7 @@ try{
   await studentPage.getByText('Your verified privacy request').waitFor();
   const caseRow=await mongo.db.collection('academic_public_contacts')
    .findOne({sourceAccountId:student.id,requestId});
-  assert.ok(caseRow?.id);
+  assert.ok(caseRow?.id);browserPrivacyRef=caseRow.id;
   assert.equal(caseRow.category,'privacy_request');
   assert.equal(caseRow.contactVerified,true);
   assert.equal(caseRow.automaticErasure,false);
@@ -488,6 +525,27 @@ try{
   assert.equal(await rootPage.locator('form[data-form=compensation-propose]').count(),1);
   await overflow(rootPage);await screen(rootPage,'31-root-real-finance-workspace');
  });
+ await pass('Root reviews a verified privacy request and the account holder downloads the approved limited record copy',async()=>{
+  await rootPage.locator('.sidebar').getByRole('button',{name:'Public contacts'}).click();
+  await rootPage.locator('.record').filter({hasText:browserPrivacyRef}).getByRole('button',{name:'Open request'}).click();
+  const review=rootPage.locator('form[data-form=privacy-review]');
+  await review.locator('select[name=decision]').selectOption('copy_ready');
+  await review.locator('textarea[name=summary]').fill('Synthetic reviewed profile and current submitted academic briefs copy. Other records remain subject to separate Governance review.');
+  await review.getByRole('button',{name:'Record reviewed outcome'}).click();
+  await rootPage.getByText('Privacy review recorded. No data has been erased.').waitFor();
+  await studentPage.locator('.sidebar').getByRole('button',{name:'Profile',exact:true}).click();
+  const copy=studentPage.locator('form[data-form=privacy-copy]').filter({has:studentPage.locator('input[name=reference][value="'+browserPrivacyRef+'"]')});
+  await copy.locator('input[name=password]').fill('RecoveredAcademic2027!');
+  const pending=studentPage.waitForEvent('download');
+  await copy.getByRole('button',{name:'Download my approved profile and briefs copy'}).click();
+  const downloaded=await pending;
+  assert.equal(downloaded.suggestedFilename(),'IPS-personal-copy-1.json');
+  const stream=await downloaded.createReadStream(),parts=[];for await(const part of stream)parts.push(part);
+  const data=JSON.parse(Buffer.concat(parts).toString('utf8'));
+  assert.equal(data.profile.accountId,student.id);assert.equal(data.reference,browserPrivacyRef);
+  assert.ok(!JSON.stringify(data).includes('passwordHash'));
+  await overflow(studentPage);await screen(studentPage,'46-reviewed-limited-personal-record-copy');
+ });
  await pass('Root navigates searchable departmental queues without an endless list',async()=>{
   await rootPage.locator('.sidebar').getByRole('button',{name:'Department queues'}).click();
   await rootPage.locator('#workbody').getByRole('heading',{name:'Department queues'}).waitFor();
@@ -566,11 +624,30 @@ try{
    'Root must not see an action to take over a job already under Root management');
   assert.equal(await rootPage.locator('form[data-form=case-upload] select[name=purpose]').inputValue(),
    'deliverable','The next upload should default to a QA-bound deliverable');
-  assert.equal(await rootPage.locator('details.optional-root-tools').count(),1);
-  assert.equal(await rootPage.locator('details.optional-root-tools').getAttribute('open'),null,
+  const outsourcing=rootPage.locator('details.optional-root-tools').filter({has:rootPage.locator('summary',{hasText:'Optional: use an external academic provider'})});
+  assert.equal(await outsourcing.count(),1);
+  assert.equal(await outsourcing.getAttribute('open'),null,
    'Optional external sourcing must be collapsed for direct IPS delivery');
   await overflow(rootPage);
   await screen(rootPage,'40-root-one-click-job-takeover');
+ });
+ await pass('Root can pause a live academic job and resume exactly the prior stage without changing payment state',async()=>{
+  const id='IPS-A-CHROME-QUICK-TAKEOVER',collection=mongo.db.collection('academic_commissions');
+  const before=await collection.findOne({id});
+  await rootPage.getByText('Pause work for documented review',{exact:true}).click();
+  let form=rootPage.locator('form[data-form=commission-hold]');
+  await form.locator('textarea[name=reason]').fill('Synthetic temporary review of the academic scope before continuing the agreed work.');
+  await form.getByRole('button',{name:'Pause academic work'}).click();
+  await rootPage.getByText('Academic work paused. Existing agreed terms and records remain intact.').waitFor();
+  const held=await collection.findOne({id});assert.equal(held.status,'on_hold');assert.equal(held.paymentStatus,before.paymentStatus);
+  assert.equal(await rootPage.locator('form[data-form=case-upload]').count(),0,'Paused work must not accept an active deliverable submission control');
+  await screen(rootPage,'47-governed-academic-hold');
+  await rootPage.getByText('Review and resume paused work',{exact:true}).click();
+  form=rootPage.locator('form[data-form=commission-hold]');
+  await form.locator('textarea[name=reason]').fill('Synthetic scope review completed; resume the unchanged prior authorized stage.');
+  await form.getByRole('button',{name:'Resume original stage'}).click();
+  await rootPage.getByText('Academic work resumed at its prior authorized stage.').waitFor();
+  const resumed=await collection.findOne({id});assert.equal(resumed.status,before.status);assert.equal(resumed.paymentStatus,before.paymentStatus);
  });
  await pass('Nyoro uploads a 6 MB Root-authored document directly to QA without the old 5 MB cap',async()=>{
   const id='IPS-A-CHROME-QUICK-TAKEOVER';
