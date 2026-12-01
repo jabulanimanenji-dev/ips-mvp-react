@@ -817,6 +817,13 @@ async function loadTab(activeEpoch){
     a.specialistAgreementVersion===agreement.version?
      '<p>Current agreement accepted: <strong>'+e(agreement.version)+'</strong></p>':
      form('specialist-agreement',specialistAgreementFields(),'Accept current agreement'));
+   const eligibility=await api('/specialist/expertise-change');
+   html+=panel('Approved professional expertise','New services require professional credential review. Accepted assignments remain unchanged.',
+    '<p>Approved: '+e(eligibility.expertise.map(id=>state.catalogue.services.find(s=>s.id===id)?.title||id).join(', '))+'</p>'+
+    (eligibility.proposal?'<p>'+e(eligibility.proposal.status)+' · '+e(eligibility.proposal.reviewNote||eligibility.proposal.reason)+'</p>':'')+
+    (eligibility.proposal?.status==='pending'?'':form('expertise-change',
+     '<fieldset class="field full"><legend>Requested services</legend>'+selectService().map(x=>'<label class="check"><input type="checkbox" name="expertise" value="'+e(x[0])+'" '+(eligibility.expertise.includes(x[0])?'checked':'')+'> '+e(x[1])+'</label>').join('')+'</fieldset>'+
+     textarea('Qualification evidence and reason','reason','Explain the professional evidence supporting your requested change'),'Request professional review')));
    const availability=await api('/specialist/availability');
    html+=panel('Availability & assignments',
     'Keep your capacity accurate so IPS can offer assignments you can deliver responsibly.',
@@ -1030,6 +1037,12 @@ async function peopleManagementDetail(p,a,people){
    dossier.files.map(f=>'<p><a download href="/api/administration/people/'+e(p.id)+'/application/credentials/'+e(f.id)+'">'+e(f.filename)+'</a> · '+e(f.scanStatus)+'</p>').join('')+
    dossier.requests.map(r=>'<p>Requested evidence: '+e(r.message)+' · '+date(r.at)+'</p>').join('')+
    (reviewer?form('specialist-request-credentials',id+'<input type="hidden" name="version" value="'+e(dossier.version)+'">'+textarea('Required evidence','message','Specify the credential or clarification needed'),'Request additional evidence'):'')):'')+
+  (dossier?.expertiseProposal?.status==='pending'&&p.status==='active'?panel('Review proposed professional expertise','New eligibility must be reviewed before allocation. Accepted work remains intact.',
+   '<p>'+e(dossier.expertiseProposal.expertise.join(', '))+'</p><p>'+e(dossier.expertiseProposal.reason)+'</p>'+
+   form('expertise-review',id+'<input type="hidden" name="proposalId" value="'+e(dossier.expertiseProposal.id)+'">'+
+    options('Decision','decision',[['approve','Approve verified expertise'],['decline','Decline proposed change']])+
+    textarea('Credential review explanation','reviewNote','Record the evidence checked and reason')+
+    '<label class="check field full"><input type="checkbox" name="credentialEvidenceReviewed"> I independently checked the relevant professional evidence.</label>','Record expertise decision')):'')+
   (reviewer?form('specialist-review',id+'<input type="hidden" name="applicationVersion" value="'+e(dossier.version)+'">'+
    options('Application decision','decision',[['approve_specialist','Approve after credential review'],['reject_specialist','Reject with written explanation']])+
    textarea('Credential evidence and decision explanation','reviewNote',
@@ -1723,6 +1736,12 @@ async function submit(name,formNode){
    {method:'POST',body:{managerId:data.managerId,reason:data.reason}});
   state.opened='';
   return 'The staff reporting manager was changed with old sessions revoked.';
+ }
+ if(name==='expertise-change'){
+  await api('/specialist/expertise-change',{method:'POST',body:{expertise:data.expertise||[],reason:data.reason}});return 'Professional eligibility request recorded for Specialist Network review.';
+ }
+ if(name==='expertise-review'){
+  await api('/administration/people/'+encodeURIComponent(data.personId)+'/expertise-review',{method:'POST',body:{proposalId:data.proposalId,decision:data.decision,reviewNote:data.reviewNote,credentialEvidenceReviewed:!!formNode.querySelector('[name=credentialEvidenceReviewed]:checked')}});return 'Professional eligibility decision recorded.';
  }
  if(name==='applicant-session-end'){
   await api('/auth/logout',{method:'POST'});state.application=null;state.account=null;state.page='login';return 'Private application session ended.';

@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import {email,validEmail,checkPassword,normalizeFilename} from './security.mjs';
 import {exactField} from './case-lifecycle.mjs';
 import {SERVICE_MAP} from './catalogue.mjs';
+import {expertiseProposalView} from './routes-expertise-review.mjs';
 export const applicationVersion=a=>Number.isSafeInteger(a?.applicationVersion)&&a.applicationVersion>0?a.applicationVersion:1;
 export const applicationReviewer=a=>a?.role==='root'||a?.role==='manager'&&a.department==='specialist_network';
 export function pendingApplicationFilter(id,version){
@@ -12,6 +13,7 @@ export function applicationView(a){
  return {id:a.id,name:a.name,qualification:a.qualification||'',experience:a.experience||'',
   disciplines:a.disciplines||'',languages:a.languages||'',expertise:a.expertise||[],
   status:a.status,version:applicationVersion(a),agreementVersion:a.specialistAgreementVersion||'',
+  expertiseProposal:expertiseProposalView(a.expertiseProposal),
   requests:(a.credentialRequests||[]).map(r=>({message:r.message,at:r.at,version:r.version})),
   files:(a.credentialFiles||[]).map(f=>({id:f.id,filename:f.filename,mime:f.mime,
    byteLength:f.byteLength,sha256:f.sha256,scanStatus:f.scanStatus,createdAt:f.createdAt}))};

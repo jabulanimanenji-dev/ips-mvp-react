@@ -208,6 +208,17 @@ try{
    specialistAgreementVersion:SPECIALIST_AGREEMENT.version,
    specialistAgreementAccepted:true,specialistSignature:'Evaluation Academic Nursing Editor'}));
   assert.equal(receipt.data.agreementVersion,SPECIALIST_AGREEMENT.version);
+  const proposed=await call('/specialist/expertise-change',withAuth(specialistCookie,{expertise:['academic-editing','thesis-dissertation','research-methods'],reason:'Synthetic review witness for an additional research methods qualification.'}),202);
+  assert.ok(!proposed.data.currentExpertise.includes('research-methods'));
+  const review='/administration/people/'+person.id+'/expertise-review';
+  const decision={proposalId:proposed.data.proposal.id,decision:'approve',credentialEvidenceReviewed:true,reviewNote:'Synthetic independent review of research methods professional qualification.'};
+  await call(review,withAuth(studentCookie,decision),403);
+  await call(review,withAuth(rootCookie,{...decision,proposalId:'stale'}),409);
+  await call(review,withAuth(rootCookie,{...decision,credentialEvidenceReviewed:false}),400);
+  const applied=await call(review,withAuth(rootCookie,decision));assert.ok(applied.data.currentExpertise.includes('research-methods'));
+  await call(review,withAuth(rootCookie,decision),409);
+  const original=await call('/specialist/expertise-change',withAuth(specialistCookie,{expertise:['academic-editing','thesis-dissertation'],reason:'Restore original fictional professional eligibility after the review witness.'}),202);
+  await call(review,withAuth(rootCookie,{...decision,proposalId:original.data.proposal.id}));
  });
  await assertCheck('Authorized operational pause/resume preserves unpaid stage and rejects stale or unauthorized changes',async()=>{
   const student=await db.collection('academic_accounts').findOne({email:studentMail});

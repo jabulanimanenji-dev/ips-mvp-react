@@ -11,6 +11,7 @@ import {email,validEmail,hashPassword,publicAccount,ensureRuntime,createSecurity
 import {registerIdentityRoutes} from './routes-identity.mjs';
 import {registerPrivacyReviewRoutes} from './routes-privacy-review.mjs';
 import {registerSpecialistApplicationRoutes} from './routes-specialist-application.mjs';
+import {registerExpertiseReviewRoutes} from './routes-expertise-review.mjs';
 import {registerAcademicRoutes} from './routes-academic.mjs';
 import {registerAssignmentOfferRoutes} from './routes-assignment-offers.mjs';
 import {registerPublicContactRoutes} from './routes-public-contact.mjs';
@@ -551,6 +552,7 @@ app.get('/api/session',wrap(async(req,res)=>{
 registerIdentityRoutes(ctx);
 registerPrivacyReviewRoutes(ctx);
 registerSpecialistApplicationRoutes(ctx);
+registerExpertiseReviewRoutes(ctx);
 registerAcademicRoutes(ctx);
 registerAssignmentOfferRoutes(ctx);
 registerPublicContactRoutes(ctx);

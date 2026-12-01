@@ -440,9 +440,12 @@ export function beginCompanyAutomation(ctx){
    const unavailableOffers=await db.projects.aggregate([
     {$match:{status:'awaiting_specialist_acceptance'}},
     {$lookup:{from:'academic_accounts',localField:'assignmentOffer.specialistId',foreignField:'id',as:'candidate'}},
-    {$match:{$nor:[{candidate:{$elemMatch:{role:'specialist',verified:true,approved:true,status:'active',
-     availabilityStatus:{$in:['available','limited']},maxConcurrentCases:{$gt:0}}}}]}},
-    {$project:{candidate:0}},{$limit:100}]).toArray();
+    {$set:{eligibleCandidate:{$filter:{input:'$candidate',as:'s',cond:{$and:[
+     {$eq:['$s.role','specialist']},{$eq:['$s.verified',true]},{$eq:['$s.approved',true]},{$eq:['$s.status','active']},
+     {$in:['$s.availabilityStatus',['available','limited']]},{$gt:['$s.maxConcurrentCases',0]},
+     {$in:['$serviceId',{$ifNull:['$s.expertise',[]]}]}]}}}}},
+    {$match:{'eligibleCandidate.0':{$exists:false}}},
+    {$project:{candidate:0,eligibleCandidate:0}},{$limit:100}]).toArray();
    for(const p of unavailableOffers)await withdrawPendingOffer(ctx,p,{id:'system',role:'system'},
     'Specialist is no longer eligible for new allocation; automated unaccepted-offer recovery.');
    const overdue=new Date(Date.now()-24*3600000);
