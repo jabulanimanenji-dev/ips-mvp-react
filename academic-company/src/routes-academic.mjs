@@ -252,11 +252,13 @@ export function registerAcademicRoutes(ctx){
   const q=await guestOffer(req.body);
   if(!q)return res.status(404).json({error:'This private quotation link is unavailable.'});
   const updated=await db.quotes.findOneAndUpdate({id:q.id,status:'offered',
-   studentId:'',offerVersion:q.offerVersion,guestOfferVersion:q.offerVersion,
+   studentId:'',contactVerified:true,contactChannel:'email',contactEmail:q.contactEmail,
+   scopeDecision:'approved',expires:{$gte:utcDate()},offerVersion:q.offerVersion,
+   guestOfferVersion:q.offerVersion,guestOfferNonce:q.guestOfferNonce,guestOfferUntil:{$gt:now()},
    guestReviewVersion:{$ne:q.offerVersion}},
    {$set:{guestReviewVersion:q.offerVersion,guestReviewRequestedAt:now(),
     updatedAt:now()}},{returnDocument:'after'});
-  if(!updated)return res.status(409).json({error:'IPS has already received a review request for this quotation version.'});
+  if(!updated)return res.status(409).json({error:'This quotation link changed or expired, or IPS has already received a review request for this version.'});
   await db.quoteMessages.insertOne({id:uid('QM'),quoteId:q.id,
    actorId:'verified_guest',actorRole:'guest',audience:'student',
    body:note,createdAt:now()});
@@ -272,8 +274,9 @@ export function registerAcademicRoutes(ctx){
   const q=await guestOffer(req.body);
   if(!q)return res.status(404).json({error:'This private quotation link is unavailable.'});
   const changed=await db.quotes.findOneAndUpdate({id:q.id,status:'offered',
-   studentId:'',offerVersion:q.offerVersion,guestOfferVersion:q.offerVersion,
-   guestOfferNonce:q.guestOfferNonce},
+   studentId:'',contactVerified:true,contactChannel:'email',contactEmail:q.contactEmail,
+   scopeDecision:'approved',expires:{$gte:utcDate()},offerVersion:q.offerVersion,
+   guestOfferVersion:q.offerVersion,guestOfferNonce:q.guestOfferNonce,guestOfferUntil:{$gt:now()}},
    {$set:{status:'declined',clientDecisionAt:now(),updatedAt:now()},
     $unset:{guestOfferNonce:'',guestOfferUntil:'',guestOfferVersion:''}},
    {returnDocument:'after'});

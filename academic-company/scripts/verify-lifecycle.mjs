@@ -652,6 +652,12 @@ try{
    to:guestEmail,kind:'quotation'}).toArray();
   assert.equal(items.length,1);
   assert.equal(items[0].accountId,'');
+  assert.equal(items[0].guestNoticeType,'offer_link');
+  assert.equal(items[0].guestOfferVersion,1);
+  assert.match(items[0].guestOfferGeneration,/^[a-f0-9]{64}$/);
+  const scopeNotice=await db.collection('academic_notification_deliveries').findOne({to:guestEmail,kind:'quotation_scope'});
+  assert.equal(scopeNotice?.guestNoticeType,'enquiry_update');
+  assert.ok(!Object.hasOwn(scopeNotice,'guestOfferVersion')&&!scopeNotice.text.includes('#guestoffer='));
   assert.ok(!items[0].text.includes('540.00')&&!items[0].text.includes('research consultation'));
   assert.ok(!items[0].text.includes('Private academic service agreement'));
   const offeredUrl=items[0].text.match(/#guestoffer=([A-Za-z0-9_-]{43})&ref=/);
@@ -704,6 +710,37 @@ try{
   await call('/academic/guest-offer/resend',{method:'POST',body:{reference:q,email:guestEmail}},202);
   assert.equal(await db.collection('academic_notification_deliveries').countDocuments({
    to:guestEmail,kind:'quotation'}),afterResend,'Resend must be throttled per actual quote');
+  // Force a delayed old-generation job and an unclassified legacy guest job
+  // through the real delivery worker while the same offer version remains valid.
+  assert.equal(refreshed[0].guestOfferVersion,newest[0].guestOfferVersion);
+  assert.notEqual(refreshed[0].guestOfferGeneration,newest[0].guestOfferGeneration);
+  const queue=db.collection('academic_notification_deliveries');
+  const staleId='OUT-GUEST-STALE-'+random(),legacyId='OUT-GUEST-LEGACY-'+random();
+  const delayed={id:staleId,notificationId:'NT-'+random(),accountId:'',to:guestEmail,
+   channel:'email',quoteId:q,guestNoticeType:'offer_link',guestOfferVersion:newest[0].guestOfferVersion,
+   guestOfferGeneration:newest[0].guestOfferGeneration,kind:'quotation',
+   subject:newest[0].subject,text:newest[0].text,status:'failed',attempts:4,
+   createdAt:new Date(),nextAttemptAt:new Date(Date.now()+3600000)};
+  await queue.insertOne(delayed);
+  await call('/operations/delivery/'+staleId+'/retry',withAuth(rootCookie,{}),409);
+  await queue.updateOne({id:staleId},{$set:{status:'pending',attempts:0,nextAttemptAt:new Date()}});
+  await queue.insertOne({id:legacyId,notificationId:'NT-'+random(),accountId:'',
+   to:guestEmail,channel:'email',quoteId:q,kind:'quotation',subject:delayed.subject,
+   text:'Synthetic unclassified historical guest notice',status:'pending',attempts:0,
+   createdAt:new Date(),nextAttemptAt:new Date()});
+  let stale,legacy,fresh;
+  for(let i=0;i<50;i++){
+   [stale,legacy,fresh]=await Promise.all([queue.findOne({id:staleId}),
+    queue.findOne({id:legacyId}),queue.findOne({id:refreshed[0].id})]);
+   if(stale?.status==='cancelled'&&legacy?.status==='cancelled'&&fresh?.status==='synthetic_dispatched')break;
+   await sleep(300);
+  }
+  assert.equal(stale?.status,'cancelled');
+  assert.equal(legacy?.status,'cancelled');
+  assert.equal(fresh?.status,'synthetic_dispatched');
+  const mail=db.collection('academic_evaluation_mail');
+  assert.equal(await mail.countDocuments({idempotencyKey:{$in:[staleId,legacyId]}}),0);
+  assert.equal(await mail.countDocuments({idempotencyKey:refreshed[0].id}),1);
   await db.collection('academic_quotations').updateOne({id:q},
    {$set:{guestOfferUntil:new Date(0)}});
   await call('/academic/guest-offer/view',{method:'POST',body:finalAccess},404);

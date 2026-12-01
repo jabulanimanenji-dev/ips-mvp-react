@@ -24,6 +24,7 @@ import {registerPeopleGovernanceRoutes} from './routes-people-governance.mjs';
 import {assertProductionAdmission} from './release-admission.mjs';
 import {inspectAcademicFile,scanConfiguration} from './document-scan.mjs';
 import {assertTelegramUniquenessPreflight} from './migration-preflight.mjs';
+import {guestOfferDeliveryGeneration} from './communication-consent.mjs';
 import {verifyResendSignature,recordResendEvent} from './routes-resend-webhook.mjs';
 
 const env=process.env;
@@ -325,33 +326,42 @@ async function notifyQuotation(q,message,kind='quotation'){
   await notify(q.studentId,message,kind,{channel:q.contactChannel||'workspace',quoteId:q.id});
  }else if(q.contactVerified&&q.contactChannel==='email'){
   if(q.status==='offered'){
-   // HMAC-link stays valid for its reviewed version across delayed email notices.
-   let current=await db.quotes.findOne({id:q.id,studentId:'',
-    contactVerified:true,contactChannel:'email',status:'offered'});
+   // Read the current verified offer and fence concurrent link rotations.
+   const at=now(),offerFilter={id:q.id,studentId:'',contactVerified:true,
+    contactChannel:'email',status:'offered',scopeDecision:'approved',
+    expires:{$gte:at.toISOString().slice(0,10)}};
+   let current=await db.quotes.findOne(offerFilter);
    if(current){
     if(current.guestOfferVersion!==current.offerVersion||
-       !(current.guestOfferUntil instanceof Date)||current.guestOfferUntil<=now()||
-       !current.guestOfferNonce){
+       !(current.guestOfferUntil instanceof Date)||!(current.guestOfferUntil>at)||
+       !guestOfferDeliveryGeneration(current,security)){
      const nonce=strongToken(),until=new Date(Math.min(
-      Date.now()+7*86400000,new Date(current.expires+'T23:59:59.999Z').getTime()));
-     current=await db.quotes.findOneAndUpdate({id:current.id,studentId:'',
-      status:'offered',offerVersion:current.offerVersion},
+      at.getTime()+7*86400000,new Date(current.expires+'T23:59:59.999Z').getTime()));
+     const exactOffer={...offerFilter,offerVersion:current.offerVersion,contactEmail:current.contactEmail};
+     current=await db.quotes.findOneAndUpdate({...exactOffer,
+      guestOfferNonce:current.guestOfferNonce??null,guestOfferVersion:current.guestOfferVersion??null,
+      guestOfferUntil:current.guestOfferUntil??null},
       {$set:{guestOfferNonce:nonce,guestOfferVersion:current.offerVersion,
-       guestOfferUntil:until,updatedAt:now()}},{returnDocument:'after'});
+       guestOfferUntil:until,updatedAt:at}},{returnDocument:'after'})||
+      await db.quotes.findOne(exactOffer);
     }
-    if(current?.guestOfferNonce&&current.guestOfferUntil>now()){
+    const generation=guestOfferDeliveryGeneration(current,security);
+    if(generation&&current.guestOfferVersion===current.offerVersion&&
+       current.guestOfferUntil instanceof Date&&current.guestOfferUntil>now()){
      const token=Buffer.from(security.digest('ips-guest-offer-link:'+
       current.id+':'+current.offerVersion+':'+current.guestOfferNonce),'hex').toString('base64url');
      const link=config.origin+'/#guestoffer='+token+'&ref='+encodeURIComponent(current.id);
      await queuePrivateNotice(current.contactEmail,kind,uid('GUEST-NOTICE'),'',
       'Read your written quotation securely, without creating an account (link expires on '+
-       current.guestOfferUntil.toISOString().slice(0,10)+'): '+link,{quoteId:current.id,guestOfferVersion:current.offerVersion});
+       current.guestOfferUntil.toISOString().slice(0,10)+'): '+link,{quoteId:current.id,
+       guestNoticeType:'offer_link',guestOfferVersion:current.offerVersion,guestOfferGeneration:generation});
      return;
     }
    }
   }
   await queuePrivateNotice(q.contactEmail,kind,uid('GUEST-NOTICE'),'',
-   'IPS has updated your verified enquiry. If you need a new private quotation link, request one through IPS: '+config.origin,{quoteId:q.id});
+   'IPS has updated your verified enquiry. If you need a new private quotation link, request one through IPS: '+config.origin,
+    {quoteId:q.id,guestNoticeType:'enquiry_update'});
  }
  if(q.contactChannel==='telegram'&&!q.studentId){
   // A Telegram username alone is not a verified bot chat destination. Do not
