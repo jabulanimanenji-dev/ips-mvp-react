@@ -40,6 +40,10 @@ try{
  await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
  await page.locator('.review-entry-role').first().waitFor({timeout:30000});
  assert.equal(await page.locator('.review-entry-role').count(),17);
+ assert.equal(await page.locator('#ips-company-tour').count(),1,
+  'IPS manual-start journey dock must be present in review');
+ assert.match(await page.locator('#ips-tour-state').innerText(),/IDLE/,
+  'Manual-start tour must remain idle until explicitly activated');
  let i=0;
  for(const {role,key=role,label,department,id} of DEMO_ROLES){
   if(i)await page.getByRole('button',{name:'Switch review workspace'}).click();
@@ -61,7 +65,7 @@ try{
     const expectedNav={
      student:'My quotations',specialist:'Assignments & files',
      manager:'My team',staff:'Support',root:'Command centre'
-    }[expected];
+    }[expected.role];
     return sidebar.textContent?.includes(expectedNav);
    }catch{return false}
   },{role,id,department},{timeout:20000,polling:160});

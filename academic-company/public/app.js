@@ -1088,6 +1088,12 @@ async function commissionDetail(p,a){
  const student=a.role==='student'&&p.studentId===a.id;
  const assisted=!!state.rootLens,canSimulate=!assisted||state.isEvaluation;
  let actions='';
+ if(isRoot&&state.isEvaluation&&!state.rootLens&&
+    p.status==='awaiting_payment_integration'&&
+    String(p.subject||'').startsWith('[IPS-TOUR] '))
+  actions+=panel('Fictional tour commissioning — no payment',
+   'Restricted to this isolated review. This explicitly simulates the missing payment integration. It does NOT charge a customer or verify a payment.',
+   '<div class="case-actions">'+b('Advance fictional tour only','tour-fictional-commission',p.id,'primary')+'</div>');
  if(manager&&p.status==='ready_for_assignment'){
   const avail=await api('/operations/available-specialists?service='+encodeURIComponent(p.serviceId));
   actions+=panel('Assign an academic Specialist','',
@@ -1680,6 +1686,15 @@ document.addEventListener('click',async ev=>{
   state.page=dest;state.registerRole=dest==='specialist'?'specialist':dest==='register'?'student':state.registerRole;render();return}
  if(tab){remember();state.workPage=0;state.tab=tab.dataset.tab;state.opened='';state.message='';state.error='';render();return}
  if(!action||state.busy)return;const act=action.dataset.action,id=action.dataset.id;
+ if(act==='tour-fictional-commission'){
+   try{
+    const result=await api('/review/tour/fictional-commission',{
+     method:'POST',body:{commissionId:id}});
+    if(!result.fictionalOnly||result.realPayment!==false)throw Error('Fictional-only commissioning not confirmed.');
+    state.message='FICTIONAL TEST ONLY: the payment integration was NOT used; the recorded academic case is ready for Specialist assignment.';
+   }catch(err){state.error=err.message}
+   render();return;
+  }
  if(act==='review-switch'){
   state.reviewSwitchOpen=!state.reviewSwitchOpen;
   state.message='';state.error='';render();return;

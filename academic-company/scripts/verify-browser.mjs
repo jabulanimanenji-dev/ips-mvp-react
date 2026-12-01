@@ -19,7 +19,8 @@ const vars={...process.env,NODE_ENV:'test',IPS_ACADEMIC_MODE:'evaluation',
  PORT:'18122',PUBLIC_APP_URL:origin,
  ROOT_EMAIL:'nyoro.ips-academic-test@example.org',ROOT_PASSWORD:'AcademicRootTest2026!',
  SESSION_SECRET:'Academic-test-only-HMAC-secret-of-sufficient-length-2026-abcdefghijklmnopqrstuvwxyz',
- RESEND_API_KEY:'',FROM_EMAIL:'',IPS_ACADEMIC_TEST_SETTLEMENT:'false'};
+ RESEND_API_KEY:'',FROM_EMAIL:'',IPS_ACADEMIC_TEST_SETTLEMENT:'false',
+ IPS_ACADEMIC_LOCAL_TOUR_TEST:process.env.IPS_ACADEMIC_VIDEO_PROOF==='true'?'true':'false'};
 const proc=spawn(process.execPath,['src/app.mjs'],{env:vars,stdio:['ignore','pipe','pipe']});
 let mongo,browser,log='',count=0;
 const proofEnabled=process.env.IPS_ACADEMIC_VIDEO_PROOF==='true';
@@ -890,6 +891,71 @@ try{
    if(width===768)await screen(page,'18-tablet-root-workspace');
    await page.close();
   }
+ });
+ // A SINGLE manually started, uninterrupted Edge browser visits actual workspaces
+ // and follows ONE quotation through fictional commissioning, Specialist, QA,
+ // revision and closure. Existing individual tests do not substitute for this.
+ if(proofEnabled)await pass('Manual-start IPS academic company: 15 connected real-browser handoffs, one case, two private files, independent QA and closure',async()=>{
+  const seeding={...vars,
+   IPS_REVIEW_STUDENT_PASSWORD:'IsolatedTourStudent2026!',
+   IPS_REVIEW_SPECIALIST_PASSWORD:'IsolatedTourSpecialist2026!',
+   IPS_REVIEW_MANAGER_PASSWORD:'IsolatedTourManager2026!',
+   IPS_REVIEW_STAFF_PASSWORD:'IsolatedTourStaff2026!'};
+  const seed=spawn(process.execPath,['scripts/seed-review.mjs'],{
+   env:seeding,stdio:['ignore','pipe','pipe']});
+  let seedLog='';
+  for(const stream of [seed.stdout,seed.stderr])stream.on('data',d=>
+   seedLog=(seedLog+String(d)).slice(-1700));
+  const exit=await new Promise((resolve,reject)=>{
+   seed.once('error',reject);seed.once('close',code=>resolve(code));
+  });
+  assert.equal(exit,0,'Fictional 17-role test seeding failed: '+seedLog);
+  const tour=await pageOpen(false);
+  await tour.goto(origin+'/',{waitUntil:'domcontentloaded'});
+  await tour.locator('#ips-company-tour').waitFor({timeout:15000});
+  assert.match(await tour.locator('#ips-tour-state').innerText(),/IDLE/);
+  const rowsBefore=await mongo.db.collection('academic_commissions').countDocuments({
+   subject:{$regex:/^\[IPS-TOUR\] /}});
+  assert.equal(rowsBefore,0,'A tour cannot start before the owner clicks Start');
+  await tour.locator('#ips-company-tour [data-tour-control="start"]').click();
+  await tour.waitForFunction(()=>{
+   const value=document.querySelector('#ips-tour-state')?.textContent||'';
+   return value.startsWith('COMPLETE')||value.startsWith('FAILED')||value.startsWith('STOPPED');
+  },undefined,{timeout:230000});
+  const result=await tour.locator('#ips-tour-state').innerText();
+  await screen(tour,result.startsWith('COMPLETE')?
+   '46-manual-start-one-connected-academic-company-journey':
+   '46-failed-connected-academic-company-journey');
+  const label=await tour.locator('#ips-tour-chapter').innerText();
+  assert.equal(result,'COMPLETE','Actual in-product company tour failed: '+result+' / '+label);
+  assert.equal(await tour.locator('#ips-tour-history .pass').count(),15);
+  assert.equal(await tour.locator('#ips-tour-history .fail').count(),0);
+  const completed=await mongo.db.collection('academic_commissions')
+   .find({subject:{$regex:/^\[IPS-TOUR\] /}}).sort({createdAt:-1}).limit(2).toArray();
+  assert.equal(completed.length,1,'One and only one connected tour case expected');
+  const project=completed[0];
+  assert.equal(project.status,'completed');
+  assert.equal(project.paymentStatus,'synthetic_test_only');
+  assert.equal(project.fictionalTourOnly,true);
+  assert.equal(project.revisionCount,1);
+  assert.equal(project.studentId,'STU-DEMO-2026');
+  assert.equal(project.specialistId,'SPC-DEMO-2026');
+  assert.equal(project.qaOwnerId,'EMP-MANAGER-QUALITY_ASSURANCE-2026');
+  assert.equal(project.qaReviewer,'EMP-MANAGER-QUALITY_ASSURANCE-2026');
+  const quote=await mongo.db.collection('academic_quotations').findOne({id:project.quoteId});
+  assert.equal(quote?.status,'accepted');
+  assert.equal(quote?.subject,project.subject);
+  const files=await mongo.db.collection('academic_private_files')
+   .find({commissionId:project.id}).toArray();
+  assert.equal(files.length,2,'A genuine initial file and corrected file must be persisted');
+  assert.ok(files.every(f=>f.blobId&&f.sha256&&f.byteLength>30));
+  const tourAudit=await mongo.db.collection('academic_audit_events')
+   .findOne({action:'academic_review_tour_fictional_commission',ref:project.id});
+  assert.ok(tourAudit,'The review-only, explicitly fictional commissioning must be audited');
+  console.log('IPS_ACADEMIC_SINGLE_CASE_VISUAL_TOUR_GREEN',JSON.stringify({
+   quoteId:quote.id,commissionId:project.id,stages:15,privateDocuments:files.length,
+   finalStatus:project.status,paymentStatus:project.paymentStatus,realPayments:false
+  }));
  });
  console.log('IPS_ACADEMIC_'+browserLabel+'_QUALIFICATION_GREEN '+count+' desktop/mobile role journeys and visual evidence');
 }catch(err){console.error('IPS_ACADEMIC_'+browserLabel+'_FAIL',String(err),log.slice(-1600));process.exitCode=1}
