@@ -100,6 +100,7 @@ const db={
 };
 await Promise.all([
  db.accounts.createIndex({email:1},{unique:true}),
+ db.accounts.createIndex({managerId:1,department:1,role:1}),
  db.rootCredentials.createIndex({id:1},{unique:true}),
  db.accounts.createIndex({usernameKey:1},{unique:true,partialFilterExpression:{usernameKey:{$type:'string'}}}),
  db.quotes.createIndex({studentId:1,createdAt:-1}),
@@ -326,7 +327,15 @@ async function resolveActor(req){
  const row=await db.accounts.findOne({id:token.id,status:'active',verified:true,sessionVersion:token.version});
  if(!row||!['student','specialist','manager','staff'].includes(row.role))return null;
  if(row.role==='specialist'&&row.approved!==true)return null;
- return publicAccount(row);
+ const actor=publicAccount(row);
+ // Resolve team authority afresh on every authenticated request. The scope
+ // is server-only and non-enumerable so it never leaks into /api/session.
+ if(row.role==='manager'){
+  const team=await db.accounts.find({role:'staff',managerId:row.id,department:row.department},
+   {projection:{id:1,_id:0}}).toArray();
+  Object.defineProperty(actor,'managedStaffIds',{value:team.map(x=>x.id),enumerable:false});
+ }
+ return actor;
 }
 function authorize(req,res,roles){
  if(!req.actor){res.status(401).json({error:'Please sign in to your private IPS Academic Services workspace.'});return false}

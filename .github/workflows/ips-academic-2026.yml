@@ -42,6 +42,7 @@ jobs:
           node --check scripts/scan-test-server.mjs
           node --check scripts/verify-document-scan.mjs
           node --check src/routes-identity.mjs
+          node --check src/case-access.mjs
           node --check src/routes-academic.mjs
           node --check src/routes-support.mjs
           node --check src/routes-telegram.mjs

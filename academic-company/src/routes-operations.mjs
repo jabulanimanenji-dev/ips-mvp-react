@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import {publicDocument,normalizeFilename,validEmail,email} from './security.mjs';
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
+import {caseStaffScope,caseFilter} from './case-access.mjs';
 
 export function registerOperationsRoutes(ctx){
  const {app,db,documentBucket,inspectAcademicUpload,config,rootEmail,notify,notifyQuotation,audit,authorize,throttle,wrap,now,uid}=ctx;
@@ -12,23 +13,9 @@ export function registerOperationsRoutes(ctx){
  const staff=a=>a&&(['root','manager','staff'].includes(a.role));
  const intake=a=>a?.role==='root'||(staff(a)&&a.department==='client_relations');
  const delivery=a=>a?.role==='root'||(staff(a)&&['academic_delivery','quality_assurance'].includes(a.department));
- const assignedCase=(a,p)=>!!a&&(
-  a.department==='client_relations'&&(p.coordinatorId===a.id||
-   a.role==='manager'&&p.coordinatorManagerId===a.id)||
-  a.department==='academic_delivery'&&(p.deliveryOwnerId===a.id||
-   a.role==='manager'&&p.deliveryManagerId===a.id)||
-  a.department==='quality_assurance'&&(p.qaOwnerId===a.id||
-   a.role==='manager'&&p.qaManagerId===a.id));
- const scopedCaseFilter=a=>a.role==='root'?{}:
-  a.department==='client_relations'?{$or:[{coordinatorId:a.id},
-   ...(a.role==='manager'?[{coordinatorManagerId:a.id}]:[])]}:
-  a.department==='academic_delivery'?{$or:[{deliveryOwnerId:a.id},
-   ...(a.role==='manager'?[{deliveryManagerId:a.id}]:[])]}:
-  a.department==='quality_assurance'?{$or:[{qaOwnerId:a.id},
-   ...(a.role==='manager'?[{qaManagerId:a.id}]:[])]}:{id:'none'};
  const caseAccess=(a,p)=>a&&(a.role==='root'||a.role==='student'&&p.studentId===a.id||
    a.role==='specialist'&&p.specialistId===a.id||
-   staff(a)&&assignedCase(a,p));
+   staff(a)&&caseStaffScope(a,p));
  const quoteAccess=(a,q)=>!!a&&(a.role==='root'||
   a.role==='student'&&q.studentId===a.id||
   a.role==='manager'&&a.department==='client_relations'||
@@ -191,7 +178,7 @@ export function registerOperationsRoutes(ctx){
       {assignedTo:{$exists:false}}]}:{id:'none'};
   const cFilter=a.role==='student'?{studentId:a.id}:
    a.role==='specialist'?{specialistId:a.id}:
-   a.role==='root'?{}:staff(a)?scopedCaseFilter(a):{id:'none'};
+   a.role==='root'?{}:staff(a)?caseFilter(a):{id:'none'};
   const supportFilter=a.role==='root'||a.role==='manager'&&a.department==='client_relations'?{}:
    a.role==='staff'&&a.department==='client_relations'?
     {$or:[{assignedTo:a.id},{assignedTo:''},{assignedTo:null},

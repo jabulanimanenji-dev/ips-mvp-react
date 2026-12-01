@@ -5,6 +5,7 @@ import {spawn} from 'node:child_process';
 import mongoose from 'mongoose';
 import {SPECIALIST_AGREEMENT} from '../src/specialist-agreement.mjs';
 import {Throttle} from '../src/security.mjs';
+import {caseStaffScope,caseFilter} from '../src/case-access.mjs';
 import {startFakeClamd} from './scan-test-server.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 
@@ -1533,6 +1534,21 @@ try{
   assert.ok(await db.collection('academic_audit_events').findOne({
    action:'nyoro_root_password_recovered'}));
  });
+ await assertCheck('Commission permissions use current department team, never a historical cached manager',async()=>{
+  for(const [department,field,legacyField] of [
+   ['client_relations','coordinatorId','coordinatorManagerId'],
+   ['academic_delivery','deliveryOwnerId','deliveryManagerId'],
+   ['quality_assurance','qaOwnerId','qaManagerId']]){
+   const record={[field]:'STAFF-TRANSFERRED',[legacyField]:'OLD-MANAGER'};
+   const old={id:'OLD-MANAGER',role:'manager',department,managedStaffIds:[]};
+   const current={id:'NEW-MANAGER',role:'manager',department,managedStaffIds:['STAFF-TRANSFERRED']};
+   assert.equal(caseStaffScope(old,record),false);
+   assert.equal(caseStaffScope(current,record),true);
+   assert.equal(caseStaffScope({id:'STAFF-TRANSFERRED',role:'staff',department},record),true);
+   assert.equal(caseStaffScope({...current,department:'governance'},record),false);
+   assert.deepEqual(caseFilter(current),{[field]:{$in:['NEW-MANAGER','STAFF-TRANSFERRED']}});
+  }
+ });
  await assertCheck('Root and managers reassign, revoke sessions and offboard personnel without orphaning records',async()=>{
   const secondManagerMail=emailFor('person-governance-manager');
   await call('/administration/invite',withAuth(rootCookie,{
@@ -1551,6 +1567,17 @@ try{
    email:secondStaffMail,token:st,password:'SecondStaff2026!',confirmPassword:'SecondStaff2026!'}})).cookie;
   const secondStaff=await db.collection('academic_accounts').findOne({email:secondStaffMail});
   const firstManager=await db.collection('academic_accounts').findOne({email:managerMail});
+  // A synthetic historical commission fixture reproduces the stale manager
+  // snapshot. Access is tested through actual authenticated HTTP endpoints.
+  const scopeCase='IPS-A-SCOPE-'+random(),scopeQuote='IPS-Q-SCOPE-'+random(),at=new Date();
+  const privateStudent=await db.collection('academic_accounts').findOne({email:studentMail});
+  await db.collection('academic_commissions').insertOne({
+   id:scopeCase,quoteId:scopeQuote,studentId:privateStudent.id,specialistId:'',
+   coordinatorId:secondStaff.id,coordinatorManagerId:secondManager.id,
+   serviceId:'academic-editing',serviceName:'Academic editing',subject:'Confidential transfer permission witness',
+   status:'specialist_assigned',paymentStatus:'synthetic_test_only',createdAt:at,updatedAt:at,synthetic:true});
+  await call('/academic/commissions/'+scopeCase,{cookie:secondManagerCookie});
+  await call('/academic/commissions/'+scopeCase,{cookie:managerCookie},403);
   await call('/administration/people/'+secondStaff.id+'/reassign-manager',
    withAuth(secondManagerCookie,{managerId:firstManager.id,reason:'Managers must not reassign staff outside their delegated authority.'}),403);
   await call('/administration/people/'+secondManager.id+'/offboard',
@@ -1559,6 +1586,19 @@ try{
    managerId:firstManager.id,reason:'Accountable handover of additional academic intake worker to original manager.'}));
   await call('/session',{cookie:secondStaffCookie},401);
   secondStaffCookie=await signIn(secondStaffMail,'SecondStaff2026!');
+  // The old manager retains a valid session but loses every case-read path.
+  for(const endpoint of ['/academic/commissions/'+scopeCase,
+   '/academic/commissions/'+scopeCase+'/messages','/operations/'+scopeCase+'/files']){
+   await call(endpoint,{cookie:secondManagerCookie},403);
+   await call(endpoint,{cookie:managerCookie});
+   await call(endpoint,{cookie:secondStaffCookie});
+  }
+  assert.ok(!(await call('/academic/commissions',{cookie:secondManagerCookie})).data.commissions.some(x=>x.id===scopeCase));
+  assert.ok((await call('/academic/commissions',{cookie:managerCookie})).data.commissions.some(x=>x.id===scopeCase));
+  assert.equal((await db.collection('academic_commissions').findOne({id:scopeCase})).coordinatorManagerId,
+   secondManager.id,'Historical manager snapshot is not the authorization source');
+  assert.equal(Object.hasOwn((await call('/session',{cookie:managerCookie})).data.account,'managedStaffIds'),false);
+  await db.collection('academic_commissions').deleteOne({id:scopeCase});
   const history=await call('/administration/people/'+secondStaff.id+'/history',{cookie:rootCookie});
   assert.ok(history.data.history.some(x=>x.action==='academic_staff_manager_reassigned'));
   await call('/administration/people/'+secondStaff.id+'/history',{cookie:studentCookie},403);

@@ -3,6 +3,7 @@
 // Capacity is reserved atomically only when the Specialist accepts the scoped
 // work and agreed fee; decline/expiry returns the job to allocation.
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
+import {caseStaffScope} from './case-access.mjs';
 
 export function registerAssignmentOfferRoutes(ctx){
  const {app,db,authorize,wrap,audit,notify,now,uid,rootEmail}=ctx;
@@ -49,8 +50,7 @@ export function registerAssignmentOfferRoutes(ctx){
   const p=await db.projects.findOne({id:req.params.id,status:'ready_for_assignment',
    specialistId:'',paymentStatus:{$ne:'not_collected'}});
   if(!p)return res.status(409).json({error:'A genuinely commissioned, unassigned academic job is required before making an offer.'});
-  if(req.actor.role==='manager'&&p.deliveryOwnerId!==req.actor.id&&
-   p.deliveryManagerId!==req.actor.id)
+  if(req.actor.role==='manager'&&!caseStaffScope(req.actor,p))
    return res.status(403).json({error:'Claim Academic Delivery responsibility for this case before offering work.'});
   if(feeMinor>p.priceMinor)
    return res.status(400).json({error:'The Specialist fee cannot exceed the documented client quotation.'});
