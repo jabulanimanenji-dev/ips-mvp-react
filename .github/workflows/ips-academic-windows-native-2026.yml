@@ -4,6 +4,12 @@ on:
   push:
     branches:
       - company/ips-academic-services-2026
+  pull_request:
+    branches:
+      - company/ips-academic-services-2026
+    paths:
+      - 'academic-company/**'
+      - '.github/workflows/ips-academic-windows-native-2026.yml'
   workflow_dispatch:
 
 permissions:
@@ -11,6 +17,9 @@ permissions:
 
 jobs:
   real-windows-edge-company:
+    # Qualify the authorized consolidated work branch without merging or
+    # triggering a hosted deployment. Do not spend Windows minutes on other PRs.
+    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'work/ips-academic-real-clamav-20261201')
     runs-on: windows-latest
     timeout-minutes: 30
     env:

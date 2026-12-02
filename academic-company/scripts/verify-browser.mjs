@@ -1138,7 +1138,28 @@ try{
   assert.equal(await tour.locator('#ips-tour-history .pass').count(),0);
   assert.equal(await tour.locator('#ips-tour-history .blocked').count(),1);
   assert.equal(await mongo.db.collection('academic_quotations').countDocuments({subject:{$regex:/^\[IPS-TOUR\] /}}),0,'Stopped tour must not create an enquiry');
-  await tour.locator('[data-tour-control="restart"]').click();
+  // Hold a real QA claim response during the connected case. The in-flight
+  // ownership write must expose the same busy/restart fence as role entry.
+  let releaseClaim;const claimHeld=new Promise(resolve=>{releaseClaim=resolve});
+  const claimPath=/\/api\/operations\/[^/]+\/claim$/;
+  let claims=0;
+  const observeClaim=req=>{if(req.method()==='POST'&&claimPath.test(new URL(req.url()).pathname))claims++};
+  tour.on('request',observeClaim);
+  await tour.route('**/api/operations/*/claim',async route=>{
+   try{const response=await route.fetch();await claimHeld;await route.fulfill({response})}
+   catch(err){await route.abort().catch(()=>{});throw err}
+  },{times:1});
+  const claimEntered=tour.waitForRequest(req=>req.method()==='POST'&&claimPath.test(new URL(req.url()).pathname),{timeout:150000});
+  try{
+   await tour.locator('[data-tour-control="restart"]').click();
+   await claimEntered;
+   await tour.waitForFunction(()=>document.getElementById('app')?.dataset.ipsBusy==='true');
+   await tour.locator('[data-tour-control="pause"]').click();
+   assert.match(await tour.locator('#ips-tour-state').innerText(),/^PAUSED/);
+   assert.equal(await tour.locator('[data-tour-control="restart"]').isEnabled(),false);
+   releaseClaim();
+   await tour.locator('[data-tour-control="resume"]').click();
+  }finally{releaseClaim()}
   await tour.waitForFunction(()=>{
    const value=document.querySelector('#ips-tour-state')?.textContent||'';
    return value.startsWith('COMPLETE')||value.startsWith('FAILED')||value.startsWith('STOPPED');
@@ -1160,6 +1181,8 @@ try{
   assert.equal(result,'COMPLETE','Actual in-product company tour failed: '+result+' / '+label);
   assert.equal(await tour.locator('#ips-tour-history .pass').count(),15);
   assert.equal(await tour.locator('#ips-tour-history .fail').count(),0);
+  tour.off('request',observeClaim);
+  assert.equal(claims,1,'Pause/resume of an in-flight QA claim must not duplicate ownership writes');
   const completed=await mongo.db.collection('academic_commissions')
    .find({subject:{$regex:/^\[IPS-TOUR\] /}}).sort({createdAt:-1}).limit(2).toArray();
   assert.equal(completed.length,1,'One and only one connected tour case expected');

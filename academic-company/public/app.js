@@ -2016,6 +2016,7 @@ document.addEventListener('click',async ev=>{
  if(['tab-inbox','tab-students','tab-specialists','tab-workforce','tab-queues'].includes(act)){
   remember();state.tab=act.slice(4);state.opened='';render();return}
  if(['contact-open','contact-close','contact-claim','contact-prev','contact-next','queue-contact'].includes(act)){
+  if(act==='contact-claim')setBusy(true);
   try{
    if(act==='contact-claim'){
     await api('/administration/public-contacts/'+encodeURIComponent(id)+'/claim',
@@ -2024,16 +2025,20 @@ document.addEventListener('click',async ev=>{
     remember();state.tab='contacts';state.opened=id;
    }else if(act==='contact-close')state.opened='';
    else state.contactPage=Math.max(1,state.contactPage+(act==='contact-next'?1:-1));
-   render();
-  }catch(err){state.error=err.message;render()}
-  return;
+  }catch(err){state.error=err.message}
+  finally{if(act==='contact-claim')setBusy(false)}
+  render();return;
  }
  if(act==='queue-claim'){
+  // Claim is a real business write, not just navigation. The manual tour
+  // must not restart while its previous QA/Delivery ownership write settles.
+  setBusy(true);
   try{await api('/operations/'+encodeURIComponent(id)+'/claim',{method:'POST'});
    state.tab=state.account?.department==='quality_assurance'?'quality':'commissions';
-   state.opened=id;state.message='You now own this academic responsibility.';render();
-  }catch(err){state.error=err.message;render()}
-  return;
+   state.opened=id;state.message='You now own this academic responsibility.';
+  }catch(err){state.error=err.message}
+  finally{setBusy(false)}
+  render();return;
  }
  if(act==='queue-specialist'){
   remember();state.tab='specialists';state.directoryTab='specialists';
@@ -2054,6 +2059,7 @@ document.addEventListener('click',async ev=>{
   render();return;
  }
  if(act==='telegram-link'||act==='telegram-unlink'||act==='telegram-refresh'){
+  setBusy(true);
   try{
    if(act==='telegram-link'){
     const result=await api('/contact/telegram/link',{method:'POST'});
@@ -2071,9 +2077,9 @@ document.addEventListener('click',async ev=>{
     if(result.linked)state.telegramLinkUrl='';
     state.message=result.linked?'Telegram chat ownership verified.':'Telegram has not yet been linked by the IPS bot.';
    }
-   render();
-  }catch(err){state.error=err.message;render()}
-  return;
+  }catch(err){state.error=err.message}
+  finally{setBusy(false)}
+  render();return;
  }
  if(act==='person-message'){remember();state.opened='DMTO:'+id;render();return}
 if(act==='service'){remember();state.service=id;state.page='service';serviceDetail();return}
