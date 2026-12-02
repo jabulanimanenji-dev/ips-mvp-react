@@ -2,7 +2,7 @@
  * Uses ordinary rendered forms and authenticated APIs. Never touches real providers.
  */
 export function createTourContext(roles,control) {
- const ctx={quoteId:'',commissionId:'',subject:'',payment:'synthetic_test_only'};
+ const ctx={quoteId:'',commissionId:'',subject:'',payment:'synthetic_test_only',accountId:'',offerVersion:null,releasedFiles:[]};
  const roleMap=new Map(roles.map(x=>[x.key||x.role,x]));
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  ctx.wait=async(fn,ms=20000,expected='company action')=>{
@@ -50,7 +50,10 @@ export function createTourContext(roles,control) {
   const node=f.querySelector('[name="'+name+'"]');
   if(!node)throw Error('Missing IPS field '+name);
   if(node.type==='checkbox')node.checked=Boolean(value);
-  else node.value=String(value);
+  else{
+   node.value=String(value);
+   if(node.value!==String(value))throw Error('IPS field '+name+' did not accept the requested value');
+  }
   node.dispatchEvent(new Event('input',{bubbles:true}));
   node.dispatchEvent(new Event('change',{bubbles:true}));
  };
@@ -68,6 +71,7 @@ export function createTourContext(roles,control) {
    for(const [name,value] of Object.entries(values))ctx.set(f,name,value);
    if(prepare)prepare(f);
    if(!f.isConnected||f.querySelector('button[type=submit]')?.disabled)return false;
+   if(!f.checkValidity())throw Error('IPS form is invalid: '+expected);
    f.requestSubmit();return true;
   },8000,expected+' submission');
  };
@@ -112,8 +116,12 @@ export function createTourContext(roles,control) {
       expected.role==='root'?'Command centre':
       expected.role==='manager'?'My team':'My queue';
      return good&&sidebar?.textContent.includes(expectedNav)&&
-      document.querySelector('.work-title');
+      document.querySelector('.work-title')&&account;
     },attempt?8500:11000,'authenticated '+key+' workroom');
+    const active=(await ctx.api('/session')).account;
+    if(active.role!==expected.role||(expected.id&&active.id!==expected.id)||
+     (expected.department&&active.department!==expected.department))throw Error('Review identity changed before handoff');
+    ctx.accountId=active.id;
     return;
    }catch(error){
     last=String(error?.message||error).slice(0,200);
@@ -127,8 +135,12 @@ export function createTourContext(roles,control) {
  };
  ctx.tab=async(key)=>{
   await ctx.click('.sidebar button[data-tab="'+key+'"]');
-  await ctx.wait(()=>document.querySelector('.sidebar button.active[data-tab="'+key+'"]')&&
-   document.querySelector('#workbody')&&!document.querySelector('#workbody .boot'));
+  await ctx.wait(()=>{
+   const work=document.querySelector('#workbody');
+   if(work?.dataset.loadFailed==='true')throw Error('Workspace load failed: '+(work.querySelector('.notice.error')?.textContent||'unknown error').slice(0,160));
+   return document.querySelector('.sidebar button.active[data-tab="'+key+'"]')&&
+    work?.dataset.loadedTab===key&&work.dataset.loadedAccount===ctx.accountId;
+  },20000,'loaded '+key+' for current authenticated identity');
  };
  ctx.record=async(id,action)=>{
   const resolve=()=>{
@@ -165,15 +177,19 @@ export function createTourContext(roles,control) {
   },'private deliverable '+name);
  };
  ctx.fileVisible=async()=>{
+  const p=(await ctx.api('/academic/commissions/'+encodeURIComponent(ctx.commissionId))).commission;
   const d=await ctx.api('/academic/commissions/'+encodeURIComponent(ctx.commissionId)+'/files');
-  if(!d.files?.length)throw Error('No approved academic file visible to Student');
-  const latest=d.files[d.files.length-1];
+  const latest=d.files?.find(f=>f.id===p.releasedFileId);
+  if(!latest||!latest.sha256)throw Error('The exact approved academic file is not visible to Student');
+  if(ctx.releasedFiles.includes(latest.id))throw Error('Revision did not release a distinct approved document');
   await control.gate();const r=await fetch('/api/academic/files/'+encodeURIComponent(latest.id),{
    credentials:'same-origin',cache:'no-store'});
   if(!r.ok)throw Error('Student cannot actually download the approved private document');
   const bytes=await r.arrayBuffer();
-  if(bytes.byteLength<30)throw Error('Private approved document download is empty');
-  return d.files.length;
+  const sha=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))).map(n=>n.toString(16).padStart(2,'0')).join('');
+  if(bytes.byteLength<30||sha!==latest.sha256||bytes.byteLength!==latest.byteLength)throw Error('Approved document bytes do not match persisted metadata');
+  ctx.releasedFiles.push(latest.id);
+  return latest.id;
  };
  ctx.date=days=>new Date(Date.now()+days*86400000).toISOString().slice(0,10);
  return ctx;

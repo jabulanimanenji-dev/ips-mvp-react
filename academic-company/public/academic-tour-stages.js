@@ -59,13 +59,22 @@ export function createTourStages(c) {
   await c.submit('assignment-offer',{
    specialistId:'SPC-DEMO-2026',feePLN:'95',
    terms:'Permitted research editing with original author retained, deadline and one correction cycle. No payments processed in evaluation.'});
-  await c.case('awaiting_specialist_acceptance');
+  const offered=await c.case('awaiting_specialist_acceptance');
+  if(offered.assignmentOffer?.specialistId!=='SPC-DEMO-2026'||offered.assignmentOffer?.version!==offered.assignmentVersion)
+   throw Error('Root issued an offer to an unexpected Specialist or version');
+  c.offerVersion=offered.assignmentVersion;
  }),
  stage('Specialist voluntarily accepts the actual scope and fee','Specialist',async()=>{
-  await c.go('specialist');await c.tab('commissions');
+  await c.go('specialist');
+  if(c.accountId!=='SPC-DEMO-2026')throw Error('Wrong Specialist session');
+  const list=await c.api('/academic/assignment-offers');
+  const visible=list.offers.find(x=>x.id===c.commissionId);
+  if(!visible||visible.offerVersion!==c.offerVersion)throw Error('Exact persisted offer absent from Specialist API; no acceptance attempted');
+  await c.tab('commissions');
   await c.submitForm(()=>[...document.querySelectorAll('form[data-form="assignment-decision"]')]
-   .find(x=>x.querySelector('[name="commissionId"]')?.value===c.commissionId),
-   {decision:'accept'},undefined,'exact Specialist assignment '+c.commissionId);
+   .find(x=>x.querySelector('[name="commissionId"]')?.value===c.commissionId&&
+    Number(x.querySelector('[name="offerVersion"]')?.value)===c.offerVersion),
+   {decision:'accept'},undefined,'exact Specialist assignment '+c.commissionId+' version '+c.offerVersion);
   const p=await c.case('specialist_assigned');
   if(p.specialistId!=='SPC-DEMO-2026')throw Error('Wrong specialist was assigned');
  }),

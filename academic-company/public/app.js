@@ -970,8 +970,14 @@ async function loadTab(activeEpoch){
   }
  }
  const current=root.querySelector('#workbody');
- if(activeEpoch===workEpoch&&current){current.innerHTML=html;filterWorklist();}
- }catch(err){const current=root.querySelector('#workbody');if(activeEpoch===workEpoch&&current)current.innerHTML='<div class="notice error" role="alert">'+e(err.message)+'</div>'}
+ if(activeEpoch===workEpoch&&current===target){
+   current.innerHTML=html;filterWorklist();
+   current.dataset.loadedAccount=a.id;current.dataset.loadedTab=tab;
+  }
+ }catch(err){const current=root.querySelector('#workbody');if(activeEpoch===workEpoch&&current===target){
+  current.innerHTML='<div class="notice error" role="alert">'+e(err.message)+'</div>';
+  current.dataset.loadFailed='true';
+ }}
 }
 function directCompose(id,people){
  const p=people.find(x=>x.id===id);if(!p)return '';

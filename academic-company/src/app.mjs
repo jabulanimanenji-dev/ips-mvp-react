@@ -435,7 +435,7 @@ const fictionalReviewEntry=isPublicFictionalReview(env,config)||localTourTest;
 app.get('/api/review/roles',(_req,res)=>{
  if(!fictionalReviewEntry)return res.status(404).json({error:'Review-only entry is unavailable.'});
  res.json({available:true,fictionalOnly:true,paymentsDisabled:true,
-  roles:DEMO_ROLES.map(({role,key,label,department})=>({role,key:key||role,label,department:department||null}))});
+  roles:DEMO_ROLES.map(({role,key,label,department,id})=>({role,key:key||role,label,department:department||null,id}))});
 });
 app.post('/api/review/enter',wrap(async(req,res)=>{
  if(!fictionalReviewEntry)return res.status(404).json({error:'Review-only entry is unavailable.'});

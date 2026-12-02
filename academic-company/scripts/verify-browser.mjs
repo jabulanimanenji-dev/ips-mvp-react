@@ -1103,6 +1103,17 @@ try{
   });
   assert.equal(exit,0,'Fictional 17-role test seeding failed: '+seedLog);
   const tour=await pageOpen(false);
+  const tourTraffic=[];
+  tour.on('response',async response=>{
+   const url=new URL(response.url());if(url.origin!==origin)return;
+   if(!/^\/api\/(?:session|review\/enter|academic\/assignment-offers|academic\/commissions(?:\/[^/]+\/(?:assignment-offer|assignment-decision|quality))?)$/.test(url.pathname))return;
+   const body=await response.json().catch(()=>({}));
+   tourTraffic.push({path:url.pathname,method:response.request().method(),status:response.status(),
+    actor:body.account?{id:body.account.id,role:body.account.role}:undefined,
+    offers:Array.isArray(body.offers)?body.offers.map(o=>({id:o.id,version:o.offerVersion})):undefined,
+    offered:body.offered,offerVersion:body.offerVersion});
+   if(tourTraffic.length>60)tourTraffic.shift();
+  });
   await tour.goto(origin+'/',{waitUntil:'domcontentloaded'});
   await tour.locator('#ips-company-tour').waitFor({state:'attached',timeout:15000});
   assert.match(await tour.locator('#ips-tour-state').textContent(),/IDLE/);
@@ -1126,7 +1137,7 @@ try{
   await tour.waitForFunction(()=>document.querySelector('#ips-tour-state')?.textContent==='STOPPED');
   assert.equal(await tour.locator('#ips-tour-history .pass').count(),0);
   assert.equal(await tour.locator('#ips-tour-history .blocked').count(),1);
-  assert.equal(await mongo.db.collection('academic_quotations').countDocuments({subject:{$regex:/^\\[IPS-TOUR\\] /}}),0,'Stopped tour must not create an enquiry');
+  assert.equal(await mongo.db.collection('academic_quotations').countDocuments({subject:{$regex:/^\[IPS-TOUR\] /}}),0,'Stopped tour must not create an enquiry');
   await tour.locator('[data-tour-control="restart"]').click();
   await tour.waitForFunction(()=>{
    const value=document.querySelector('#ips-tour-state')?.textContent||'';
@@ -1137,6 +1148,15 @@ try{
    '46-manual-start-one-connected-academic-company-journey':
    '46-failed-connected-academic-company-journey');
   const label=await tour.locator('#ips-tour-chapter').innerText();
+  if(result!=='COMPLETE'){
+   const cases=await mongo.db.collection('academic_commissions').find({subject:{$regex:/^\[IPS-TOUR\] /}},{projection:{_id:0,id:1,status:1,assignmentVersion:1,specialistId:1,'assignmentOffer.specialistId':1,'assignmentOffer.version':1,assignmentHistory:1,qaOwnerId:1,releasedFileId:1}}).toArray();
+   const demo=await mongo.db.collection('academic_accounts').findOne({id:'SPC-DEMO-2026'},{projection:{_id:0,id:1,status:1,verified:1,approved:1,expertise:1,availabilityStatus:1,maxConcurrentCases:1,activeAssignments:1}});
+   const browserState=await tour.evaluate(()=>({activeTab:document.querySelector('.sidebar button.active')?.dataset.tab,
+    loadedAccount:document.querySelector('#workbody')?.dataset.loadedAccount,loadedTab:document.querySelector('#workbody')?.dataset.loadedTab,
+    loadFailed:document.querySelector('#workbody')?.dataset.loadFailed,offerForms:[...document.querySelectorAll('form[data-form="assignment-decision"]')].map(f=>({id:f.querySelector('[name="commissionId"]')?.value,version:f.querySelector('[name="offerVersion"]')?.value})),
+    error:(document.querySelector('#workbody .notice.error')?.textContent||'').slice(0,180)}));
+   console.error('IPS_CONNECTED_TOUR_DIAGNOSTICS',JSON.stringify({cases,demo,browserState,tourTraffic}));
+  }
   assert.equal(result,'COMPLETE','Actual in-product company tour failed: '+result+' / '+label);
   assert.equal(await tour.locator('#ips-tour-history .pass').count(),15);
   assert.equal(await tour.locator('#ips-tour-history .fail').count(),0);
