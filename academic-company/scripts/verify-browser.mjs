@@ -14,13 +14,14 @@ const browserChannel=process.env.IPS_BROWSER_CHANNEL||'chrome';
 if(!['chrome','msedge'].includes(browserChannel))
  throw Error('IPS browser qualification must use installed Chrome or Microsoft Edge');
 const browserLabel=browserChannel==='msedge'?'EDGE':'CHROME';
+const tourEnabled=process.env.IPS_ACADEMIC_VIDEO_PROOF==='true'||process.env.IPS_ACADEMIC_LOCAL_TOUR_TEST==='true';
 const vars={...process.env,NODE_ENV:'test',IPS_ACADEMIC_MODE:'evaluation',
  MONGODB_URI:'mongodb://127.0.0.1:27017/ips_academic_sandbox',
  PORT:'18122',PUBLIC_APP_URL:origin,
  ROOT_EMAIL:'nyoro.ips-academic-test@example.org',ROOT_PASSWORD:'AcademicRootTest2026!',
  SESSION_SECRET:'Academic-test-only-HMAC-secret-of-sufficient-length-2026-abcdefghijklmnopqrstuvwxyz',
  RESEND_API_KEY:'',FROM_EMAIL:'',IPS_ACADEMIC_TEST_SETTLEMENT:'false',
- IPS_ACADEMIC_LOCAL_TOUR_TEST:process.env.IPS_ACADEMIC_VIDEO_PROOF==='true'?'true':'false'};
+ IPS_ACADEMIC_LOCAL_TOUR_TEST:tourEnabled?'true':'false',RENDER_GIT_COMMIT:process.env.GITHUB_SHA||''};
 const proc=spawn(process.execPath,['src/app.mjs'],{env:vars,stdio:['ignore','pipe','pipe']});
 let mongo,browser,log='',count=0;
 const proofEnabled=process.env.IPS_ACADEMIC_VIDEO_PROOF==='true';
@@ -84,10 +85,11 @@ try{
  const [student,specialist,manager,staff]=await Promise.all([
   a.findOne({role:'student',username:{$regex:'^PrivateScholar'}}),
   a.findOne({role:'specialist',name:'Evaluation Academic Nursing Editor'}),
-  a.findOne({role:'manager',department:'client_relations'}),
-  a.findOne({role:'staff',department:'client_relations'})
+  a.findOne({role:'manager',department:'client_relations',name:'Academic Client Relations Manager',email:{$regex:'^clientrelations-manager-'},status:'active',verified:true}),
+  a.findOne({role:'staff',department:'client_relations',name:'Academic Client Relations Associate',email:{$regex:'^clientrelations-staff-'},status:'active',verified:true})
  ]);
  for(const identity of [student,specialist,manager,staff])assert.ok(identity?.email,'Missing lifecycle identity before Chrome journey');
+ assert.equal(staff.managerId,manager.id,'Expected the original linked Client Relations lifecycle identities');
  for(const [identity,role] of [[student,'Student / Researcher'],[specialist,'Specialist'],[manager,'Client Relations Manager'],[staff,'Client Relations Staff']])
   rolesByEmail.set(identity.email,role);
  browser=await chromium.launch({channel:browserChannel,headless:true,args:['--no-sandbox']});
@@ -1067,7 +1069,7 @@ try{
  // A SINGLE manually started, uninterrupted Edge browser visits actual workspaces
  // and follows ONE quotation through fictional commissioning, Specialist, QA,
  // revision and closure. Existing individual tests do not substitute for this.
- if(proofEnabled)await pass('Manual-start IPS academic company: 15 connected real-browser handoffs, one case, two private files, independent QA and closure',async()=>{
+ if(tourEnabled)await pass('Manual-start IPS academic company: 15 connected real-browser handoffs, one case, two private files, independent QA and closure',async()=>{
   const seeding={...vars,
    IPS_REVIEW_STUDENT_PASSWORD:'IsolatedTourStudent2026!',
    IPS_REVIEW_SPECIALIST_PASSWORD:'IsolatedTourSpecialist2026!',
@@ -1090,7 +1092,24 @@ try{
    subject:{$regex:/^\[IPS-TOUR\] /}});
   assert.equal(rowsBefore,0,'A tour cannot start before the owner clicks Start');
   await tour.locator('.topnav button[data-action="tour-toggle"]').click();
-  await tour.locator('#ips-company-tour [data-tour-control="start"]').click();
+  let release;const held=new Promise(resolve=>{release=resolve});
+  await tour.route('**/api/review/enter',async route=>{
+   try{const response=await route.fetch();await held;await route.fulfill({response})}catch(err){await route.abort().catch(()=>{});throw err}
+  },{times:1});
+  const entered=tour.waitForRequest(req=>req.url().endsWith('/api/review/enter')&&req.method()==='POST');
+  try{
+   await tour.locator('#ips-company-tour [data-tour-control="start"]').click();await entered;
+   await tour.waitForFunction(()=>document.getElementById('app')?.dataset.ipsBusy==='true');
+   await tour.locator('[data-tour-control="pause"]').click();assert.match(await tour.locator('#ips-tour-state').innerText(),/^PAUSED/);
+   await tour.locator('[data-tour-control="resume"]').click();assert.match(await tour.locator('#ips-tour-state').innerText(),/^RUNNING/);
+   await tour.locator('[data-tour-control="pause"]').click();await tour.locator('[data-tour-control="stop"]').click();
+   assert.match(await tour.locator('#ips-tour-state').innerText(),/^STOPPING/);assert.equal(await tour.locator('[data-tour-control="restart"]').isEnabled(),false);
+  }finally{release()}
+  await tour.waitForFunction(()=>document.querySelector('#ips-tour-state')?.textContent==='STOPPED');
+  assert.equal(await tour.locator('#ips-tour-history .pass').count(),0);
+  assert.equal(await tour.locator('#ips-tour-history .blocked').count(),1);
+  assert.equal(await mongo.db.collection('academic_quotations').countDocuments({subject:{$regex:/^\\[IPS-TOUR\\] /}}),0,'Stopped tour must not create an enquiry');
+  await tour.locator('[data-tour-control="restart"]').click();
   await tour.waitForFunction(()=>{
    const value=document.querySelector('#ips-tour-state')?.textContent||'';
    return value.startsWith('COMPLETE')||value.startsWith('FAILED')||value.startsWith('STOPPED');

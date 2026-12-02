@@ -4,6 +4,8 @@ const root=document.getElementById('app');
 let workEpoch=0;
 const state={account:null,catalogue:null,page:'home',category:'all',registerRole:'student',service:'',tab:'overview',opened:'',
  message:'',error:'',busy:false,workPage:0,backStack:[],isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestOfferLink:null,guestOffer:null,guestOfferError:'',contactPage:1,contactKind:'general'};
+const setBusy=value=>{state.busy=value;root.dataset.ipsBusy=String(value)};
+setBusy(false);
 // Every screen has a Back control. Native browser Back restores the same in-app context.
 const snap=()=>({page:state.page,tab:state.tab,opened:state.opened,
  service:state.service,category:state.category,rootLens:state.rootLens});
@@ -56,7 +58,7 @@ const headerLinks=()=>(
   buttonRoute('Join our specialist network','specialist'),
   buttonRoute('Login','login','primary')].join('')
 );
-const tourHeaderLink=()=>state.isEvaluation?b('Company tour','tour-toggle'):'';
+const tourHeaderLink=()=>state.reviewEntryEnabled?b('Company tour','tour-toggle'):'';
 const header=()=>'<div class="masthead"><header class="top">'+brand()+
  '<nav aria-label="Primary navigation" class="topnav">'+tourHeaderLink()+headerLinks()+'</nav>'+
  '<details class="mobile-nav"><summary aria-label="Open navigation menu">Menu</summary>'+
@@ -1875,11 +1877,11 @@ async function submit(name,formNode){
 }
 document.addEventListener('submit',async ev=>{
  const formNode=ev.target.closest('form[data-form]');if(!formNode)return;ev.preventDefault();
- if(state.busy)return;state.busy=true;state.error='';state.message='';
+ if(state.busy)return;setBusy(true);state.error='';state.message='';
  const btn=formNode.querySelector('button[type=submit]');if(btn)btn.disabled=true;
  try{state.message=await submit(formNode.dataset.form,formNode)}
  catch(ex){state.error=ex.message}
- finally{state.busy=false}
+ finally{setBusy(false)}
  // Do not discard an academic brief or its retry identity on a failed submission.
  if(state.error&&['guest-quote','student-quote'].includes(formNode.dataset.form)&&formNode.isConnected){
   if(btn)btn.disabled=false;
@@ -1930,12 +1932,13 @@ document.addEventListener('click',async ev=>{
  if(!action||state.busy)return;const act=action.dataset.action,id=action.dataset.id;
  if(act==='linked-engagement'){remember();state.linkedCommission=id;state.page='quote';state.opened='';state.message='';state.error='';render();return}
  if(act==='tour-fictional-commission'){
+   if(state.busy)return;setBusy(true);
    try{
     const result=await api('/review/tour/fictional-commission',{
      method:'POST',body:{commissionId:id}});
     if(!result.fictionalOnly||result.realPayment!==false)throw Error('Fictional-only commissioning not confirmed.');
     state.message='FICTIONAL TEST ONLY: the payment integration was NOT used; the recorded academic case is ready for Specialist assignment.';
-   }catch(err){state.error=err.message}
+   }catch(err){state.error=err.message}finally{setBusy(false)}
    render();return;
   }
  if(act==='tour-toggle'){
@@ -1949,7 +1952,7 @@ document.addEventListener('click',async ev=>{
   state.message='';state.error='';render();return;
  }
  if(act==='review-enter'){
-  state.busy=true;
+  setBusy(true);
   const selectedButton=action;
   selectedButton.disabled=true;
   selectedButton.setAttribute('aria-busy','true');
@@ -1967,7 +1970,7 @@ document.addEventListener('click',async ev=>{
    state.page=state.rootEntry?'root-login':'home';
    state.reviewSwitchOpen=true;state.error=err.message;
   }finally{
-   state.busy=false;
+   setBusy(false);
    selectedButton.disabled=false;
    selectedButton.removeAttribute('aria-busy');
   }
@@ -2080,7 +2083,7 @@ if(act==='service'){remember();state.service=id;state.page='service';serviceDeta
     textarea('Quotation terms, limits and revisions','terms','Explain scope, revision terms and conditions')+
     field('Offer valid until','expires','date','',false),'Issue written academic quotation',' data-id="'+e(id)+'"');
   anchor.insertAdjacentHTML('afterend','<div class="panel mt">'+markup+'</div>');return}
- state.busy=true;
+ setBusy(true);
  try{
   if(act==='logout'){await api('/auth/logout',{method:'POST'});state.backStack=[];state.account=null;state.rootLens=null;state.page=state.rootEntry?'root-login':'home';state.opened='';state.tab='overview';}
   else if(['root-takeover','root-takeover-assigned','root-takeover-offer'].includes(act)){
@@ -2119,13 +2122,13 @@ if(act==='service'){remember();state.service=id;state.page='service';serviceDeta
    state.opened='PERSON:'+id;
    state.message='';
   }
-  else if(['person-recover','person-suspend','person-reactivate'].includes(act)){
+  else if(['person-reinvite','person-recover','person-suspend','person-reactivate'].includes(act)){
    if(act==='person-suspend'&&!window.confirm(
      'Suspend this account? The person will lose access until an authorized employee reactivates it.'))return;
    if(act==='person-reactivate'&&!window.confirm(
      'Reactivate access for this previously suspended account?'))return;
    if(act==='person-reinvite'){const r=await api('/administration/people/'+encodeURIComponent(id)+'/resend-invitation',{method:'POST'});state.message=r.invitationDispatched?'IPS issued a replacement invitation.':'Replacement invitation recorded for delivery.'}
-   if(act==='person-recover'){const r=await api('/administration/people/'+encodeURIComponent(id)+'/send-recovery',{method:'POST'});state.message=r.message}
+   else if(act==='person-recover'){const r=await api('/administration/people/'+encodeURIComponent(id)+'/send-recovery',{method:'POST'});state.message=r.message}
    else{const decision=act==='person-reactivate'?'reactivate':'suspend';await api('/administration/people/'+encodeURIComponent(id)+'/decision',{method:'POST',body:{decision}});state.message='Governed account decision recorded.'}
   }
   else if(act==='support-claim'){await api('/support/'+encodeURIComponent(id)+'/claim',{method:'POST'});state.message='You are now responsible for this support request.'}
@@ -2139,7 +2142,7 @@ if(act==='service'){remember();state.service=id;state.page='service';serviceDeta
   else if(act==='delivery-retry'){await api('/operations/delivery/'+encodeURIComponent(id)+'/retry',{method:'POST',operator:true});state.message='Failed notification queued for an automatic retry.'}
   else throw Error('This academic action needs an assigned workflow.');
  }catch(ex){state.error=ex.message}
- finally{state.busy=false}
+ finally{setBusy(false)}
  render();
 });
 // Email links can be opened in an already-running IPS tab. A hash-only URL

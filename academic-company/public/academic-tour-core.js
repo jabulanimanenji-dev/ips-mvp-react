@@ -6,17 +6,17 @@ export function createTourContext(roles,control) {
  const roleMap=new Map(roles.map(x=>[x.key||x.role,x]));
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  ctx.wait=async(fn,ms=20000,expected='company action')=>{
-  const limit=Date.now()+ms;let err;
-  while(Date.now()<limit){
-   await control.gate();
-   try{const item=await fn();if(item)return item}catch(e){err=e}
-   await sleep(220);
+  let remaining=ms,err;
+  while(remaining>0){
+   await control.gate();const started=Date.now();
+   try{const item=await fn();if(item){await control.gate();return item}}catch(e){if(String(e?.message).includes('TOUR_STOPPED_BY_USER'))throw e;err=e}
+   await sleep(220);remaining-=Math.max(1,Date.now()-started);
   }
   throw Error('Timed out waiting for real IPS result: '+expected+
    (err?': '+String(err.message||err).slice(0,100):''));
  };
  ctx.api=async(path,body)=>{
-  const res=await fetch('/api'+path,{method:body===undefined?'GET':'POST',
+  await control.gate();const res=await fetch('/api'+path,{method:body===undefined?'GET':'POST',
    credentials:'same-origin',cache:'no-store',
    headers:body===undefined?{}:{'Content-Type':'application/json'},
    body:body===undefined?undefined:JSON.stringify(body)});
@@ -24,6 +24,8 @@ export function createTourContext(roles,control) {
   if(!res.ok)throw Error(data.error||'IPS returned '+res.status);
   return data;
  };
+ ctx.beforeAction=async()=>{await ctx.wait(()=>document.getElementById('app')?.dataset.ipsBusy!=='true',30000,'previous application action to settle');await control.gate()};
+ ctx.clickNode=async(node)=>{await ctx.beforeAction();if(!node?.isConnected||node.disabled)throw Error('Tour control became unavailable before click');node.click()};
  ctx.click=async(selector)=>{
   // Real IPS is asynchronous. Requery after scrolling: a page render can
   // detach the original button before .click(), especially over cloud latency.
@@ -34,7 +36,7 @@ export function createTourContext(roles,control) {
    const fresh=document.querySelector(selector);
    return fresh?.isConnected&&!fresh.disabled?fresh:false;
   },8000);
-  live.click();return live;
+  await ctx.clickNode(live);return live;
  };
  ctx.set=(f,name,value)=>{
   const node=f.querySelector('[name="'+name+'"]');
@@ -44,11 +46,16 @@ export function createTourContext(roles,control) {
   node.dispatchEvent(new Event('input',{bubbles:true}));
   node.dispatchEvent(new Event('change',{bubbles:true}));
  };
+ ctx.submitForm=async(f,values={})=>{
+  await ctx.beforeAction();if(!f?.isConnected)throw Error('Tour form unavailable');
+  for(const [name,value] of Object.entries(values))ctx.set(f,name,value);
+  await sleep(500);await ctx.beforeAction();
+  if(!f.isConnected||f.querySelector('button[type=submit]')?.disabled)throw Error('Tour form changed before submission');
+  f.requestSubmit();
+ };
  ctx.submit=async(kind,values={})=>{
   const f=await ctx.wait(()=>document.querySelector('form[data-form="'+kind+'"]'));
-  for(const [name,value] of Object.entries(values))ctx.set(f,name,value);
-  await sleep(500);
-  f.requestSubmit();
+  await ctx.submitForm(f,values);
  };
  ctx.go=async(key)=>{
   const expected=roleMap.get(key);
@@ -64,7 +71,7 @@ export function createTourContext(roles,control) {
     if(choice)return choice;
     const sw=document.querySelector('button[data-action="review-switch"]');
     if(!sw||sw.disabled)return false;
-    sw.click();
+    await ctx.clickNode(sw);
     await sleep(150);
     return document.querySelector(target);
    },18000,'visible '+key+' review chooser');
@@ -112,7 +119,7 @@ export function createTourContext(roles,control) {
     &&x.querySelector('button[data-action="'+action+'"]'));
    return row?.querySelector('button[data-action="'+action+'"]');
   });
-  button.scrollIntoView({block:'center'});await sleep(330);button.click();
+  button.scrollIntoView({block:'center'});await sleep(330);await ctx.clickNode(button);
  };
  ctx.openQuote=async()=>{
   await ctx.tab('quotes');await ctx.record(ctx.quoteId,'quote-detail');
@@ -132,19 +139,20 @@ export function createTourContext(roles,control) {
  },30000,'commission '+ctx.commissionId+' reaches '+status);
  ctx.attach=async(name,text)=>{
   const f=await ctx.wait(()=>document.querySelector('form[data-form="case-upload"]'));
+  await ctx.beforeAction();if(!f.isConnected)throw Error('Tour upload form unavailable');
   ctx.set(f,'purpose','deliverable');
   const input=f.querySelector('input[name="upload"]');
   const transfer=new DataTransfer();
   transfer.items.add(new File([text],name,{type:'text/plain'}));
   input.files=transfer.files;
   input.dispatchEvent(new Event('change',{bubbles:true}));
-  await sleep(550);f.requestSubmit();
+  await sleep(550);await ctx.submitForm(f);
  };
  ctx.fileVisible=async()=>{
   const d=await ctx.api('/academic/commissions/'+encodeURIComponent(ctx.commissionId)+'/files');
   if(!d.files?.length)throw Error('No approved academic file visible to Student');
   const latest=d.files[d.files.length-1];
-  const r=await fetch('/api/academic/files/'+encodeURIComponent(latest.id),{
+  await control.gate();const r=await fetch('/api/academic/files/'+encodeURIComponent(latest.id),{
    credentials:'same-origin',cache:'no-store'});
   if(!r.ok)throw Error('Student cannot actually download the approved private document');
   const bytes=await r.arrayBuffer();

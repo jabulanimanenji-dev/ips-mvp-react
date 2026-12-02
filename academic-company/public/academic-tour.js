@@ -13,6 +13,7 @@ import {createTourStages} from './academic-tour-stages.js';
   if(!a.ok||!b.ok)return;
   gateData=await a.json();
   const health=await b.json();
+  gateData.sourceCommit=health.sourceCommit||null;
   if(!gateData.fictionalOnly||health.environment!=='ISOLATED_ACADEMIC_REVIEW'||
     health.payments!=='integration-pending')return;
  }catch{return}
@@ -35,12 +36,14 @@ import {createTourStages} from './academic-tour-stages.js';
  document.body.append(dock);
  const el=id=>dock.querySelector('#'+id);
  const button=act=>dock.querySelector('button[data-tour-control="'+act+'"]');
+ let activeRun=false;
  let mode='IDLE',stopped=false,paused=false,oneStep=false,accelerate=false;
  let current=-1,view=-1,results=[],ctx=null,stages=[],runId='',failure='';
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
  const control={gate:async()=>{
   if(stopped)throw Error('TOUR_STOPPED_BY_USER');
   while(paused){if(stopped)throw Error('TOUR_STOPPED_BY_USER');await sleep(140)}
+  if(stopped)throw Error('TOUR_STOPPED_BY_USER');
  }};
  const render=()=>{
   el('ips-tour-state').textContent=mode+(failure?' · '+failure:'');
@@ -57,7 +60,7 @@ import {createTourStages} from './academic-tour-stages.js';
   const enabled={
    start:mode==='IDLE',pause:mode==='RUNNING',resume:mode==='PAUSED',
    stop:mode==='RUNNING'||mode==='PAUSED',
-   restart:mode!=='RUNNING'&&mode!=='PAUSED',
+   restart:!activeRun&&['COMPLETE','FAILED','STOPPED'].includes(mode),
    previous:view>0,next:mode==='PAUSED'||view<results.length-1,
    export:results.length>0
   };
@@ -71,6 +74,8 @@ import {createTourStages} from './academic-tour-stages.js';
   }
  };
  const start=async()=>{
+  if(activeRun)return;activeRun=true;
+  try{
   mode='RUNNING';stopped=false;paused=false;oneStep=false;accelerate=false;
   results=[];failure='';current=-1;view=-1;
   runId='IPS-ACADEMIC-TOUR-'+Date.now().toString(36).toUpperCase();
@@ -80,7 +85,7 @@ import {createTourStages} from './academic-tour-stages.js';
    try{
     await control.gate();current=i;view=-1;render();
     const started=Date.now();
-    await stages[i].run();
+    await stages[i].run();await control.gate();
     results.push({step:i+1,label:stages[i].label,actor:stages[i].actor,status:'PASS',
      at:new Date().toISOString(),durationMs:Date.now()-started,
      quoteId:ctx.quoteId||null,commissionId:ctx.commissionId||null});
@@ -89,7 +94,8 @@ import {createTourStages} from './academic-tour-stages.js';
     await hold();
    }catch(error){
     if(stopped||String(error?.message).includes('TOUR_STOPPED_BY_USER')){
-     mode='STOPPED';render();return;
+     if(!results.some(r=>r.step===i+1))results.push({step:i+1,label:stages[i].label,actor:stages[i].actor,status:'BLOCKED',reason:'Stopped before confirmation',at:new Date().toISOString()});
+     mode='STOPPING';render();return;
     }
     failure=String(error?.message||error).slice(0,320);
     results.push({step:i+1,label:stages[i].label,actor:stages[i].actor,status:'FAIL',
@@ -98,16 +104,20 @@ import {createTourStages} from './academic-tour-stages.js';
    }
   }
   mode='COMPLETE';render();
+  }finally{
+   while(document.getElementById('app')?.dataset.ipsBusy==='true')await sleep(140);
+   if(stopped)mode='STOPPED';activeRun=false;render();
+  }
  };
  const exportResults=()=>{
   const evidence={product:'IPS Academic Services',runId,manualStart:true,
-   environment:'ISOLATED_ACADEMIC_REVIEW',realApplicationForms:true,
+   environment:'ISOLATED_ACADEMIC_REVIEW',sourceCommit:gateData.sourceCommit||null,realApplicationForms:true,
    authenticatedRoleHandoffs:true,actualPaymentsVerified:false,
    fictionalCommissioningOnly:true,realResendVerified:false,
    realTelegramVerified:false,entire409ScenarioRegisterAccepted:false,
    status:mode,quoteId:ctx?.quoteId||null,commissionId:ctx?.commissionId||null,
    passed:results.filter(x=>x.status==='PASS').length,totalStages:stages.length,
-   results,generatedAt:new Date().toISOString()};
+   results:[...results,...stages.slice(results.length).map((s,i)=>({step:results.length+i+1,label:s.label,actor:s.actor,status:'NOT TESTED'}))],generatedAt:new Date().toISOString()};
   const url=URL.createObjectURL(new Blob([JSON.stringify(evidence,null,2)],{type:'application/json'}));
   const link=document.createElement('a');link.href=url;
   link.download=runId+'-evidence.json';link.click();
@@ -129,9 +139,9 @@ import {createTourStages} from './academic-tour-stages.js';
   if(act==='pause'&&mode==='RUNNING'){paused=true;mode='PAUSED';render();return}
   if(act==='resume'&&mode==='PAUSED'){paused=false;mode='RUNNING';render();return}
   if(act==='stop'&&(mode==='RUNNING'||mode==='PAUSED')){
-   stopped=true;paused=false;mode='STOPPED';render();return;
+   stopped=true;paused=false;mode='STOPPING';render();return;
   }
-  if(act==='restart'&&mode!=='RUNNING'&&mode!=='PAUSED'){void start();return}
+  if(act==='restart'&&!activeRun&&['COMPLETE','FAILED','STOPPED'].includes(mode)){void start();return}
   if(act==='previous'&&view>0){view--;render();return}
   if(act==='next'){
    if(view<results.length-1)view++;

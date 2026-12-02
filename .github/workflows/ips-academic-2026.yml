@@ -110,6 +110,8 @@ jobs:
       - name: Install real Chrome automation library
         run: npm install --no-save --ignore-scripts playwright@1.56.1
       - name: Verify real academic website and role-specific Chrome journeys
+        env:
+          IPS_ACADEMIC_LOCAL_TOUR_TEST: 'true'
         run: node scripts/verify-browser.mjs
       - name: Preserve academic website and workspace visual evidence
         if: always()
