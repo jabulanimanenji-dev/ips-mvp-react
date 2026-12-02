@@ -140,21 +140,31 @@ export function registerOperationsRoutes(ctx){
   if(req.actor.role!=='root'&&req.actor.department!=='academic_delivery')
    return res.status(403).json({error:'Academic Delivery authority is required.'});
   const service=String(req.query.service||'');
-  const rows=await db.accounts.find({role:'specialist',verified:true,approved:true,
-   status:'active',availabilityStatus:{$in:['available','limited']},
-   specialistAgreementVersion:SPECIALIST_AGREEMENT_VERSION,
-   ...(service?{expertise:service}:{})}).sort({name:1}).limit(100).toArray();
-  const eligible=await Promise.all(rows.map(async a=>{
-   const active=await db.projects.countDocuments({specialistId:a.id,
-    status:{$nin:['completed','cancelled','closed']}});
-   const occupied=Math.max(active,a.activeAssignments||0);
-   const capacity=a.maxConcurrentCases||0;
-   return capacity>occupied?{id:a.id,name:a.name,expertise:a.expertise||[],
-    availabilityStatus:a.availabilityStatus,maxConcurrentCases:capacity,
-    activeAssignments:occupied,availableSlots:capacity-occupied,
-    turnaroundDays:a.turnaroundDays||0}:null;
-  }));
-  res.json({specialists:eligible.filter(Boolean)});
+  // Filter occupied capacity before the bounded result. A directory of
+  // already-full Specialists must not conceal later eligible candidates.
+  // The actual active-case count and the reservation-aware account counter
+  // are both respected; the atomic offer acceptance remains authoritative.
+  const specialists=await db.accounts.aggregate([
+   {$match:{role:'specialist',verified:true,approved:true,status:'active',
+    availabilityStatus:{$in:['available','limited']},
+    specialistAgreementVersion:SPECIALIST_AGREEMENT_VERSION,
+    maxConcurrentCases:{$type:'number',$gt:0,$lte:Number.MAX_SAFE_INTEGER},
+    ...(service?{expertise:service}:{})}},
+   {$match:{$expr:{$eq:['$maxConcurrentCases',{$trunc:'$maxConcurrentCases'}]}}},
+   {$set:{reservedCount:{$ifNull:['$activeAssignments',0]}}},
+   {$match:{reservedCount:{$type:'number',$gte:0}}},
+   {$lookup:{from:'academic_commissions',localField:'id',foreignField:'specialistId',
+    pipeline:[{$match:{status:{$nin:['completed','cancelled','closed']}}},{$count:'count'}],
+    as:'activeCases'}},
+   {$set:{occupied:{$max:['$reservedCount',{$ifNull:[{$arrayElemAt:['$activeCases.count',0]},0]}]}}},
+   {$match:{$expr:{$gt:['$maxConcurrentCases','$occupied']}}},
+   {$sort:{name:1,id:1}},{$limit:100},
+   {$project:{_id:0,id:1,name:1,expertise:{$ifNull:['$expertise',[]]},availabilityStatus:1,
+    maxConcurrentCases:1,activeAssignments:'$occupied',
+    availableSlots:{$subtract:['$maxConcurrentCases','$occupied']},
+    turnaroundDays:{$ifNull:['$turnaroundDays',0]}}}
+  ]).toArray();
+  res.json({specialists});
  }));
  // Explicit department claim precedes private case access. Root remains an
  // override supervisor; staff never get blanket read access by department title.

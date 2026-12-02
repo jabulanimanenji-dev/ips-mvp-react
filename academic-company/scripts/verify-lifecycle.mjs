@@ -1351,9 +1351,33 @@ try{
  await assertCheck('Completing a case releases the reserved slot for another real commission',async()=>{
   const specialist=await db.collection('academic_accounts').findOne({email:specialistMail});
   assert.equal(specialist.activeAssignments,0);
-  const choices=await call('/operations/available-specialists?service=academic-editing',{cookie:rootCookie});
-  const free=choices.data.specialists.find(x=>x.id===specialist.id);
-  assert.equal(free.availableSlots,1);
+  const directoryToken=random(),at=new Date();
+  const full=Array.from({length:105},(_,i)=>({
+   id:'SPC-FULL-'+directoryToken+'-'+i,name:'000 Occupied fixture '+i,
+   email:'occupied-'+directoryToken+'-'+i+'@example.org',role:'specialist',
+   verified:true,approved:true,status:'active',availabilityStatus:'available',
+   specialistAgreementVersion:SPECIALIST_AGREEMENT.version,expertise:['academic-editing'],
+   maxConcurrentCases:1,activeAssignments:0,turnaroundDays:5
+  }));
+  const fullIds=full.map(x=>x.id);
+  const projects=full.map((x,i)=>({id:'IPS-A-FULL-'+directoryToken+'-'+i,
+   quoteId:'IPS-Q-FULL-'+directoryToken+'-'+i,studentId:'TEST-ONLY-DIRECTORY-FIXTURE',
+   specialistId:x.id,status:'specialist_assigned',serviceId:'academic-editing',
+   paymentStatus:'synthetic_test_only',createdAt:at,updatedAt:at,synthetic:true}));
+  try{
+   await db.collection('academic_accounts').insertMany(full);
+   await db.collection('academic_commissions').insertMany(projects);
+   const choices=await call('/operations/available-specialists?service=academic-editing',{cookie:rootCookie});
+   const free=choices.data.specialists.find(x=>x.id===specialist.id);
+   assert.ok(free,'105 earlier full Specialists must not starve an eligible candidate');
+   assert.equal(free.availableSlots,1);
+   assert.ok(!choices.data.specialists.some(x=>fullIds.includes(x.id)),
+    'Actual active work must exclude all full accounts even with stale lower account counters');
+   console.log('SCENARIO WITNESS A02: eligible candidate remains discoverable behind 105 occupied Specialists');
+  }finally{
+   await db.collection('academic_commissions').deleteMany({id:{$in:projects.map(x=>x.id)}});
+   await db.collection('academic_accounts').deleteMany({id:{$in:fullIds}});
+  }
   const assigned=await call('/academic/commissions/'+secondCommissionId+'/assign',
    withAuth(rootCookie,{specialistId:specialist.id}));
   assert.equal(assigned.data.commission.status,'specialist_assigned');
