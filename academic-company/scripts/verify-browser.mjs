@@ -253,6 +253,7 @@ try{
   await publicPage.locator('input[name=username]').fill('PrivateGuestVisual2026');
   await publicPage.locator('input[name=email]').fill(guestMail);
   await publicPage.locator('input[name=subject]').fill('Student-owned Research Methods');
+  await publicPage.locator('input[name=requiredTools]').fill('Microsoft Word, Zotero');
   await publicPage.locator('textarea[name=requirements]').fill(
    'Please review my independently authored methodology section for clarity and reference-format consistency.');
   await publicPage.locator('input[name=privacyConsent]').check();
@@ -283,6 +284,7 @@ try{
   assert.ok((await publicPage.locator('body').innerText()).includes(firstReference));
   assert.equal(await mongo.db.collection('academic_quotations').countDocuments({contactEmail:guestMail}),1);
   assert.deepEqual((await mongo.db.collection('academic_quotations').findOne({contactEmail:guestMail})).serviceIds,['academic-editing','references-formatting']);
+  assert.deepEqual((await mongo.db.collection('academic_quotations').findOne({contactEmail:guestMail})).requiredTools,['microsoft word','zotero']);
   assert.equal(await mongo.db.collection('academic_evaluation_mail').countDocuments({
    to:guestMail,subject:'Confirm your confidential IPS Academic Services quotation request'}),1);
   const verification=await mongo.db.collection('academic_evaluation_mail').findOne({
@@ -350,7 +352,8 @@ try{
   }
   await publicPage.getByText('Your reviewed written quotation').waitFor();
   assert.match(await publicPage.locator('body').innerText(),/Academic Editing & Proofreading \+ Referencing & Document Formatting/);
-  console.log('SCENARIO WITNESS Q06: browser selected combined scope survives guest verification, retry and written quotation');
+  await publicPage.getByText('microsoft word, zotero',{exact:false}).first().waitFor();
+  console.log('SCENARIO WITNESS Q06 Q10: browser selected combined scope and named software survive guest verification, retry and written quotation');
   assert.equal(await publicPage.locator('form[data-form=guest-offer-changes]').count(),1);
   assert.equal(await publicPage.locator('form[data-form=register]').count(),0);
   await screen(publicPage,'36-verified-guest-real-quotation-no-registration');

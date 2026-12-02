@@ -194,7 +194,7 @@ try{
  await assertCheck('Qualified Specialist verifies email and cannot work until approved',async()=>{
   specialistMail=emailFor('academic-specialist');
   await call('/auth/register',{method:'POST',body:{role:'specialist',email:specialistMail,password:'SpecialistAcademic2026!',confirmPassword:'SpecialistAcademic2026!',
-   fullName:'Evaluation Academic Nursing Editor',qualification:'MSc Nursing Research',experience:'Editorial and methodology consultation',
+   fullName:'Evaluation Academic Nursing Editor',qualification:'MSc Nursing Research',experience:'Editorial and methodology consultation',declaredTools:'Microsoft Word, Zotero',
    expertise:['academic-editing','thesis-dissertation'],privacyConsent:true,
    specialistAgreementVersion:SPECIALIST_AGREEMENT.version,
    specialistAgreementAccepted:true,specialistSignature:'Evaluation Academic Nursing Editor'}},202);
@@ -203,6 +203,7 @@ try{
   assert.equal(r.data.reviewRequired,true);
   await call('/auth/login',{method:'POST',body:{email:specialistMail,password:'SpecialistAcademic2026!'}},403);
   const person=await db.collection('academic_accounts').findOne({email:specialistMail});
+  assert.deepEqual(person.declaredTools,['microsoft word','zotero']);assert.ok(!person.approvedTools?.length);
   assert.equal(person.specialistAgreementVersion,SPECIALIST_AGREEMENT.version);
   assert.equal(person.specialistAgreementSha256,SPECIALIST_AGREEMENT.sha256);
   assert.equal(person.specialistAgreementSignature,'Evaluation Academic Nursing Editor');
@@ -235,7 +236,7 @@ try{
    reviewNote:'Verified professional MSc qualification, nursing research skills and institutional experience using independent credential evidence.'}));
   await call('/specialist/application',{cookie:access.cookie},403);
   const accepted=await db.collection('academic_accounts').findOne({id:person.id});
-  assert.equal(accepted.credentialEvidenceReviewed,true);
+  assert.equal(accepted.credentialEvidenceReviewed,true);assert.deepEqual(accepted.approvedTools,['microsoft word','zotero']);
   assert.ok(accepted.credentialReviewNote.includes('independent credential'));
   specialistCookie=await signIn(specialistMail,'SpecialistAcademic2026!');
   await call('/specialist/agreement/accept',withAuth(specialistCookie,{
@@ -3036,7 +3037,7 @@ try{
    console.log('SCENARIO WITNESS Q06: combined catalogue scope is durable, retry-bound, accepted explicitly, and carried into the unpaid commission');
   });
   await assertCheck('Q10 W18 named software qualification and accepted obligation',async()=>{
-   const capacityId='SPC-TOOLS-'+random(),toolCookie='ips_academic_session='+createSecurity(vars,{sandbox:true}).issue({role:'specialist',id:capacityId,version:1});
+   const capacityId='SPC-TOOLS-'+random().toUpperCase(),toolCookie='ips_academic_session='+createSecurity(vars,{sandbox:true}).issue({role:'specialist',id:capacityId,version:1});
    const requestId=crypto.randomUUID(),payload={...brief('statistics'),subject:'Fictional statistical coaching with exact software',requirements:'Coach the student in lawful statistical interpretation using the named software on their own fictional dataset.',requiredTools:['SPSS','R'],requestId};
    const q=(await call('/academic/quotes',withAuth(studentCookie,payload),201)).data.quote;isolatedIntakeIds.push(q.id);
    assert.deepEqual(q.requiredTools,['r','spss']);
@@ -3049,6 +3050,7 @@ try{
    const approve=async proposal=>call('/administration/people/'+capacityId+'/expertise-review',withAuth(rootCookie,{decision:'approve',proposalId:proposal.id,credentialEvidenceReviewed:true,reviewNote:'Fictional review: checked the named software competency evidence for this isolated qualification.'}));
    try{
     const before=(await call(endpoint+'/feasibility',{cookie:managerCookie})).data.feasibility;assert.equal(before.availableCount,0);
+    assert.deepEqual(before.requiredTools,['r','spss']);assert.ok(!JSON.stringify(before).includes(capacityId));
     await call(endpoint+'/scope',withAuth(rootCookie,{decision:'approved',note:'Fictional scoped coaching, conditional capacity confirmed before allocation.'}));
     await call(endpoint+'/offer',withAuth(rootCookie,{priceMinor:25000,deliverables:'Documented coaching in the named statistical software.',terms:'Student retains authorship. Fictional evaluation only; allocation requires independently reviewed software capability.'}));
     const job=(await call(endpoint+'/decision',withAuth(studentCookie,{decision:'accept',offerVersion:1}))).data.commission;jobId=job.id;assert.deepEqual(job.requiredTools,['r','spss']);
@@ -3057,12 +3059,15 @@ try{
     await call(offerPath,withAuth(rootCookie,offer),409);
     const proposed=await propose(['R','SPSS']);
     await call(offerPath,withAuth(rootCookie,offer),409);
+    await call('/administration/people/'+capacityId+'/expertise-review',withAuth(managerCookie,{decision:'approve',proposalId:proposed.id,credentialEvidenceReviewed:true,reviewNote:'This role is not permitted to approve professional eligibility.'}),403);
     await approve(proposed);
+    const after=(await call(endpoint+'/feasibility',{cookie:managerCookie})).data.feasibility;assert.equal(after.availableCount,1);assert.ok(!JSON.stringify(after).includes(capacityId));
     assert.deepEqual((await db.collection('academic_accounts').findOne({id:capacityId})).approvedTools,['r','spss']);
     const directory=(await call('/operations/available-specialists?commissionId='+jobId,{cookie:rootCookie})).data;assert.ok(directory.specialists.some(a=>a.id===capacityId));
     const first=(await call(offerPath,withAuth(rootCookie,offer),201)).data;
     await approve(await propose(['R']));
     assert.equal((await db.collection('academic_commissions').findOne({id:jobId})).status,'ready_for_assignment');
+    await call('/academic/commissions/'+jobId+'/assignment-decision',withAuth(toolCookie,{decision:'accept',offerVersion:first.offerVersion}),409);
     await call(offerPath,withAuth(rootCookie,offer),409);
     await approve(await propose(['R','SPSS']));
     const second=(await call(offerPath,withAuth(rootCookie,offer),201)).data;assert.ok(second.offerVersion>first.offerVersion);
@@ -3072,7 +3077,7 @@ try{
     const preserved=await db.collection('academic_commissions').findOne({id:jobId});assert.deepEqual(preserved.acceptedAssignment,accepted.acceptedAssignment);assert.equal(preserved.status,accepted.status);
     console.log('SCENARIO WITNESS Q10 W18 O04: exact approved software capacity, no identities in feasibility, pending offer withdrawal and preserved accepted obligation');
    }finally{
-    if(jobId){await db.collection('academic_billing_records').deleteMany({commissionId:jobId});await db.collection('academic_commissions').deleteOne({id:jobId});}
+    if(jobId){await db.collection('academic_billing_records').deleteMany({commissionId:jobId});await db.collection('academic_specialist_compensation').deleteMany({commissionId:jobId});await db.collection('academic_commissions').deleteOne({id:jobId});}
     await db.collection('academic_accounts').deleteOne({id:capacityId});
    }
   });
