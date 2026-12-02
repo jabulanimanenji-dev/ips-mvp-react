@@ -30,7 +30,7 @@ export const publicAccount=a=>a?({
 }):null;
 export const publicDocument=d=>{
  if(!d)return null;
- const x={...d};for(const k of ['_id','passwordHash','challengeHash','challengeUntil','recoveryHash','recoveryUntil','fileData','file_buffer','tokenHash','privateNotes','guestOfferNonce','guestOfferUntil','guestOfferVersion','guestOfferLinkResentAt','verifyHash','verifyUntil','guestVerificationDelivery','guestVerificationResentAt','verificationDelivery','recoveryDelivery','invitationDelivery','verificationHash','verificationUntil','invitationHash','invitationUntil'])delete x[k];
+ const x={...d};for(const k of ['_id','passwordHash','challengeHash','challengeUntil','recoveryHash','recoveryUntil','fileData','file_buffer','tokenHash','privateNotes','guestOfferNonce','guestOfferUntil','guestOfferVersion','guestOfferLinkResentAt','verifyHash','verifyUntil','guestVerificationDelivery','guestVerificationResentAt','guestReferenceHash','guestReferenceUntil','guestReferenceDelivery','guestReferenceResentAt','guestReferenceHistory','verificationDelivery','recoveryDelivery','invitationDelivery','verificationHash','verificationUntil','invitationHash','invitationUntil'])delete x[k];
  return x;
 };
 export const ensureRuntime=env=>{

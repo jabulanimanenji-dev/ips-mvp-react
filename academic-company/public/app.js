@@ -3,7 +3,7 @@ const root=document.getElementById('app');
 // Discard stale asynchronous workroom results after a role, tab or case transition.
 let workEpoch=0;
 const state={account:null,catalogue:null,page:'home',category:'all',registerRole:'student',service:'',tab:'overview',opened:'',
- message:'',error:'',busy:false,workPage:0,backStack:[],isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestVerification:null,guestOfferLink:null,guestOffer:null,guestOfferError:'',contactPage:1,contactKind:'general'};
+ message:'',error:'',busy:false,workPage:0,backStack:[],isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestVerification:null,guestOfferLink:null,guestOffer:null,guestOfferError:'',guestReferenceLink:null,guestReferenceUpload:null,guestReferenceError:'',contactPage:1,contactKind:'general'};
 const setBusy=value=>{state.busy=value;root.dataset.ipsBusy=String(value)};
 setBusy(false);
 // Every screen has a Back control. Native browser Back restores the same in-app context.
@@ -262,7 +262,7 @@ function quote(){
  field('Email address','email','email','you@example.com'):'')+
  quoteFields(guest)+(guest?privacyCheck:''),'Send request'))+
  (guest?panel('Already requested a quotation?','Request a replacement verification email without creating a second enquiry.',
-  buttonRoute('Resend quotation verification','guest-verification')):'')+'</main>');
+  buttonRoute('Resend quotation verification','guest-verification')+buttonRoute('Submit supporting documents','guest-reference')):'')+'</main>');
  const el=root.querySelector('select[name=serviceId]');if(el&&state.service)el.value=state.service;
  const due=root.querySelector('input[name=deadline]');if(due)due.min=new Date().toISOString().slice(0,10);
  updateServiceGuidance();
@@ -274,9 +274,24 @@ function guestVerificationPage(){
   flash()+panel('Request a replacement email','IPS will only send a replacement to the original reply email, if the enquiry is still awaiting verification.',
    form('guest-confirm-resend',field('Original email','email','email','you@example.com')+
     field('Quotation reference','reference','text','IPS-Q-…'),'Resend quotation verification link'))+
-  '<div class="action-row">'+buttonRoute('Return to quotation request','quote')+buttonRoute('Sign in','login')+'</div></main>');
+  '<div class="action-row">'+buttonRoute('Return to quotation request','quote')+buttonRoute('Submit supporting documents','guest-reference')+buttonRoute('Sign in','login')+'</div></main>');
  const f=root.querySelector('form[data-form="guest-confirm-resend"]');
  if(f&&state.guestVerification){f.elements.email.value=state.guestVerification.email||'';f.elements.reference.value=state.guestVerification.reference||''}
+}
+function guestReferencePage(){
+ state.page='guest-reference';
+ const u=state.guestReferenceUpload;
+ shell('<main class="page quote-page">'+intro('PRIVATE SUPPORTING DOCUMENTS','Supporting documents for your enquiry','Attach permitted academic instructions to the original verified enquiry, without opening a new account or creating a second quotation.')+flash()+
+ (u?panel('Private supporting documents','Only IPS personnel authorized for this enquiry can review the files. New instructions require a fresh scope review.',
+ '<p><strong>Reference:</strong> '+e(u.reference)+'</p><p><strong>Remaining uploads:</strong> '+e(u.remaining)+'</p>'+
+ (u.files.length?'<ul>'+u.files.map(f=>'<li>'+e(f.filename)+'</li>').join('')+'</ul>':'<p>No supporting documents yet.</p>')+
+ (u.remaining>0?form('guest-reference-upload','<label class="field full">PDF, DOCX or TXT (up to 20 MB)<input type="file" name="upload" accept=".pdf,.docx,.txt" required></label>','Upload supporting document'):'<p>The document limit has been reached. Contact IPS in writing if you need further assistance.</p>')):
+ panel('Private link required',state.guestReferenceError||'Verify your original enquiry or request a new private link below.',''))+
+ panel('Request another private link','IPS sends a replacement only to the original verified email while the enquiry remains eligible.',
+ form('guest-reference-request',field('Original email','email','email','you@example.com')+field('Quotation reference','reference','text','IPS-Q-…'),'Email my private document link'))+
+ '<div class="action-row">'+buttonRoute('Return to quotation request','quote')+buttonRoute('Contact IPS','contact')+'</div></main>');
+ const f=root.querySelector('form[data-form="guest-reference-request"]');
+ if(f){f.elements.email.value=state.guestVerification?.email||'';f.elements.reference.value=u?.reference||state.guestVerification?.reference||state.guestReferenceLink?.reference||''}
 }
 function guestOfferPage(){
  state.page='guest-offer';
@@ -1566,6 +1581,7 @@ function render(){
  const params=new URLSearchParams(location.hash.slice(1));
  for(const k of ['verify','recover','invite','guestconfirm','contactverify'])if(params.has(k)){tokenForm(k);return}
  if(state.page==='guest-offer'){guestOfferPage();return}
+ if(state.page==='guest-reference'){guestReferencePage();return}
  if(state.rootEntry&&!state.account&&!['recover','recovery'].includes(state.page))return rootLogin();
  if(state.account&&!['quote','services','service','how','privacy','contact','recover','resend','guest-verification'].includes(state.page))return work();
  switch(state.page){case 'services':services();break;case 'service':serviceDetail();break;
@@ -1589,7 +1605,7 @@ async function filePayload(formNode){
  });
  return {filename:file.name,mime,data:contents};
 }
-async function uploadAcademicReferenceBinary(endpoint,file,audience='student'){
+async function uploadAcademicReferenceBinary(endpoint,file,audience='student',extraHeaders={}){
  if(!file||file.size<12||file.size>20*1024*1024)
   throw Error('Choose a PDF, DOCX or TXT document no larger than 20 MB.');
  const ext=file.name.split('.').pop()?.toLowerCase()||'';
@@ -1602,8 +1618,8 @@ async function uploadAcademicReferenceBinary(endpoint,file,audience='student'){
    'X-IPS-File-Name':encodeURIComponent(file.name),
    'X-IPS-File-Type':accepted[ext],
    'X-IPS-File-Audience':audience,
-   ...(state.rootLens&&state.isEvaluation?
-    {'X-IPS-Root-Workspace-Target':state.rootLens.account.id}:{})},
+   ...(!extraHeaders['X-IPS-Guest-Reference-Token']&&state.rootLens&&state.isEvaluation?
+    {'X-IPS-Root-Workspace-Target':state.rootLens.account.id}:{}),...extraHeaders},
   body:file});
  const response=await result.json().catch(()=>({}));
  if(!result.ok)throw Error(response.error||'IPS could not store the private academic document.');
@@ -1690,7 +1706,27 @@ async function submit(name,formNode){
   state.page='home';return r.message;
  }
  if(name==='student-quote'){const r=await api('/academic/quotes',{method:'POST',body:data});state.linkedCommission='';state.page='workspace';state.tab='quotes';return 'IPS received your academic enquiry '+r.quote.id+'. A qualified team member will review its scope.'}
- if(name==='guestconfirm'){const result=await api('/academic/guest-confirm',{method:'POST',body:data});history.replaceState(null,'',location.pathname+location.search);state.guestVerifiedEmail=data.email;state.page='home';return result.message;}
+ if(name==='guest-reference-request'){
+  const r=await api('/academic/guest-reference/request',{method:'POST',body:data});
+  state.guestReferenceLink=null;state.guestReferenceUpload=null;state.guestReferenceError='';
+  state.guestVerification={email:data.email,reference:data.reference};state.page='guest-reference';return r.message;
+ }
+ if(name==='guest-reference-upload'){
+  const link=state.guestReferenceLink,file=formNode.querySelector('input[name=upload]')?.files?.[0];
+  if(!link||!file||!state.guestReferenceUpload)throw Error('Choose a supporting document using a valid private link.');
+  const sig=JSON.stringify([file.name,file.size,file.lastModified]);
+  if(formNode.ipsGuestFileSignature!==sig){formNode.ipsGuestFileSignature=sig;formNode.ipsGuestFileRequest=crypto.randomUUID()}
+  const r=await uploadAcademicReferenceBinary('/api/academic/guest-reference/'+encodeURIComponent(link.reference)+'/file',file,'student',{'X-IPS-Guest-Reference-Token':link.token,'X-IPS-Guest-Reference-Request':formNode.ipsGuestFileRequest});
+  if(!state.guestReferenceUpload.files.some(x=>x.id===r.file.id)){state.guestReferenceUpload.files.push(r.file);state.guestReferenceUpload.remaining=Math.max(0,state.guestReferenceUpload.remaining-1)}
+  return 'Supporting document securely attached to your original enquiry. No new quotation was created.';
+ }
+ if(name==='guestconfirm'){
+  const result=await api('/academic/guest-confirm',{method:'POST',body:data});history.replaceState(null,'',location.pathname+location.search);
+  state.guestVerifiedEmail=data.email;state.guestVerification={email:data.email,reference:data.reference};
+  state.guestReferenceLink=null;state.guestReferenceUpload=null;state.guestReferenceError='';
+  if(result.guestReference){state.guestReferenceLink={reference:result.guestReference.reference,token:result.guestReference.token};await loadGuestReferenceView();state.page='guest-reference'}else state.page='home';
+  return result.message;
+ }
  if(name==='verify'){const r=await api('/auth/verify',{method:'POST',body:data});history.replaceState(null,'',location.pathname+location.search);if(r.account){state.account=r.account;state.page='workspace';state.firstLogin=true;state.tab='overview'}else state.page='login';return r.reviewRequired?'Your specialist email is verified. IPS must approve your professional application.':'Your email is verified. Welcome to IPS.'}
  if(name==='recovery'){await api('/auth/recovery/request',{method:'POST',body:data});state.page=state.account?'workspace':'login';if(state.account)state.tab='profile';return 'If this account is verified, a one-use recovery link is being emailed now.'}
  if(name==='resend-verification'){const r=await api('/auth/resend-verification',{method:'POST',body:data});state.page='login';return r.message}
@@ -2032,7 +2068,7 @@ document.addEventListener('submit',async ev=>{
  catch(ex){state.error=ex.message}
  finally{setBusy(false)}
  // Do not discard an academic brief or its retry identity on a failed submission.
- if(state.error&&['guest-quote','student-quote'].includes(formNode.dataset.form)&&formNode.isConnected){
+ if(state.error&&['guest-quote','student-quote','guest-reference-upload'].includes(formNode.dataset.form)&&formNode.isConnected){
   if(btn)btn.disabled=false;
   let notice=formNode.querySelector('[data-intake-error]');
   if(!notice){notice=document.createElement('div');notice.className='notice error';notice.setAttribute('role','alert');notice.dataset.intakeError='';formNode.prepend(notice)}
@@ -2305,6 +2341,18 @@ if(act==='service'){remember();state.service=id;state.page='service';serviceDeta
 });
 // Email links can be opened in an already-running IPS tab. A hash-only URL
 // change does not necessarily reload the document or rerun application boot.
+async function loadGuestReferenceView(){
+ state.guestReferenceUpload=null;state.guestReferenceError='';
+ try{const r=await api('/academic/guest-reference/view',{method:'POST',body:state.guestReferenceLink});state.guestReferenceUpload=r.upload}
+ catch(err){state.guestReferenceError=err.message;state.guestReferenceLink=null}
+}
+async function openGuestReferenceHash(){
+ const params=new URLSearchParams(location.hash.slice(1));if(!params.has('guestreference'))return false;
+ state.guestReferenceLink={reference:params.get('ref')||'',token:params.get('guestreference')||''};
+ state.guestVerification={email:params.get('email')||'',reference:state.guestReferenceLink.reference};
+ history.replaceState(null,'',location.pathname+location.search);
+ await loadGuestReferenceView();state.page='guest-reference';render();return true;
+}
 async function openGuestOfferHash(){
  const params=new URLSearchParams(location.hash.slice(1));
  if(!params.has('guestoffer'))return false;
@@ -2320,7 +2368,7 @@ async function openGuestOfferHash(){
  render();
  return true;
 }
-window.addEventListener('hashchange',()=>{void openGuestOfferHash()});
+window.addEventListener('hashchange',async()=>{if(!(await openGuestReferenceHash()))await openGuestOfferHash()});
 (async()=>{
  try{
   state.catalogue=await api('/catalogue');
@@ -2330,7 +2378,7 @@ window.addEventListener('hashchange',()=>{void openGuestOfferHash()});
    state.reviewEntryEnabled=entry.available===true&&entry.fictionalOnly===true;
   }catch{state.reviewEntryEnabled=false}
 
-  if(!(await openGuestOfferHash())){
+  if(!(await openGuestReferenceHash())&&!(await openGuestOfferHash())){
    try{const s=await api('/session');state.account=s.account;state.page='workspace'}
    catch{state.page=state.rootEntry?'root-login':'home'}
   }

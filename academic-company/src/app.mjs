@@ -117,6 +117,7 @@ await Promise.all([
  db.quotes.createIndex({studentId:1,createdAt:-1}),
  db.quotes.createIndex({contactEmail:1}),
   db.quotes.createIndex({'guestVerificationDelivery.status':1,'guestVerificationDelivery.nextAttemptAt':1}),
+  db.quotes.createIndex({'guestReferenceDelivery.status':1,'guestReferenceDelivery.nextAttemptAt':1}),
  db.quotes.createIndex({status:1,commissionProjectionPending:1,clientDecisionAt:1}),
  db.quotes.createIndex({status:1,scopeReviewRequestedAt:1}),
  db.quotes.createIndex({status:1,scopeReviewedAt:1}),

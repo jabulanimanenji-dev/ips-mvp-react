@@ -316,6 +316,17 @@ try{
   await publicPage.getByText('Your enquiry is verified.',{exact:false}).waitFor();
   assert.equal(await publicPage.locator('form[data-form=register]').count(),0,
    'Confirmation must not force an account registration form');
+  const guestFile=publicPage.locator('form[data-form=guest-reference-upload]');
+  await guestFile.locator('input[type=file]').setInputFiles({name:'guest-browser-instructions.txt',mimeType:'text/plain',buffer:Buffer.from('Fictional permitted research-methods and formatting instructions supplied by the verified guest.')});
+  await guestFile.getByRole('button',{name:'Upload supporting document'}).click();
+  await publicPage.getByText('Supporting document securely attached to your original enquiry.',{exact:false}).waitFor();
+  await publicPage.getByText('guest-browser-instructions.txt',{exact:true}).waitFor();
+  const guestDocumentQuote=await mongo.db.collection('academic_quotations').findOne({id:quoteId});
+  assert.equal(guestDocumentQuote.scopeRevision,1);
+  assert.equal(guestDocumentQuote.guestReferenceHistory.length,1);
+  assert.equal(await mongo.db.collection('academic_quotations').countDocuments({contactEmail:guestMail}),1);
+  await overflow(publicPage);await screen(publicPage,'48-verified-guest-supporting-document');
+  console.log('SCENARIO WITNESS V11: verified guest browser supporting document, same enquiry, fresh scope version');
   const auth=await fetch(origin+'/api/auth/login',{method:'POST',
    headers:{'Content-Type':'application/json',Origin:origin},
    body:JSON.stringify({email:vars.ROOT_EMAIL,password:vars.ROOT_PASSWORD})});
@@ -329,9 +340,9 @@ try{
    const data=await r.json();assert.equal(r.status,200,JSON.stringify(data));return data;
   };
   await rootPost('/academic/quotes/'+quoteId+'/scope',{
-   decision:'approved',note:'Permitted research-methods review of a student-owned manuscript.'});
+   scopeRevision:1,decision:'approved',note:'Permitted research-methods review of a student-owned manuscript.'});
   await rootPost('/academic/quotes/'+quoteId+'/offer',{
-   priceMinor:42000,
+   scopeRevision:1,priceMinor:42000,
    deliverables:'Written methodology review, language annotations and citation-format feedback.',
    terms:'The Student remains the author; one documented feedback cycle is provided without fabricated citations.'});
   const queued=await mongo.db.collection('academic_notification_deliveries')

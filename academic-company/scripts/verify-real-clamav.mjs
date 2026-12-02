@@ -90,10 +90,27 @@ try{
  await upload('eicar-test.txt',eicar,422);
  assert.deepEqual(await counts(),before,'Rejected EICAR must persist neither metadata nor bytes');
  console.log('PASS IPS_GENUINE_AV_CLEAN_AND_EICAR: actual authenticated academic upload, private GridFS readback and blocked signature');
+ const guestEmail='scanner-guest@example.org';
+ const guest=(await (await api('/academic/guest-quote',{method:'POST',body:{serviceId:'academic-editing',academicLevel:'Undergraduate',subject:'Genuine guest scanner academic reference',requirements:'Please review the clarity of this independently authored fictional academic draft.',institutionGuidance:'Fictional CI document only',deadline:'',contactChannel:'email',username:'ScannerGuest',email:guestEmail,privacyConsent:true,integrityAcknowledged:true,requestId:crypto.randomUUID()}},202)).json()).reference;
+ const guestMail=await db.collection('academic_evaluation_mail').findOne({to:guestEmail});
+ const guestCode=guestMail?.text.match(/#guestconfirm=([A-Za-z0-9_-]{43})/)?.[1];assert.ok(guestCode);
+ const guestVerified=await (await api('/academic/guest-confirm',{method:'POST',body:{email:guestEmail,reference:guest,token:guestCode}})).json();
+ const guestUpload=(name,body,expected)=>api('/academic/guest-reference/'+guest+'/file',{method:'POST',body,headers:{'Content-Type':'application/octet-stream','X-IPS-File-Name':name,'X-IPS-File-Type':'text/plain','X-IPS-Guest-Reference-Token':guestVerified.guestReference.token,'X-IPS-Guest-Reference-Request':crypto.randomUUID()}},expected);
+ const guestStored=(await (await guestUpload('guest-clean-reference.txt',clean,201)).json()).file;
+ assert.equal((await db.collection('academic_quote_files').findOne({id:guestStored.id})).scanStatus,'clean');
+ const root=await api('/auth/login',{method:'POST',body:{email:env.ROOT_EMAIL,password:env.ROOT_PASSWORD}});
+ const rootCookie=root.headers.get('set-cookie').split(';')[0];
+ assert.deepEqual(Buffer.from(await (await api('/academic/quote-files/'+guestStored.id,{cookie:rootCookie})).arrayBuffer()),clean);
+ await api('/academic/quote-files/'+guestStored.id,{cookie},403);
+ const guestCounts=async()=>[await db.collection('academic_quote_files').countDocuments({quoteId:guest}),...await counts()];
+ const afterGuest=await guestCounts();assert.equal(afterGuest[0],1);
+ await guestUpload('guest-eicar-test.txt',eicar,422);assert.deepEqual(await guestCounts(),afterGuest);
+ console.log('PASS IPS_GENUINE_AV_GUEST_REFERENCE: verified private guest upload, exact authorized readback, unrelated account denied and EICAR blocked');
  const stopped=spawnSync('docker',['stop','--time','2','ips-academic-clamav-ci'],{encoding:'utf8'});
  assert.equal(stopped.status,0,'Failed to stop disposable scanner');
  await upload('outage-reference.txt',clean,503);
- assert.deepEqual(await counts(),before,'Scanner outage must fail closed without persisting any bytes');
+ await guestUpload('guest-outage-reference.txt',clean,503);
+ assert.deepEqual(await guestCounts(),afterGuest,'Scanner outage must fail closed for Student and guest without persisting any bytes');
  console.log('IPS_GENUINE_CLAMAV_CI_GREEN: real engine, clean readback, EICAR rejection, scanner outage; fictional database only, not production scanner admission');
 }finally{
  try{await conn?.close()}catch{}

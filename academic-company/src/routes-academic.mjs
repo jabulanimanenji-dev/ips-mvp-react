@@ -1,7 +1,8 @@
 // IPS Academic Services: genuine scoped academic enquiries, cases, commissions and QA.
 import crypto from 'node:crypto';
 import express from 'express';
-import {PRIVACY_NOTICE_VERSION,ACADEMIC_INTEGRITY_VERSION,email,validEmail,validUsername,publicDocument,normalizeFilename,validToken} from './security.mjs';
+import {PRIVACY_NOTICE_VERSION,ACADEMIC_INTEGRITY_VERSION,email,validEmail,validUsername,publicDocument,normalizeFilename,validToken,strongToken} from './security.mjs';
+import {guestReferenceEligibility,guestReferenceAccess,guestReferenceSummary} from './guest-reference.mjs';
 import {SERVICES,SERVICE_MAP,ACADEMIC_LEVELS,requestedServices,serviceScopeName,hasRequiredExpertise,normalizeTools} from './catalogue.mjs';
 import {prepareChallenge,dispatchChallenge,eligibilityFilter} from './challenge-delivery.mjs';
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
@@ -248,9 +249,11 @@ export function registerAcademicRoutes(ctx){
   if(await throttle.limited(req,'academic-guest-confirm',12))return res.status(429).json({error:'Too many confirmation attempts.'});
   const token=String(req.body?.token||''),mail=email(req.body?.email),ref=String(req.body?.reference||'');
   if(!validToken(token)||!validEmail(mail))return res.status(400).json({error:'Invalid confirmation.'});
+  const uploadToken=strongToken(),uploadUntil=new Date(now().getTime()+20*60000);
   const quote=await db.quotes.findOneAndUpdate({id:ref,contactEmail:mail,status:'awaiting_contact_verification',
    verifyHash:security.digest('academic-quote:'+token),verifyUntil:{$gt:now()}},
-   {$set:{status:'received',contactVerified:true,scopeReviewRequestedAt:now(),updatedAt:now()},
+   {$set:{status:'received',contactVerified:true,scopeReviewRequestedAt:now(),updatedAt:now(),
+     guestReferenceHash:security.digest('academic-guest-reference:'+uploadToken),guestReferenceUntil:uploadUntil},
     $unset:{verifyHash:'',verifyUntil:'',guestVerificationDelivery:'',guestVerificationResentAt:'',
      intakeEmailAccepted:'',intakeEmailLease:'',intakeEmailLeaseUntil:''}},{returnDocument:'after'});
   if(!quote)return res.status(400).json({error:'The private enquiry confirmation expired or was already used.'});
@@ -259,12 +262,42 @@ export function registerAcademicRoutes(ctx){
   const account=await db.accounts.findOne({email:mail,role:'student',
    verified:true,status:'active'},{projection:{id:1,username:1}});
   if(account)await db.quotes.updateOne({id:quote.id,studentId:''},
-   {$set:{studentId:account.id,username:account.username,updatedAt:now()}});
+   {$set:{studentId:account.id,username:account.username,updatedAt:now()},
+    $unset:{guestReferenceHash:'',guestReferenceUntil:'',guestReferenceDelivery:'',guestReferenceResentAt:''}});
   await notify(rootEmail,'Verified guest academic enquiry '+quote.id+' awaits review','intake');
   await audit({id:'guest',role:'guest'},'academic_guest_enquiry_verified',quote.id);
   res.json({success:true,reference:quote.id,linkedToAccount:!!account,
+   ...(!account?{guestReference:{reference:quote.id,token:uploadToken,expiresAt:uploadUntil}}:{}),
    message:account?'Your enquiry is verified and appears in your private Student workspace.':
     'Your enquiry is verified. IPS will email a private review link when your written quotation is ready; no account is required to see it.'});
+ }));
+ // A replacement upload credential goes only to the original verified mailbox.
+ // Existing registered Student accounts use their own private file tray.
+ app.post('/api/academic/guest-reference/request',wrap(async(req,res)=>{
+  if(await throttle.limited(req,'academic-guest-reference-request',7))
+   return res.status(429).json({error:'Please wait before requesting another private document link.'});
+  const reference=String(req.body?.reference||'').trim(),mail=email(req.body?.email);
+  if(!/^IPS-Q-[A-F0-9]{18}$/.test(reference)||!validEmail(mail))
+   return res.status(400).json({error:'Enter the original quotation reference and verified reply email.'});
+  if(config.staging&&!config.allowedStagingEmails.includes(mail))
+   return res.status(403).json({error:'Provider staging admits only approved test identities.'});
+  const at=now(),prepared=prepareChallenge(ctx,'guest_reference',reference,mail);
+  const current=await db.quotes.findOneAndUpdate({id:reference,contactEmail:mail,...guestReferenceEligibility(),
+   $or:[{guestReferenceResentAt:{$exists:false}},{guestReferenceResentAt:{$lte:new Date(at.getTime()-60000)}}]},
+   {$set:{...prepared.fields,guestReferenceResentAt:at}},{returnDocument:'after'});
+  if(current){
+   await audit({id:'guest',role:'guest'},'academic_guest_reference_link_reissued',reference);
+   await dispatchChallenge(ctx,'guest_reference',reference,prepared.id);
+  }
+  res.status(202).json({accepted:true,message:'If the original verified enquiry is still open for supporting documents, IPS will email a new private link. No new quotation was created.'});
+ }));
+ app.post('/api/academic/guest-reference/view',wrap(async(req,res)=>{
+  if(await throttle.limited(req,'academic-guest-reference-view',30))
+   return res.status(429).json({error:'Too many private document requests.'});
+  const filter=guestReferenceAccess(ctx,String(req.body?.reference||''),String(req.body?.token||''));
+  const q=filter?await db.quotes.findOne(filter):null;
+  if(!q)return res.status(404).json({error:'This private document link is invalid, expired or no longer available. Request another link if your enquiry is still open.'});
+  res.json({upload:guestReferenceSummary(q)});
  }));
  // Verified guests may inspect a written offer without compulsory registration.
  // The URL fragment remains client-side; only an expiring HMAC bearer credential
@@ -378,7 +411,8 @@ export function registerAcademicRoutes(ctx){
   const ref=String(req.body?.reference||'');
   const q=await db.quotes.findOneAndUpdate({id:ref,contactEmail:req.actor.email,
    studentId:'',contactVerified:true,status:{$in:['received','scoped','offered']}},
-   {$set:{studentId:req.actor.id,username:req.actor.username,updatedAt:now()}},{returnDocument:'after'});
+   {$set:{studentId:req.actor.id,username:req.actor.username,updatedAt:now()},
+    $unset:{guestReferenceHash:'',guestReferenceUntil:'',guestReferenceDelivery:'',guestReferenceResentAt:''}},{returnDocument:'after'});
   if(!q){
    const linked=await db.quotes.findOne({id:ref,studentId:req.actor.id,contactVerified:true});
    if(linked)return res.json({success:true,quote:quoteView(linked),alreadyLinked:true});

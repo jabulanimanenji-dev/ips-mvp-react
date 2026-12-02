@@ -16,6 +16,7 @@ import {canInspectDelivery,canRetryDelivery,currentDeliveryAuthority} from './co
 import {holdAuthority,holdTransition} from './commission-hold.mjs';
 import {persistNewDocument,uncertainDocumentIncident} from './document-persistence.mjs';
 import {ensureDeliveryProjection,escalationJob} from './communication-recovery.mjs';
+import {GUEST_REFERENCE_MAX,guestReferenceAccess,guestReferenceHistory,guestReferenceIds,guestReferenceVisible,guestReferenceReceipt} from './guest-reference.mjs';
 
 export function registerOperationsRoutes(ctx){
  const {app,db,documentBucket,inspectAcademicUpload,config,rootEmail,notify,notifyQuotation,audit,authorize,throttle,wrap,now,uid}=ctx;
@@ -357,8 +358,68 @@ export function registerOperationsRoutes(ctx){
   await audit(a,'academic_quote_message',q.id,{audience});
   res.status(201).json({message:publicDocument(msg)});
  }));
- // Academic enquiry documents are available before commission/payment, subject to the same
- // ownership boundary as quotations. Guest enquiries require a verified registered account.
+ // A verified guest upload is authorized before reading its binary body.
+ // Metadata is private and visible only after the quote's scope-version CAS
+ // commits the exact file identity. Ambiguous writes are preserved for review.
+ app.post('/api/academic/guest-reference/:id/file',async(req,res,next)=>{
+  try{
+   if(await throttle.limited(req,'academic-guest-reference-upload',20))
+    return res.status(429).json({error:'Please retry your supporting document upload later.'});
+   const token=String(req.get('X-IPS-Guest-Reference-Token')||'');
+   const filter=guestReferenceAccess(ctx,req.params.id,token);
+   const q=filter?await db.quotes.findOne(filter):null;
+   if(!q)return res.status(404).json({error:'This private supporting-document link is invalid or no longer available.'});
+   req.ipsGuestReference={q,token};
+   next();
+  }catch{res.status(503).json({error:'IPS cannot authorize the private document upload at present.'})}
+ },express.raw({type:'application/octet-stream',limit:'21mb'}),wrap(async(req,res)=>{
+  const {q,token}=req.ipsGuestReference;
+  const requestId=String(req.get('X-IPS-Guest-Reference-Request')||'');
+  if(!/^[A-Za-z0-9_-]{20,100}$/.test(requestId))
+   return res.status(400).json({error:'A stable supporting-document request identity is required.'});
+  const checked=binaryDocument(req);
+  if(checked.error)return res.status(400).json({error:checked.error});
+  const sha256=crypto.createHash('sha256').update(checked.buffer).digest('hex'),
+   requestKey=ctx.security.digest('ips-guest-reference-request:'+q.id+':'+requestId);
+  const history=guestReferenceHistory(q),prior=history.find(x=>x.requestKey===requestKey);
+  if(prior){
+   if(prior.sha256!==sha256||prior.filename!==checked.filename||prior.mime!==checked.mime)
+    return res.status(409).json({error:'This upload identity already refers to a different supporting document.'});
+   const file=await db.quoteFiles.findOne({id:prior.fileId,quoteId:q.id,guestReference:true,sha256});
+   if(!file)return res.status(503).json({error:'IPS must reconcile this previously recorded supporting document before retrying.'});
+   return res.json({file:guestReferenceReceipt(prior),duplicate:true,scopeRevision:q.scopeRevision??0});
+  }
+  if(history.length>=GUEST_REFERENCE_MAX)
+   return res.status(409).json({error:'This enquiry already contains the maximum number of guest supporting documents. Contact IPS in writing if more are required.'});
+  const scanStatus=await verifyScan(res,checked.buffer);
+  if(!scanStatus)return;
+  // Do not store bytes after a credential was revoked or the enquiry changed
+  // during scanning. Repeat the same fence again at the actual commit.
+  const currentFilter=()=>({...guestReferenceAccess(ctx,q.id,token),status:q.status,
+   scopeRevision:exactField(q,'scopeRevision'),'guestReferenceHistory.requestKey':{$ne:requestKey}});
+  if(!await db.quotes.findOne(currentFilter(),{projection:{id:1}}))
+   return res.status(409).json({error:'The enquiry or upload link changed. Review the current request before retrying.'});
+  const id=uid('QF'),at=now(),blob=await storePrivateBlob({id,...checked,context:{kind:'guest_enquiry_reference',quoteId:q.id}});
+  const file={id,quoteId:q.id,studentId:'',filename:checked.filename,mime:checked.mime,purpose:'enquiry_reference',
+   audience:'student',...blob,scanStatus,uploadedBy:'verified_guest',uploadedRole:'guest',guestReference:true,createdAt:at};
+  const entry={fileId:id,requestKey,filename:file.filename,mime:file.mime,sha256:blob.sha256,byteLength:blob.byteLength,at,
+   priorStatus:q.status,priorScopeDecision:q.scopeDecision||'',priorScopeNote:q.scopeNote||'',
+   priorReviewedBy:q.reviewedBy||'',priorScopeReviewedAt:q.scopeReviewedAt||null};
+  const stored=await persistNewDocument({collection:db.quoteFiles,bucket:documentBucket,file,incident:uncertainDocumentIncident(ctx,q.id),
+   commit:()=>db.quotes.findOneAndUpdate(currentFilter(),
+    {$set:{status:'received',scopeDecision:'pending',scopeNote:'',reviewedBy:'',scopeReviewRequestedAt:at,updatedAt:at},
+     $unset:{scopeReviewedAt:'',scopeFeasibility:''},$inc:{scopeRevision:1},$push:{guestReferenceHistory:entry}},
+    {returnDocument:'after'})});
+  if(!stored.accepted)
+   return res.status(409).json({error:'The enquiry or upload link changed during submission. Review it before retrying.'});
+  const changed=stored.result;
+  await audit({id:'verified_guest',role:'guest'},'academic_guest_reference_uploaded',q.id,
+   {fileId:id,sha256:blob.sha256,byteLength:blob.byteLength,scopeRevision:changed.scopeRevision});
+  await notify(changed.assignedTo||rootEmail,'Verified guest supplied supporting instructions for '+q.id+'; review the new academic scope version.','quote_file');
+  res.status(201).json({file:guestReferenceReceipt(entry),duplicate:false,scopeRevision:changed.scopeRevision});
+ }));
+ // Registered Student and authorized staff retain the established private
+ // quotation document tray and its ownership boundaries.
  app.post('/api/academic/quotes/:id/files-binary',
   express.raw({type:'application/octet-stream',limit:'21mb'}),wrap(async(req,res)=>{
   if(!authorize(req,res,['student','root','manager','staff']))return;
@@ -420,7 +481,8 @@ export function registerOperationsRoutes(ctx){
   if(!authorize(req,res,['student','root','manager','staff']))return;
   const q=await db.quotes.findOne({id:req.params.id});
   if(!q||!quoteAccess(req.actor,q))return deny(res);
-  const a=req.actor,filter={quoteId:q.id,...(a.role==='student'?{audience:'student'}:{})};
+  const a=req.actor,filter={quoteId:q.id,...(a.role==='student'?{audience:'student'}:{}),
+   $or:[{guestReference:{$ne:true}},{id:{$in:guestReferenceIds(q)}}]};
   const rows=await db.quoteFiles.find(filter).sort({createdAt:-1}).limit(100).toArray();
   res.json({files:rows.map(x=>({id:x.id,filename:x.filename,mime:x.mime,
     audience:x.audience,sha256:x.sha256,createdAt:x.createdAt,uploadedRole:x.uploadedRole}))});
@@ -430,7 +492,7 @@ export function registerOperationsRoutes(ctx){
   const file=await db.quoteFiles.findOne({id:req.params.id});
   if(!file)return res.status(404).json({error:'Quotation document not found.'});
   const q=await db.quotes.findOne({id:file.quoteId});
-  if(!q||!quoteAccess(req.actor,q)||req.actor.role==='student'&&file.audience!=='student')return deny(res);
+  if(!q||!quoteAccess(req.actor,q)||!guestReferenceVisible(q,file)||req.actor.role==='student'&&file.audience!=='student')return deny(res);
   await audit(req.actor,'academic_enquiry_document_download_authorized',q.id,{fileId:file.id,sha256:file.sha256});
   res.set('Content-Type',file.mime).set('Content-Disposition','attachment; filename="'+file.filename+'"')
    .set('Cache-Control','private,no-store').set('X-Content-Type-Options','nosniff')

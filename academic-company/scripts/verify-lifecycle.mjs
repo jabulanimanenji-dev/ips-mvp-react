@@ -726,13 +726,55 @@ try{
    ...brief('literature-reviews'),username:'GuestResearch'+random(),
    email:guestEmail,contactChannel:'email',privacyConsent:true}},202)).data.reference;
   const confirm=await inbox(guestEmail,'Confirm your confidential IPS Academic Services quotation request');
-  await call('/academic/guest-confirm',{method:'POST',body:{
-   email:guestEmail,reference:q,token:token(confirm,'guestconfirm')}});
+  const code=token(confirm,'guestconfirm'), bytes=Buffer.from('Fictional independent research instructions for permitted literature-search feedback.');
+  const upload=(credential,body,requestId=crypto.randomUUID(),reference=q)=>fetch(url+'/api/academic/guest-reference/'+reference+'/file',{method:'POST',headers:{Origin:url,'Content-Type':'application/octet-stream','X-IPS-File-Name':'guest-instructions.txt','X-IPS-File-Type':'text/plain','X-IPS-Guest-Reference-Token':credential,'X-IPS-Guest-Reference-Request':requestId},body,signal:AbortSignal.timeout(25000)});
+  assert.equal((await upload(code,bytes)).status,404,'Unverified email challenge cannot authorize a file');
+  const verified=await call('/academic/guest-confirm',{method:'POST',body:{email:guestEmail,reference:q,token:code}});
+  const initial=verified.data.guestReference.token, quotes=db.collection('academic_quotations'), files=db.collection('academic_quote_files');
+  const view=(credential,reference=q,expected=200)=>call('/academic/guest-reference/view',{method:'POST',body:{reference,token:credential}},expected);
+  assert.equal((await view(initial)).data.upload.remaining,10);
+  await view(initial,'IPS-Q-000000000000000000',404);
+  await view('x'.repeat(43),q,404);
+  const adminQuote=(await call('/academic/quotes',{cookie:rootCookie})).data.quotes.find(x=>x.id===q);
+  for(const key of ['guestReferenceHash','guestReferenceDelivery','guestReferenceHistory','guestReferenceUntil'])assert.ok(!Object.hasOwn(adminQuote,key),'Private grant leaked: '+key);
+  await quotes.updateOne({id:q},{$set:{guestReferenceUntil:new Date(0)}});
+  await view(initial,q,404);
+  const requestLink=email=>call('/academic/guest-reference/request',{method:'POST',body:{reference:q,email}},202);
+  await requestLink('unrelated-'+guestEmail);
+  assert.equal((await quotes.findOne({id:q})).guestReferenceDelivery,undefined);
+  await requestLink(guestEmail);
+  const replacement=token(await inbox(guestEmail,'Your private IPS academic supporting-document link'),'guestreference');
+  assert.notEqual(replacement,initial);
+  await view(initial,q,404);await view(replacement);
   await call('/academic/quotes/'+q+'/scope',withAuth(rootCookie,{
    decision:'approved',note:'The proposed literature-search feedback is within legitimate services.'}));
+  const before=await files.countDocuments({quoteId:q});
+  assert.equal((await upload(replacement,Buffer.from('This harmless synthetic test carries IPS_SYNTHETIC_EICAR_TEST inside.'))).status,422);
+  assert.equal(await files.countDocuments({quoteId:q}),before);
+  const rid=crypto.randomUUID(), response=await upload(replacement,bytes,rid);
+  assert.equal(response.status,201,await response.clone().text());
+  const receipt=(await response.json()).file, stored=await files.findOne({id:receipt.id});
+  assert.equal(stored.scanStatus,'clean');assert.equal(stored.guestReference,true);
+  const changed=await quotes.findOne({id:q});
+  assert.equal(changed.status,'received');assert.equal(changed.scopeDecision,'pending');assert.equal(changed.scopeRevision,1);
+  assert.equal(changed.guestReferenceHistory[0].priorStatus,'scoped');
+  const duplicate=await upload(replacement,bytes,rid);assert.equal(duplicate.status,200);assert.equal((await duplicate.json()).file.id,receipt.id);
+  assert.equal((await upload(replacement,Buffer.from('Different academic reference cannot reuse the same request identity.'),rid)).status,409);
+  assert.equal(await files.countDocuments({quoteId:q}),before+1);
+  assert.equal(await quotes.countDocuments({contactEmail:guestEmail}),1);
+  const download=await fetch(url+'/api/academic/quote-files/'+receipt.id,{headers:{Cookie:rootCookie}});
+  assert.equal(download.status,200);assert.deepEqual(Buffer.from(await download.arrayBuffer()),bytes);
+  await call('/academic/quote-files/'+receipt.id,{cookie:studentCookie},403);
+  assert.equal((await view(replacement)).data.upload.files[0].id,receipt.id);
+  await call('/academic/quotes/'+q+'/scope',withAuth(rootCookie,{decision:'approved',note:'Old scope version cannot authorize these new instructions.'}),409);
+  await call('/academic/quotes/'+q+'/offer',withAuth(rootCookie,{priceMinor:54000,deliverables:'Stale scope must not produce an offer.',terms:'These terms were not reviewed after the new attachment.'}),409);
+  await call('/academic/quotes/'+q+'/scope',withAuth(rootCookie,{scopeRevision:1,
+   decision:'approved',note:'Reviewed the original permitted feedback scope together with the guest instructions.'}));
   await call('/academic/quotes/'+q+'/offer',withAuth(rootCookie,{
-   priceMinor:54000,deliverables:'Privately discussed research consultation and permitted reference verification.',
+   scopeRevision:1,priceMinor:54000,deliverables:'Privately discussed research consultation and permitted reference verification.',
    terms:'Private academic service agreement and permitted scope acceptance in the secured workspace.'}));
+  await view(replacement,q,404);assert.equal((await upload(replacement,bytes)).status,404);
+  console.log('SCENARIO WITNESS V11: verified private guest supporting instructions, recovery, scanner rejection, idempotency, exact readback, unrelated Student denial and fresh scope review; no duplicate enquiry');
   const items=await db.collection('academic_notification_deliveries').find({
    to:guestEmail,kind:'quotation'}).toArray();
   assert.equal(items.length,1);
