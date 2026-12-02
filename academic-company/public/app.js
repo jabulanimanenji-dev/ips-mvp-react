@@ -3,7 +3,7 @@ const root=document.getElementById('app');
 // Discard stale asynchronous workroom results after a role, tab or case transition.
 let workEpoch=0;
 const state={account:null,catalogue:null,page:'home',category:'all',registerRole:'student',service:'',tab:'overview',opened:'',
- message:'',error:'',busy:false,workPage:0,backStack:[],isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestOfferLink:null,guestOffer:null,guestOfferError:'',contactPage:1,contactKind:'general'};
+ message:'',error:'',busy:false,workPage:0,backStack:[],isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestVerification:null,guestOfferLink:null,guestOffer:null,guestOfferError:'',contactPage:1,contactKind:'general'};
 const setBusy=value=>{state.busy=value;root.dataset.ipsBusy=String(value)};
 setBusy(false);
 // Every screen has a Back control. Native browser Back restores the same in-app context.
@@ -255,10 +255,23 @@ function quote(){
  form(guest?'guest-quote':'student-quote',
  (guest?field('Private username','username','text','Choose a username')+
  field('Email address','email','email','you@example.com'):'')+
- quoteFields(guest)+(guest?privacyCheck:''),'Send request'))+'</main>');
+ quoteFields(guest)+(guest?privacyCheck:''),'Send request'))+
+ (guest?panel('Already requested a quotation?','Request a replacement verification email without creating a second enquiry.',
+  buttonRoute('Resend quotation verification','guest-verification')):'')+'</main>');
  const el=root.querySelector('select[name=serviceId]');if(el&&state.service)el.value=state.service;
  const due=root.querySelector('input[name=deadline]');if(due)due.min=new Date().toISOString().slice(0,10);
  updateServiceGuidance();
+}
+function guestVerificationPage(){
+ state.page='guest-verification';
+ shell('<main class="page quote-page">'+intro('PRIVATE QUOTATION VERIFICATION','Verify your academic enquiry',
+  'Keep your original quotation reference. A delayed or expired email does not require you to submit the academic brief again.')+
+  flash()+panel('Request a replacement email','IPS will only send a replacement to the original reply email, if the enquiry is still awaiting verification.',
+   form('guest-confirm-resend',field('Original email','email','email','you@example.com')+
+    field('Quotation reference','reference','text','IPS-Q-…'),'Resend quotation verification link'))+
+  '<div class="action-row">'+buttonRoute('Return to quotation request','quote')+buttonRoute('Sign in','login')+'</div></main>');
+ const f=root.querySelector('form[data-form="guest-confirm-resend"]');
+ if(f&&state.guestVerification){f.elements.email.value=state.guestVerification.email||'';f.elements.reference.value=state.guestVerification.reference||''}
 }
 function guestOfferPage(){
  state.page='guest-offer';
@@ -309,7 +322,7 @@ function auth(title,subtitle,formContent,extras=''){
 }
 function login(){state.page='login';auth('Welcome back','Sign in to your Student / Researcher, Specialist or authorized IPS staff workspace.',
  form('login',field('Email or Student username','email','text','Email or private username')+field('Password','password','password'),'Open my IPS workspace'),
- '<div class="action-row">'+buttonRoute('Get started','register')+buttonRoute('Forgot password?','recover')+buttonRoute('Resend email verification','resend')+buttonRoute('Pending Specialist application','applicant-access')+'</div>')}
+ '<div class="action-row">'+buttonRoute('Get started','register')+buttonRoute('Forgot password?','recover')+buttonRoute('Resend email verification','resend')+buttonRoute('Resend quotation verification','guest-verification')+buttonRoute('Pending Specialist application','applicant-access')+'</div>')}
 function applicantAccess(){
  state.page='applicant-access';auth('Review your Specialist application','This restricted area lets verified pending applicants submit professional evidence. It does not grant academic job access.',
   form('applicant-access',field('Verified email','email','email','you@example.com')+field('Password','password','password'),'Open my application'),
@@ -390,8 +403,10 @@ function tokenForm(kind){
  const contents='<input type="hidden" name="token" value="'+e(token)+'"><input type="hidden" name="email" value="'+e(mail)+'">'+
  (['guestconfirm','contactverify'].includes(kind)?'<input type="hidden" name="reference" value="'+e(params.get('ref')||'')+'">':'')+
  (['recover','invite'].includes(kind)?field('New strong password','password','password','8+ characters, uppercase, number and symbol')+field('Confirm password','confirmPassword','password'):'');
+ if(kind==='guestconfirm')state.guestVerification={email:mail,reference:params.get('ref')||''};
  state.page=kind;auth(headline,'This private link expires and can only be used once.',form(kind,contents,
- kind==='guestconfirm'?'Confirm my academic enquiry':kind==='contactverify'?'Verify my written request':kind==='verify'?'Verify my email':'Secure my account'));
+ kind==='guestconfirm'?'Confirm my academic enquiry':kind==='contactverify'?'Verify my written request':kind==='verify'?'Verify my email':'Secure my account'),
+ kind==='guestconfirm'?'<div class="action-row">'+buttonRoute('Resend quotation verification','guest-verification')+'</div>':'');
 }
 function departmentsForRole(a){
  if(a.role==='student')return [['overview','Overview'],['inbox','Inbox & messages'],['notifications','Updates'],
@@ -1461,9 +1476,9 @@ function render(){
  for(const k of ['verify','recover','invite','guestconfirm','contactverify'])if(params.has(k)){tokenForm(k);return}
  if(state.page==='guest-offer'){guestOfferPage();return}
  if(state.rootEntry&&!state.account&&!['recover','recovery'].includes(state.page))return rootLogin();
- if(state.account&&!['quote','services','service','how','privacy','contact','recover','resend'].includes(state.page))return work();
+ if(state.account&&!['quote','services','service','how','privacy','contact','recover','resend','guest-verification'].includes(state.page))return work();
  switch(state.page){case 'services':services();break;case 'service':serviceDetail();break;
- case 'how':how();break;case 'privacy':privacy();break;case 'contact':contact();break;case 'quote':quote();break;
+ case 'how':how();break;case 'privacy':privacy();break;case 'contact':contact();break;case 'quote':quote();break;case 'guest-verification':guestVerificationPage();break;
  case 'login':login();break;case 'applicant-access':applicantAccess();break;case 'applicant':applicantPage();break;case 'recover':case 'recovery':recovery();break;case 'resend':resendVerification();break;
  case 'register':register(state.registerRole==='specialist'?'specialist':'student');break;
  case 'specialist':register('specialist');break;case 'recovery':recovery();break;
@@ -1541,7 +1556,18 @@ async function submit(name,formNode){
   }
   data.requestId=formNode.ipsIntakeRequestId;
  }
- if(name==='guest-quote'){const r=await api('/academic/guest-quote',{method:'POST',body:data});state.page='login';return r.confirmationRequired?'Your private academic enquiry '+r.reference+' needs email confirmation. IPS has sent a one-use link.':'Your private academic enquiry '+r.reference+' is already verified.'}
+ if(name==='guest-quote'){
+  const r=await api('/academic/guest-quote',{method:'POST',body:data});
+  state.guestVerification={email:data.email,reference:r.reference};
+  state.page=r.confirmationRequired?'guest-verification':'login';
+  return r.confirmationRequired?'Your private academic enquiry '+r.reference+' needs email confirmation. '+r.message:
+   'Your private academic enquiry '+r.reference+' is already verified.';
+ }
+ if(name==='guest-confirm-resend'){
+  const r=await api('/academic/guest-confirm/resend',{method:'POST',body:data});
+  state.guestVerification={email:data.email,reference:data.reference};state.page='guest-verification';
+  return r.message;
+ }
   if(name==='guest-offer-resend'){
   await api('/academic/guest-offer/resend',{method:'POST',body:data});
   return 'If IPS has an eligible verified quotation under that email, a fresh private link has been queued.';

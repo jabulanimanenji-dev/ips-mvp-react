@@ -377,8 +377,20 @@ try{
   guestReference=q.data.reference;
   // Model an accepted provider call whose worker lost the acknowledgment. The
   // original stored token, reference and stable provider key must be reused.
-  await db.collection('academic_quotations').updateOne({id:guestReference},
-   {$unset:{intakeEmailAccepted:''},$set:{intakeEmailLease:'expired-test-lease',intakeEmailLeaseUntil:new Date(0)}});
+  const quoteCollection=db.collection('academic_quotations'),mailCollection=db.collection('academic_evaluation_mail');
+  const recorded=await quoteCollection.findOne({id:guestReference});
+  assert.equal(recorded.guestVerificationDelivery.status,'synthetic_dispatched');
+  const original=await inbox(guestEmail,'Confirm your confidential IPS Academic Services quotation request');
+  const originalCode=token(original,'guestconfirm');
+  assert.ok(!JSON.stringify(recorded).includes(originalCode));
+  await quoteCollection.updateOne({id:guestReference},{$set:{
+   'guestVerificationDelivery.status':'pending','guestVerificationDelivery.nextAttemptAt':new Date(0)}});
+  for(let i=0;i<35;i++){
+   const row=await quoteCollection.findOne({id:guestReference});
+   if(row.guestVerificationDelivery.status==='synthetic_dispatched')break;await sleep(250);
+  }
+  assert.equal((await quoteCollection.findOne({id:guestReference})).guestVerificationDelivery.status,'synthetic_dispatched');
+  assert.equal(await mailCollection.countDocuments({idempotencyKey:recorded.guestVerificationDelivery.id}),1);
   const replay=await call('/academic/guest-quote',{method:'POST',body:payload},202);
   // No employee can read or respond to the unverified guest's private brief.
   for(const cookie of [rootCookie,managerCookie,staffCookie]){
@@ -393,14 +405,29 @@ try{
   assert.equal(await db.collection('academic_evaluation_mail').countDocuments({
    to:guestEmail,subject:'Confirm your confidential IPS Academic Services quotation request'}),1,
    'Retry must not issue a second verification email');
-  const doc=await inbox(guestEmail,'Confirm your confidential IPS Academic Services quotation request');
-  const vt=token(doc,'guestconfirm');
+  await quoteCollection.updateOne({id:guestReference},{$set:{verifyUntil:new Date(0)}});
+  await call('/academic/guest-confirm',{method:'POST',body:{email:guestEmail,reference:guestReference,token:originalCode}},400);
+  const wrong=await call('/academic/guest-confirm/resend',{method:'POST',body:{email:'wrong-'+guestEmail,reference:guestReference}},202);
+  assert.equal((await quoteCollection.findOne({id:guestReference})).guestVerificationDelivery.id,recorded.guestVerificationDelivery.id);
+  const reissue=await call('/academic/guest-confirm/resend',{method:'POST',body:{email:guestEmail,reference:guestReference}},202);
+  assert.deepEqual(reissue.data,wrong.data,'Resend must not disclose email/reference ownership');
+  const fresh=await quoteCollection.findOne({id:guestReference});
+  assert.notEqual(fresh.guestVerificationDelivery.id,recorded.guestVerificationDelivery.id);
+  let doc;for(let i=0;i<30;i++){doc=await mailCollection.findOne({idempotencyKey:fresh.guestVerificationDelivery.id});if(doc)break;await sleep(250)}
+  assert.ok(doc?.text);const vt=token(doc,'guestconfirm');assert.notEqual(vt,originalCode);
+  await call('/academic/guest-confirm/resend',{method:'POST',body:{email:guestEmail,reference:guestReference}},202);
+  assert.equal((await quoteCollection.findOne({id:guestReference})).guestVerificationDelivery.id,fresh.guestVerificationDelivery.id);
+  assert.equal(await quoteCollection.countDocuments({id:guestReference}),1);
+  await call('/academic/guest-confirm',{method:'POST',body:{email:guestEmail,reference:guestReference,token:originalCode}},400);
   await call('/academic/guest-confirm',{method:'POST',body:{email:guestEmail,reference:guestReference,token:vt}});
   await call('/academic/guest-confirm',{method:'POST',body:{email:guestEmail,reference:guestReference,token:vt}},400);
   const r=await call('/academic/quotes/claim',withAuth(studentCookie,{reference:guestReference}));
   assert.equal(r.data.quote.serviceId,'literature-reviews');
   assert.equal(r.data.alreadyLinked,true);
   assert.equal(r.data.quote.studentId,(await db.collection('academic_accounts').findOne({email:studentMail})).id);
+  assert.equal((await quoteCollection.findOne({id:guestReference})).guestVerificationDelivery,undefined);
+  await call('/academic/guest-confirm/resend',{method:'POST',body:{email:guestEmail,reference:guestReference}},202);
+  assert.equal((await quoteCollection.findOne({id:guestReference})).guestVerificationDelivery,undefined);
  });
  await assertCheck('Parallel signed-in enquiry retries create one case and reject conflicting reuse',async()=>{
   const payload={...brief('academic-editing'),subject:'Retry qualification '+random(),requestId:crypto.randomUUID()};

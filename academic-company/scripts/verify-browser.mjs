@@ -258,7 +258,24 @@ try{
   assert.ok(confirmation,'Guest must get a genuine one-use verification link');
   const quoteId=confirmation.match(/&ref=(IPS-Q-[A-F0-9]{18})/)?.[1];
   assert.ok(quoteId);
+  await mongo.db.collection('academic_quotations').updateOne({id:quoteId},{$set:{verifyUntil:new Date(0)}});
   await publicPage.goto(confirmation,{waitUntil:'domcontentloaded'});
+  await publicPage.getByRole('button',{name:'Confirm my academic enquiry'}).click();
+  await publicPage.getByText('The private enquiry confirmation expired or was already used.',{exact:false}).waitFor();
+  await publicPage.getByRole('button',{name:'Resend quotation verification',exact:true}).click();
+  const recovery=publicPage.locator('form[data-form=guest-confirm-resend]');
+  assert.equal(await recovery.locator('[name=email]').inputValue(),guestMail);
+  assert.equal(await recovery.locator('[name=reference]').inputValue(),quoteId);
+  await recovery.getByRole('button',{name:'Resend quotation verification link'}).click();
+  await publicPage.getByText('IPS is processing a replacement one-use link',{exact:false}).waitFor();
+  const replacement=await waitForFreshMail({to:guestMail,subject:'Confirm your confidential IPS Academic Services quotation request'},verification._id);
+  const freshLink=replacement.text.match(/http:\/\/127\.0\.0\.1:18122\/#guestconfirm=[^\s]+/)?.[0];
+  assert.ok(freshLink&&freshLink!==confirmation);
+  assert.equal(await mongo.db.collection('academic_quotations').countDocuments({contactEmail:guestMail}),1);
+  await publicPage.goto(confirmation,{waitUntil:'domcontentloaded'});
+  await publicPage.getByRole('button',{name:'Confirm my academic enquiry'}).click();
+  await publicPage.getByText('The private enquiry confirmation expired or was already used.',{exact:false}).waitFor();
+  await publicPage.goto(freshLink,{waitUntil:'domcontentloaded'});
   await publicPage.getByRole('button',{name:'Confirm my academic enquiry'}).click();
   await publicPage.getByText('Your enquiry is verified.',{exact:false}).waitFor();
   assert.equal(await publicPage.locator('form[data-form=register]').count(),0,

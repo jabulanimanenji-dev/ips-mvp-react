@@ -1,12 +1,14 @@
 // Durable one-use challenge delivery without storing plaintext challenge tokens
 // or token-bearing URLs. The session signing secret is never persisted here.
 // The same challenge identity regenerates the same token and provider payload.
+import {academicIntegrityNotice} from './catalogue.mjs';
 const specs={
  verify:{collection:'accounts',hash:'challengeHash',until:'challengeUntil',delivery:'verificationDelivery',prefix:'verify',minutes:20},
  recover:{collection:'accounts',hash:'recoveryHash',until:'recoveryUntil',delivery:'recoveryDelivery',prefix:'recover',minutes:20},
  root_recover:{collection:'rootCredentials',hash:'recoveryHash',until:'recoveryUntil',delivery:'recoveryDelivery',prefix:'root-recover',minutes:20},
  invite:{collection:'accounts',hash:'invitationHash',until:'invitationUntil',delivery:'invitationDelivery',prefix:'invitation',minutes:1440},
- contact:{collection:'publicContacts',hash:'verificationHash',until:'verificationUntil',delivery:'verificationDelivery',prefix:'public-contact',minutes:20}
+ contact:{collection:'publicContacts',hash:'verificationHash',until:'verificationUntil',delivery:'verificationDelivery',prefix:'public-contact',minutes:20},
+ guest_quote:{collection:'quotes',hash:'verifyHash',until:'verifyUntil',delivery:'guestVerificationDelivery',prefix:'academic-quote',minutes:20}
 };
 export function challengeSpec(kind){
  if(!Object.hasOwn(specs,kind))throw Error('Unknown IPS challenge type');
@@ -27,6 +29,7 @@ function eligible(kind,row){
  if(kind==='recover')return row.verified===true&&['active','pending_review'].includes(row.status);
  if(kind==='invite')return row.status==='invited'&&row.verified===false&&['manager','staff'].includes(row.role);
  if(kind==='contact')return row.status==='awaiting_verification'&&row.contactVerified===false;
+ if(kind==='guest_quote')return row.status==='awaiting_contact_verification'&&row.contactVerified!==true&&row.studentId===''&&row.contactChannel==='email';
  return kind==='root_recover';
 }
 export function eligibilityFilter(kind){
@@ -34,24 +37,28 @@ export function eligibilityFilter(kind){
  if(kind==='recover')return {status:{$in:['active','pending_review']},verified:true};
  if(kind==='invite')return {status:'invited',verified:false,role:{$in:['manager','staff']}};
  if(kind==='contact')return {status:'awaiting_verification',contactVerified:false};
+ if(kind==='guest_quote')return {status:'awaiting_contact_verification',contactVerified:{$ne:true},studentId:'',contactChannel:'email'};
  return {};
 }
+const challengeDestination=(kind,row)=>kind==='root_recover'?row.id:kind==='guest_quote'?row.contactEmail:row.email;
 export function challengePayload(ctx,kind,row){
  const spec=challengeSpec(kind),delivery=row?.[spec.delivery];
  if(!delivery||delivery.kind!==kind||!eligible(kind,row)||!(row[spec.until] instanceof Date)||
-  row[spec.until]<=ctx.now()||delivery.to!==(kind==='root_recover'?row.id:row.email))return null;
+  row[spec.until]<=ctx.now()||delivery.to!==challengeDestination(kind,row))return null;
  const token=deriveChallenge(ctx,kind,row.id,delivery.nonce);
  if(ctx.security.digest(spec.prefix+':'+token)!==row[spec.hash])return null;
- const fragment=kind==='root_recover'?'recover':kind==='contact'?'contactverify':kind;
+ const fragment=kind==='root_recover'?'recover':kind==='contact'?'contactverify':kind==='guest_quote'?'guestconfirm':kind;
  const url=ctx.config.origin+'/#'+fragment+'='+token+'&email='+encodeURIComponent(delivery.to)+
-  (kind==='contact'?'&ref='+encodeURIComponent(row.id):'');
+  (['contact','guest_quote'].includes(kind)?'&ref='+encodeURIComponent(row.id):'');
  const subject=kind==='verify'?'Confirm your IPS Academic Services email':
   kind==='recover'?'Your private IPS password recovery':
   kind==='root_recover'?'Nyoro IPS Root Admin password recovery':
-  kind==='invite'?'Your IPS Academic Services department invitation':'Confirm your written IPS Academic Services request';
+  kind==='invite'?'Your IPS Academic Services department invitation':
+  kind==='guest_quote'?'Confirm your confidential IPS Academic Services quotation request':'Confirm your written IPS Academic Services request';
  const explanation=kind==='invite'?'You have been invited to IPS Academic Services as '+row.role+
   ' in your assigned department. Only you may choose your password.':
   kind==='contact'?'Confirm ownership of your reply email before IPS reviews your written request.':
+  kind==='guest_quote'?'Your private academic enquiry '+row.id+' was received. Confirm ownership of your reply email before IPS reviews it. '+academicIntegrityNotice:
   kind==='verify'?'Confirm that you own this email address.':'Use this one-time password recovery link.';
  return {to:delivery.to,subject,text:explanation+'\nOpen before '+row[spec.until].toISOString()+': '+url+
   '\n\nIPS communicates in writing. Never share this link or token with an administrator.',key:delivery.id};
@@ -102,9 +109,9 @@ export async function dispatchChallenge(ctx,kind,id,expectedId){
  return {accepted:true,queued:false};
 }
 export async function issueChallenge(ctx,kind,row){
- const s=challengeSpec(kind),prepared=prepareChallenge(ctx,kind,row.id,kind==='root_recover'?row.id:row.email);
+ const s=challengeSpec(kind),prepared=prepareChallenge(ctx,kind,row.id,challengeDestination(kind,row));
  const updated=await ctx.db[s.collection].updateOne({id:row.id,...eligibilityFilter(kind),
-  ...(kind==='root_recover'?{}:{email:row.email})},{$set:prepared.fields});
+  ...(kind==='root_recover'?{}:kind==='guest_quote'?{contactEmail:row.contactEmail}:{email:row.email})},{$set:prepared.fields});
  if(updated.matchedCount!==1)return {accepted:false,queued:false};
  return dispatchChallenge(ctx,kind,row.id,prepared.id);
 }

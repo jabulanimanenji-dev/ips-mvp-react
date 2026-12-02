@@ -115,6 +115,7 @@ await Promise.all([
  db.accounts.createIndex({usernameKey:1},{unique:true,partialFilterExpression:{usernameKey:{$type:'string'}}}),
  db.quotes.createIndex({studentId:1,createdAt:-1}),
  db.quotes.createIndex({contactEmail:1}),
+  db.quotes.createIndex({'guestVerificationDelivery.status':1,'guestVerificationDelivery.nextAttemptAt':1}),
  db.quotes.createIndex({status:1,commissionProjectionPending:1,clientDecisionAt:1}),
  db.projects.createIndex({status:1,withdrawalProjectionPending:1,cancelledAt:1}),
  db.projects.createIndex({status:1,'assignmentOffer.specialistId':1}),
