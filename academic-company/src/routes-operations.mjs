@@ -8,7 +8,7 @@ import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {SERVICE_MAP,requiredServiceIds} from './catalogue.mjs';
 import {availableSpecialists,scopeFeasibility,ensureCoverageNotice,coverageStages,coverageResolution} from './specialist-continuity.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
-import {studentDocumentVisible,specialistDocumentVisible,exactField,updatedMilestones} from './case-lifecycle.mjs';
+import {studentDocumentVisible,specialistDocumentVisible,exactField,updatedMilestones,assignmentWorkFence,documentAssignment} from './case-lifecycle.mjs';
 import {syncSpecialistCapacity,acceptedAgreement,ensureAcceptedFee} from './assignment-recovery.mjs';
 import {departments,caseCoveragePolicy,managerMayTransfer,replacementFilter,caseTransferPlan} from './department-handoff.mjs';
 import {deliveryRetryFilter,mayRetryDelivery,deliveryExceptionStates} from './communication-identity.mjs';
@@ -492,11 +492,10 @@ export function registerOperationsRoutes(ctx){
   const file={id,commissionId:p.id,studentId:p.studentId,specialistId:'',
    filename:checked.filename,mime:checked.mime,purpose:'deliverable',
    kind:'academic_submission',...blob,scanStatus:scanned,createdAt:at,
-   uploadedBy:rootEmail,rootSubmission:true,revision:p.revisionCount||0};
+   uploadedBy:rootEmail,rootSubmission:true,revision:p.revisionCount||0,...documentAssignment(p)};
   const stored=await persistNewDocument({collection:db.files,bucket:documentBucket,file,
    incident:uncertainDocumentIncident(ctx,p.id),commit:()=>db.projects.findOneAndUpdate({id:p.id,status:p.status,
-    fulfilmentMode:'root',paymentStatus:exactField(p,'paymentStatus'),revisionCount:exactField(p,'revisionCount'),
-    pendingFileId:exactField(p,'pendingFileId')},
+    ...assignmentWorkFence(p)},
     {$set:{status:'qa_pending',pendingFileId:id,qaSubmittedAt:at,qaMode:'root_supervised_exception',updatedAt:at}},{returnDocument:'after'})});
   if(!stored.accepted)return res.status(409).json({error:'The Root-managed job changed during upload. Refresh before retrying.'});
   await audit(req.actor,'academic_root_gridfs_deliverable_submitted',p.id,{
@@ -530,12 +529,10 @@ export function registerOperationsRoutes(ctx){
    filename,mime,purpose,kind:purpose==='reference'?'client_reference':'academic_submission',
    sha256:crypto.createHash('sha256').update(buffer).digest('hex'),fileData:buffer,scanStatus,
    createdAt:now(),uploadedBy:req.rootOperatorId||a.id,revision:p.revisionCount||0,
-   rootSubmission:a.role==='root'};
+   ...(purpose==='deliverable'?documentAssignment(p):{}),rootSubmission:a.role==='root'};
   await db.files.insertOne(file);
   if(purpose==='deliverable'){
-   const updated=await db.projects.updateOne({id:p.id,status:p.status,
-    specialistId:exactField(p,'specialistId'),fulfilmentMode:exactField(p,'fulfilmentMode'),
-    revisionCount:exactField(p,'revisionCount'),paymentStatus:exactField(p,'paymentStatus')},
+   const updated=await db.projects.updateOne({id:p.id,status:p.status,...assignmentWorkFence(p)},
     {$set:{pendingFileId:file.id,status:'qa_pending',qaSubmittedAt:file.createdAt,updatedAt:now()}});
    if(!updated.modifiedCount){await db.files.deleteOne({id:file.id});return res.status(409).json({error:'The academic case changed while uploading. Try again.'})}
    await notify(rootEmail,'Academic deliverable submitted for QA on '+p.id,'quality');
@@ -805,10 +802,10 @@ export function registerOperationsRoutes(ctx){
   const file={id:uid('AF'),commissionId:p.id,studentId:p.studentId,specialistId:'',
    filename:source.filename,mime:source.mime,purpose:'deliverable',kind:'academic_submission',
    sha256,fileData:buffer,scanStatus:source.scanStatus||'legacy_unverified',createdAt:now(),uploadedBy:rootEmail,
-   revision:p.revisionCount||0,rootSubmission:true,privateExternalSourceId:source.id};
+   revision:p.revisionCount||0,rootSubmission:true,...documentAssignment(p),privateExternalSourceId:source.id};
   await db.files.insertOne(file);
   const updated=await db.projects.findOneAndUpdate({id:p.id,status:'root_in_progress',
-   fulfilmentMode:'root'},{$set:{pendingFileId:file.id,status:'qa_pending',qaSubmittedAt:file.createdAt,updatedAt:now(),
+   ...assignmentWorkFence(p)},{$set:{pendingFileId:file.id,status:'qa_pending',qaSubmittedAt:file.createdAt,updatedAt:now(),
    qaMode:'root_supervised_exception'}},{returnDocument:'after'});
   if(!updated){
    await db.files.deleteOne({id:file.id});

@@ -1,6 +1,17 @@
 // Pure transition plans: approval, release pointer and milestone state
 // must be committed in one compare-and-set on the actual commission.
 export const exactField=(row,key)=>Object.hasOwn(row,key)?row[key]:{$exists:false};
+// All asynchronous document writers must fence the exact assignment and
+// current artifact. A Specialist may leave and subsequently accept the same
+// case again: actor, state and revision alone are not a sufficient CAS.
+export const assignmentWorkFence=row=>({
+ assignmentVersion:exactField(row,'assignmentVersion'),
+ specialistId:exactField(row,'specialistId'),fulfilmentMode:exactField(row,'fulfilmentMode'),
+ revisionCount:exactField(row,'revisionCount'),paymentStatus:exactField(row,'paymentStatus'),
+ pendingFileId:exactField(row,'pendingFileId')
+});
+export const documentAssignment=row=>Number.isSafeInteger(row.assignmentVersion)?
+ {assignmentVersion:row.assignmentVersion}:{};
 export function updatedMilestones(row,changes,at){
  return Array.isArray(row.milestones)?row.milestones.map(m=>
   Object.hasOwn(changes,m.name)?{...m,status:changes[m.name],at}:m):[];
@@ -22,6 +33,7 @@ export const reviewedArtifactMatches=(requested,current)=>typeof requested==='st
 export function deliverableMatches(row,file,sandbox){
  return !!row&&!!file&&typeof row.pendingFileId==='string'&&row.pendingFileId.length>0&&
   file.id===row.pendingFileId&&file.commissionId===row.id&&
+  (!Object.hasOwn(file,'assignmentVersion')||file.assignmentVersion===row.assignmentVersion)&&
   (file.purpose==='deliverable'||['academic_submission','specialist_submission'].includes(file.kind))&&
   (file.scanStatus==='clean'||sandbox&&file.scanStatus==='synthetic_not_scanned');
 }
@@ -32,10 +44,8 @@ export function qualityTransition(row,file,actor,decision,note,at,sandbox){
  const approved=decision==='approve';
  const qaMode=row.fulfilmentMode==='root'&&actor.role==='root'?
   'root_supervised_exception':'independent_ips_review';
- const filter={id:row.id,status:'qa_pending',pendingFileId:file.id,
-  revisionCount:exactField(row,'revisionCount'),specialistId:exactField(row,'specialistId'),
-  fulfilmentMode:exactField(row,'fulfilmentMode'),paymentStatus:exactField(row,'paymentStatus'),
-  qaOwnerId:exactField(row,'qaOwnerId')};
+ const filter={id:row.id,status:'qa_pending',...assignmentWorkFence(row),
+  pendingFileId:file.id,qaOwnerId:exactField(row,'qaOwnerId')};
  const set={status:approved?'client_delivery':'correction_requested',
   qaReviewer:actor.id,qaDecision:decision,qaNote:note,qaMode,updatedAt:at,
   milestones:updatedMilestones(row,{'Academic quality assurance':approved?'complete':'pending',

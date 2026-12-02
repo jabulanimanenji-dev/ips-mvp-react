@@ -169,6 +169,66 @@ try{
  assert.ok(await db.collection('academic_audit_events').findOne({action:'academic_private_document_download_authorized',ref:project.id}),'Authorized document access was not audited');
  const rootAudit=await request('/administration/audit',{cookie:rootCookie});
  assert.equal(rootAudit.status,200);assert.ok(rootAudit.json.events.length>10);
+ // Verify the exact successful voluntary replacement journey, not a copied
+ // compensation summary or a fixture invented after the restore.
+ const replacementCases=await db.collection('academic_commissions').find({
+  subject:'Fictional replacement recovery witness',status:'completed',studentId:student.id,
+  'assignmentReplacementHistory.0.fromSpecialistId':specialist.id
+ }).toArray();
+ assert.equal(replacementCases.length,1,'Exact completed replacement recovery witness is required');
+ const replacement=replacementCases[0],history=replacement.assignmentReplacementHistory;
+ assert.equal(history.length,1);assert.equal(history[0].feeAgreement.specialistId,specialist.id);
+ assert.equal(history[0].feeAgreement.version,1);assert.equal(history[0].feeAgreement.feeMinor,12000);
+ assert.equal(replacement.acceptedAssignment.version,2);assert.equal(replacement.acceptedAssignment.feeMinor,14000);
+ assert.equal(replacement.acceptedAssignment.specialistId,replacement.specialistId);
+ assert.equal(replacement.paymentStatus,'synthetic_test_only');
+ const successor=await db.collection('academic_accounts').findOne({id:replacement.specialistId});
+ assert.ok(successor&&successor.id!==specialist.id&&successor.role==='specialist');
+ const successorCookie=await login(successor.email,'ReplacementRestoreTest2027!');
+ const originalFee=await db.collection('academic_specialist_compensation').findOne({commissionId:replacement.id});
+ const newFee=await db.collection('academic_specialist_replacement_compensation').findOne({commissionId:replacement.id,assignmentVersion:2});
+ assert.equal(originalFee.id,history[0].compensationRecordId);
+ assert.equal(originalFee.specialistId,specialist.id);assert.equal(originalFee.proposedFeeMinor,12000);
+ assert.equal(newFee.specialistId,successor.id);assert.equal(newFee.proposedFeeMinor,14000);
+ assert.equal(originalFee.status,'accepted');assert.equal(newFee.status,'accepted');
+ const feePath='/finance/compensation/'+replacement.id;
+ const first=(await request(feePath,{cookie:specialistCookie}));
+ const second=(await request(feePath,{cookie:successorCookie}));
+ const both=(await request(feePath,{cookie:rootCookie}));
+ assert.equal(first.status,200);assert.equal(second.status,200);assert.equal(both.status,200);
+ assert.deepEqual(first.json.agreements.map(a=>a.recordId),[originalFee.id]);
+ assert.deepEqual(second.json.agreements.map(a=>a.recordId),[newFee.id]);
+ assert.deepEqual(both.json.agreements.map(a=>a.recordId).sort(),[originalFee.id,newFee.id].sort());
+ assert.equal((await request(feePath,{cookie:studentCookie})).status,403);
+ assert.ok((await db.collection('academic_specialist_replacement_compensation').indexes()).some(i=>
+  i.unique&&i.key.commissionId===1&&i.key.assignmentVersion===1));
+ const rp='/academic/commissions/'+replacement.id;
+ assert.equal((await request(rp,{cookie:specialistCookie})).status,403);
+ assert.equal((await request(rp,{cookie:successorCookie})).status,200);
+ const clientReplacement=await request(rp,{cookie:studentCookie});
+ assert.equal(clientReplacement.status,200);
+ assert.ok(!('assignmentReplacementHistory' in clientReplacement.json.commission));
+ assert.ok(!('acceptedAssignment' in clientReplacement.json.commission));
+ const oldDraft=await db.collection('academic_private_files').findOne({commissionId:replacement.id,filename:'former-private-draft.txt'});
+ const reference=await db.collection('academic_private_files').findOne({commissionId:replacement.id,filename:'replacement-reference.txt'});
+ const final=await db.collection('academic_private_files').findOne({commissionId:replacement.id,id:replacement.releasedFileId});
+ assert.ok(oldDraft&&reference&&final);
+ assert.equal(final.filename,'replacement-approved-feedback.txt');
+ assert.equal(final.assignmentVersion,2);
+ for(const actorCookie of [specialistCookie,successorCookie,studentCookie])
+  assert.equal((await request('/academic/files/'+oldDraft.id,{cookie:actorCookie})).status,403);
+ for(const [file,actorCookie] of [[oldDraft,rootCookie],[reference,successorCookie],[final,studentCookie]]){
+  const res=await fetch(base+'/api/academic/files/'+file.id,{headers:{Cookie:actorCookie}});
+  assert.equal(res.status,200);
+  assert.equal(crypto.createHash('sha256').update(Buffer.from(await res.arrayBuffer())).digest('hex'),file.sha256);
+ }
+ const privateMessages=await db.collection('academic_case_messages').find({commissionId:replacement.id,
+  specialistRecipientId:specialist.id,audience:'specialist'}).toArray();
+ assert.ok(privateMessages.length>0);
+ const successorMessages=await request(rp+'/messages',{cookie:successorCookie});
+ assert.equal(successorMessages.status,200);
+ assert.ok(!successorMessages.json.messages.some(m=>privateMessages.some(old=>old.id===m.id)));
+ console.log('IPS_REPLACEMENT_RECOVERY_GREEN two independent signed-in Specialists, original and replacement fee records, exact approved delivery and private draft/reference SHA256, preserved confidentiality and payment boundary');
  const index=await db.collection('academic_accounts').indexes();assert.ok(index.some(i=>i.name==='email_1'));
  const outsider=await request('/academic/commissions/'+project.id);
  assert.equal(outsider.status,403);

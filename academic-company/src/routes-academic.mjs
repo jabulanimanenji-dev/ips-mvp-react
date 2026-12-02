@@ -8,7 +8,7 @@ import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {reviewedVersion,quoteDecisionPlan,sameQuoteDecision,ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commission.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
 import {persistNewDocument,uncertainDocumentIncident} from './document-persistence.mjs';
-import {qualityTransition,clientDecisionTransition,studentDocumentVisible,specialistDocumentVisible,exactField,reviewedArtifactMatches,updatedMilestones} from './case-lifecycle.mjs';
+import {qualityTransition,clientDecisionTransition,studentDocumentVisible,specialistDocumentVisible,exactField,reviewedArtifactMatches,updatedMilestones,assignmentWorkFence,documentAssignment} from './case-lifecycle.mjs';
 import {reserveSpecialistCapacity,releaseReservation,reservationFilter,syncSpecialistCapacity} from './assignment-recovery.mjs';
 import {scopeFeasibility} from './specialist-continuity.mjs';
 
@@ -708,7 +708,7 @@ export function registerAcademicRoutes(ctx){
   if(!authorize(req,res,['specialist']))return;
   const p=await db.projects.findOne({id:req.params.id,specialistId:req.actor.id,
    status:{$in:['specialist_assigned','correction_requested','student_revision_requested']}});
-  if(!p)return res.status(409).json({error:'No assigned academic work is ready for submission.'});
+  if(!p||!p.paymentStatus||p.paymentStatus==='not_collected')return res.status(409).json({error:'No commissioned academic work is ready for submission.'});
   const filename=normalizeFilename(req.body?.filename),mime=String(req.body?.mime||''),
    data=String(req.body?.data||'');
   const mimes=['text/plain','application/pdf','application/vnd.openxmlformats-officedocument.wordprocessingml.document'];
@@ -725,11 +725,11 @@ export function registerAcademicRoutes(ctx){
   const file={id:uid('AF'),commissionId:p.id,studentId:p.studentId,specialistId:p.specialistId,
    filename,mime,sha256:crypto.createHash('sha256').update(buffer).digest('hex'),
    fileData:buffer,scanStatus:scan.status,createdAt:now(),kind:'specialist_submission',revision:p.revisionCount,
+   ...documentAssignment(p),
    uploadedBy:req.rootOperatorId||req.actor.id,
    ...(req.rootOperatorId?{rootAssisted:true}:{} )};
   await db.files.insertOne(file);
-  const changed=await db.projects.findOneAndUpdate({id:p.id,status:p.status,specialistId:req.actor.id,
-   revisionCount:exactField(p,'revisionCount'),paymentStatus:exactField(p,'paymentStatus')},
+  const changed=await db.projects.findOneAndUpdate({id:p.id,status:p.status,...assignmentWorkFence(p)},
    {$set:{status:'qa_pending',pendingFileId:file.id,qaSubmittedAt:file.createdAt,updatedAt:now()}},{returnDocument:'after'});
   if(!changed){await db.files.deleteOne({id:file.id});return res.status(409).json({error:'Commission changed during upload.'})}
   await audit(req.actor,'academic_deliverable_submitted',p.id,{fileId:file.id});
@@ -746,7 +746,7 @@ export function registerAcademicRoutes(ctx){
    return res.status(429).json({error:'Too many academic document uploads. Retry later.'});
   const p=await db.projects.findOne({id:req.params.id,specialistId:req.actor.id,
    status:{$in:['specialist_assigned','correction_requested','student_revision_requested']}});
-  if(!p)return res.status(409).json({error:'No assigned academic work is ready for a document submission.'});
+  if(!p||!p.paymentStatus||p.paymentStatus==='not_collected')return res.status(409).json({error:'No commissioned academic work is ready for a document submission.'});
   let inputName='';
   try{inputName=decodeURIComponent(String(req.get('X-IPS-File-Name')||''))}
   catch{return res.status(400).json({error:'Academic filename encoding is invalid.'})}
@@ -775,11 +775,10 @@ export function registerAcademicRoutes(ctx){
   });
   const file={id,commissionId:p.id,studentId:p.studentId,specialistId:p.specialistId,
    filename,mime,sha256,blobId,byteLength:buffer.length,scanStatus:scan.status,createdAt:date,
-   kind:'specialist_submission',revision:p.revisionCount,uploadedBy:req.rootOperatorId||req.actor.id,
+   kind:'specialist_submission',revision:p.revisionCount,...documentAssignment(p),uploadedBy:req.rootOperatorId||req.actor.id,
    ...(req.rootOperatorId?{rootAssisted:true}:{})};
   const stored=await persistNewDocument({collection:db.files,bucket:documentBucket,file,
-   incident:uncertainDocumentIncident(ctx,p.id),commit:()=>db.projects.findOneAndUpdate({id:p.id,status:p.status,specialistId:req.actor.id,
-    revisionCount:exactField(p,'revisionCount'),paymentStatus:exactField(p,'paymentStatus')},
+   incident:uncertainDocumentIncident(ctx,p.id),commit:()=>db.projects.findOneAndUpdate({id:p.id,status:p.status,...assignmentWorkFence(p)},
     {$set:{status:'qa_pending',pendingFileId:id,qaSubmittedAt:date,updatedAt:now()}},{returnDocument:'after'})});
   if(!stored.accepted)return res.status(409).json({error:'The commission changed while the academic document was uploading.'});
   await audit(req.actor,'academic_gridfs_deliverable_submitted',p.id,

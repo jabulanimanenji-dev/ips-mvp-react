@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import {spawn} from 'node:child_process';
 import mongoose from 'mongoose';
 import {SPECIALIST_AGREEMENT} from '../src/specialist-agreement.mjs';
-import {Throttle,createSecurity} from '../src/security.mjs';
+import {Throttle,createSecurity,hashPassword} from '../src/security.mjs';
 import {caseStaffScope,caseFilter} from '../src/case-access.mjs';
 import {qualityTransition,clientDecisionTransition,studentDocumentVisible} from '../src/case-lifecycle.mjs';
 import {startFakeClamd} from './scan-test-server.mjs';
@@ -2388,19 +2388,65 @@ try{
   await call('/academic/commissions/'+id,{cookie:specialistCookie},403);
   await call('/academic/commissions/'+id,{cookie:studentCookie});
   console.log('SCENARIO WITNESS A17 R12: confirmed Root takeover of accepted assignment retains fee obligation and revokes case access');
+  // An in-flight upload from a former assignment must not publish after
+  // the same Specialist independently accepts a later assignment version.
+  const raceId='IPS-A-CI-ASSIGNMENT-UPLOAD-'+random();
+  await db.collection('academic_commissions').insertOne({...baseJob,id:raceId,quoteId:'IPS-Q-CI-ASSIGNMENT-UPLOAD-'+random()});
+  try{
+   const jp='/academic/commissions/'+raceId,terms={...offerBody,feeMinor:5000};
+   await call(jp+'/assignment-offer',withAuth(rootCookie,terms),201);
+   await call(jp+'/assignment-decision',withAuth(specialistCookie,{decision:'accept',offerVersion:1}));
+   for(const [index,transport] of ['json','binary','operations'].entries()){
+    const version=index+1,marker='IPS_ASSIGNMENT_UPLOAD_RACE_'+random(),filename='stale-'+transport+'-assignment.txt';
+    const bytes=Buffer.from('Fictional previous assignment feedback '+marker);
+    const gate=mockScanner.pauseNext(marker);
+    const pending=transport==='binary'?fetch(url+'/api'+jp+'/submission-binary',{method:'POST',
+     headers:{Cookie:specialistCookie,Origin:url,'Content-Type':'application/octet-stream','X-IPS-File-Name':filename,'X-IPS-File-Type':'text/plain'},
+     body:bytes,signal:AbortSignal.timeout(14000)}).then(async response=>({status:response.status,data:await response.json()})):
+     request(transport==='operations'?'/operations/'+raceId+'/upload':jp+'/submission',withAuth(specialistCookie,{
+      filename,mime:'text/plain',purpose:'deliverable',data:bytes.toString('base64')}));
+    // Attach rejection handler immediately; finally always releases the scanner.
+    pending.catch(()=>{});
+    try{
+     await Promise.race([gate.arrived,sleep(6000).then(()=>{throw Error('Timed out waiting for '+transport+' scan barrier')})]);
+     await call('/operations/'+raceId+'/reallocate',withAuth(rootCookie,{expectedStatus:'specialist_assigned',
+      expectedAssignmentVersion:version,expectedSpecialistId:specialist.id,confirmedAssignmentChange:true,
+      reason:'Fictional controlled reassignment during the previous document security scan.'}));
+     const offer=await call(jp+'/assignment-offer',withAuth(rootCookie,terms),201);
+     assert.equal(offer.data.offerVersion,version+1);
+     await call(jp+'/assignment-decision',withAuth(specialistCookie,{decision:'accept',offerVersion:version+1}));
+    }finally{gate.release()}
+    const stale=await pending;
+    assert.equal(stale.status,409,transport+' must not submit previous assignment bytes after same Specialist reaccepts');
+    const active=await db.collection('academic_commissions').findOne({id:raceId});
+    assert.equal(active.status,'specialist_assigned');assert.equal(active.assignmentVersion,version+1);
+    assert.equal(active.pendingFileId,undefined);
+    assert.equal(await db.collection('academic_private_files').countDocuments({commissionId:raceId,filename}),0);
+    assert.equal(await db.collection('academic_document_blobs.files').countDocuments({'metadata.commissionId':raceId,filename}),0);
+   }
+   console.log('SCENARIO WITNESS A17 W09: all three document transports reject old assignment uploads after same Specialist voluntarily reaccepts');
+  }finally{
+   await db.collection('academic_private_files').deleteMany({commissionId:raceId});
+   await db.collection('academic_commissions').deleteOne({id:raceId});
+   await db.collection('academic_specialist_compensation').deleteOne({commissionId:raceId});
+   await db.collection('academic_specialist_replacement_compensation').deleteMany({commissionId:raceId});
+   await db.collection('academic_accounts').updateOne({id:specialist.id},{$set:{activeAssignments:previous.activeAssignments}});
+  }
   // Distinct replacement commission: preserve the first fee and private
   // correspondence, qualify a separately accepted second professional.
   const replacementId='IPS-A-CI-REPLACE-'+random(),replacementSpecialistId='SPC-REPLACE-'+random().toUpperCase();
   const replacementMail=emailFor('replacement-specialist'),replacementAt=new Date();
   await db.collection('academic_accounts').insertOne({id:replacementSpecialistId,email:replacementMail,
    name:'Fictional replacement professional',role:'specialist',status:'active',verified:true,approved:true,
-   sessionVersion:1,specialistAgreementVersion:SPECIALIST_AGREEMENT.version,
+   passwordHash:hashPassword('ReplacementRestoreTest2027!'),sessionVersion:1,specialistAgreementVersion:SPECIALIST_AGREEMENT.version,
    expertise:['academic-editing'],availabilityStatus:'available',maxConcurrentCases:1,activeAssignments:0,
    turnaroundDays:5,contactPreference:'workspace',createdAt:replacementAt,updatedAt:replacementAt});
   // The actual server verifies a genuine signed evaluation session and live DB
   // role. This fixture avoids exceeding the independently tested login throttle.
   const replacementCookie='ips_academic_session='+createSecurity(vars,{sandbox:true}).issue({role:'specialist',id:replacementSpecialistId,version:1});
-  await db.collection('academic_commissions').insertOne({...baseJob,id:replacementId,quoteId:'IPS-Q-CI-REPLACE-'+random()});
+  await db.collection('academic_commissions').insertOne({...baseJob,id:replacementId,quoteId:'IPS-Q-CI-REPLACE-'+random(),
+   subject:'Fictional replacement recovery witness'});
+  let recoveryReady=false;
   try{
    const endpoint='/academic/commissions/'+replacementId;
    await call(endpoint+'/assignment-offer',withAuth(rootCookie,offerBody),201);
@@ -2450,14 +2496,31 @@ try{
    const studentCase=(await call(endpoint,{cookie:studentCookie})).data.commission;
    assert.ok(!('assignmentReplacementHistory' in studentCase)&&!('acceptedAssignment' in studentCase));
    assert.equal(studentCase.deadline,baseJob.deadline);assert.equal(studentCase.priceMinor,baseJob.priceMinor);
-   console.log('SCENARIO WITNESS A14 A15 A17 R12: confirmed replacement, independent consent, separate preserved obligations and revoked previous access');
+   const finalBytes=Buffer.from('Fictional replacement editorial feedback: clarify the research question and preserve independent authorship.');
+   const final=(await call(endpoint+'/submission',withAuth(replacementCookie,{
+    filename:'replacement-approved-feedback.txt',mime:'text/plain',data:finalBytes.toString('base64')}),201)).data;
+   await call('/academic/files/'+final.submissionId,{cookie:studentCookie},403);
+   await call(endpoint+'/quality',withAuth(rootCookie,{fileId:final.submissionId,decision:'approve',
+    note:'Fictional replacement feedback reviewed for permitted scope and safe client release.'}));
+   const released=await fetch(url+'/api/academic/files/'+final.submissionId,{headers:{Cookie:studentCookie}});
+   assert.equal(released.status,200);assert.deepEqual(Buffer.from(await released.arrayBuffer()),finalBytes);
+   await call(endpoint+'/student-decision',withAuth(studentCookie,{fileId:final.submissionId,decision:'accept'}));
+   const completed=await db.collection('academic_commissions').findOne({id:replacementId});
+   assert.equal(completed.status,'completed');assert.equal(completed.releasedFileId,final.submissionId);
+   assert.equal((await db.collection('academic_accounts').findOne({id:replacementSpecialistId})).activeAssignments,0);
+   recoveryReady=true;
+   console.log('SCENARIO WITNESS A14 A15 A17 R12: confirmed replacement, independent consent, separate preserved obligations, revoked previous access and accepted replacement delivery');
   }finally{
+   // Keep the successful, explicitly fictional completed case for independent
+   // encrypted backup and recovery. Remove only a failed test fixture.
+   if(!recoveryReady){
    await db.collection('academic_private_files').deleteMany({commissionId:replacementId});
    await db.collection('academic_case_messages').deleteMany({commissionId:replacementId});
    await db.collection('academic_commissions').deleteOne({id:replacementId});
    await db.collection('academic_specialist_compensation').deleteOne({commissionId:replacementId});
    await db.collection('academic_specialist_replacement_compensation').deleteMany({commissionId:replacementId});
    await db.collection('academic_accounts').deleteOne({id:replacementSpecialistId});
+   }
   }
   // Remove synthetic fixture only. Preserve all company tests and their owned records.
   await db.collection('academic_commissions').deleteOne({id});
