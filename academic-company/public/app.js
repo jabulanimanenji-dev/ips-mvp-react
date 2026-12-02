@@ -215,7 +215,7 @@ function privacy(){
 function contact(){
  state.page='contact';
  shell('<main class="page quote-page">'+intro('CONTACT IPS IN WRITING','Tell IPS what you need.',
- 'Questions, Specialist application appeals and privacy rights requests are available without an account or telephone call.')+
+ 'If you are unsure which academic service you need, explain your request here. IPS can recommend a service in writing. Specialist appeals and privacy rights requests are also available without an account or telephone call.')+
  panel('Verified written contact','Your email is used to verify ownership and send a written response.',
  form('public-contact',
  options('Request type','category',[['general','General academic services enquiry'],
@@ -256,6 +256,7 @@ function quote(){
  'Choose an academic service and describe your requirements. IPS will reply in writing.')+
  panel('Your academic request','',
  (guest?'<p class="subtle">You can request and read your private written quotation without registering. IPS verifies email ownership, then sends a secure offer link when the review is complete.</p>':'')+
+ (guest?'<p>Unsure which service to choose? '+buttonRoute('Ask IPS to help identify the service','contact','quiet')+'</p>':'')+
  form(guest?'guest-quote':'student-quote',
  (guest?field('Private username','username','text','Choose a username')+
  field('Email address','email','email','you@example.com'):'')+
@@ -658,6 +659,15 @@ async function loadTab(activeEpoch){
      form('contact-handoff','<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
       options('Responsible employee','assigneeId',contactCoverage.employees.map(x=>[x.id,x.name+' · '+x.role]))+
       textarea('Reason','reason','Document why this correspondence changes owner'),'Transfer responsibility')+'</details>':'')+
+    (item.category==='general'?panel('Academic service classification','A recommendation does not approve an academic scope or create a quotation. Reply separately in writing.',
+     (item.classification?'<p><strong>Current decision:</strong> '+e(item.classification.decision.replaceAll('_',' '))+' · '+e(item.classification.serviceName||item.classification.serviceId||'No service selected')+'</p><p>'+e(item.classification.reason)+'</p>':'<p>No service classification has been recorded.</p>')+
+     (item.classificationHistory||[]).map(x=>'<div class="message"><small>Decision '+e(x.version)+' · '+date(x.at)+' · '+e(x.by)+'</small><p>'+e(x.decision.replaceAll('_',' '))+' · '+e(x.serviceName||x.serviceId||'No service selected')+' · '+e(x.reason)+'</p></div>').join('')+
+     (canRespond&&!item.replyPending&&['open','replied'].includes(item.status)?form('contact-classify',
+      '<input type="hidden" name="contactId" value="'+e(item.id)+'"><input type="hidden" name="classificationVersion" value="'+e(item.classification?.version||0)+'">'+
+      options('Classification outcome','decision',[['clarification_needed','Further clarification needed'],['recommend_service','Recommend an academic service'],['outside_scope','Outside permitted IPS services']])+
+      options('Recommended service (only for a recommendation)','serviceId',[['','No service selected'],...selectService()])+
+      textarea('Classification reasoning','reason','Explain the recommendation or what needs clarification'),'Record service classification'):'')
+    ):'')+
     (item.category==='privacy_request'&&(a.role==='root'||a.role==='manager'&&a.department==='governance'&&canRespond)?panel('Privacy review','A written decision is separate from delivery. This action never erases any record.',
      (item.privacyReview?'<p>'+e(item.privacyReview.decision)+' · '+e(item.privacyReview.summary)+'</p>':'')+
      form('privacy-review','<input type="hidden" name="contactId" value="'+e(item.id)+'"><input type="hidden" name="reviewVersion" value="'+e(item.privacyReview?.version||0)+'">'+
@@ -1963,6 +1973,11 @@ async function submit(name,formNode){
   await api('/support/'+encodeURIComponent(data.ticketId)+'/reopen',
    {method:'POST',body:{reason:data.reason}});
   return 'Support case reopened with its previous conversation and history intact.';
+ }
+ if(name==='contact-classify'){
+  await api('/administration/public-contacts/'+encodeURIComponent(data.contactId)+'/classify',
+   {method:'POST',body:{classificationVersion:Number(data.classificationVersion),decision:data.decision,serviceId:data.serviceId,reason:data.reason}});
+  return 'Service classification recorded. No quotation or commission was created.';
  }
  if(name==='contact-delivery-resolution'){
   await api('/administration/public-contacts/'+encodeURIComponent(data.contactId)+'/resolve-delivery',{method:'POST',body:{reason:data.reason}});

@@ -617,6 +617,26 @@ try{
   assert.ok(!JSON.stringify(data).includes('passwordHash'));
   await overflow(studentPage);await screen(studentPage,'46-reviewed-limited-personal-record-copy');
  });
+ await pass('Verified uncertain service enquiry can be reviewed and classified through real Client Relations controls',async()=>{
+  const existing=await mongo.db.collection('academic_public_contacts').findOne({
+   subject:'Question about written academic guidance',contactVerified:true,category:'general'},
+   {sort:{createdAt:-1}});
+  assert.ok(existing?.classification?.version===1,'Missing qualified general written enquiry');
+  await rootPage.getByRole('button',{name:'← Back to written contacts',exact:true}).click();
+  await rootPage.locator('.record').filter({hasText:existing.id}).getByRole('button',{name:'Open request'}).click();
+  await rootPage.getByRole('heading',{name:'Academic service classification'}).waitFor();
+  const classify=rootPage.locator('form[data-form=contact-classify]');
+  await classify.locator('select[name=decision]').selectOption('clarification_needed');
+  await classify.locator('select[name=serviceId]').selectOption('');
+  await classify.locator('textarea[name=reason]').fill('Clarify the requested editing scope and permitted university guidance before issuing a formal academic quotation.');
+  await classify.getByRole('button',{name:'Record service classification'}).click();
+  await rootPage.getByText('Service classification recorded. No quotation or commission was created.').waitFor();
+  const updated=await mongo.db.collection('academic_public_contacts').findOne({id:existing.id});
+  assert.equal(updated.classification.version,2);
+  assert.equal(updated.classification.decision,'clarification_needed');
+  assert.equal(updated.classificationHistory.length,2);
+  await overflow(rootPage);await screen(rootPage,'47-accountable-service-classification');
+ });
  await pass('Root navigates searchable departmental queues without an endless list',async()=>{
   await rootPage.locator('.sidebar').getByRole('button',{name:'Department queues'}).click();
   await rootPage.locator('#workbody').getByRole('heading',{name:'Department queues'}).waitFor();

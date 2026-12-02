@@ -5,6 +5,7 @@ import {prepareChallenge,dispatchChallenge,issueChallenge} from './challenge-del
 // Contact is activated only after verified ownership of the reply email.
 import {PRIVACY_NOTICE_VERSION,email,validEmail,strongToken,validToken,publicDocument} from './security.mjs';
 import {exactField} from './case-lifecycle.mjs';
+import {SERVICE_MAP} from './catalogue.mjs';
 import {replacementFilter} from './department-handoff.mjs';
 import {ensureDeliveryProjection,publicReplyJob,projectDeliveryOutcome} from './communication-recovery.mjs';
 
@@ -22,6 +23,7 @@ export function registerPublicContactRoutes(ctx){
  const publicView=d=>({id:d.id,category:d.category,subject:d.subject,
   message:d.message,email:d.email,status:d.status,assignedTo:d.assignedTo||'',
   receivedAt:d.receivedAt||null,createdAt:d.createdAt,updatedAt:d.updatedAt,replyPending:!!d.activeReplyId,
+  ...(d.category==='general'?{classification:d.classification||null,classificationHistory:d.classificationHistory||[]}:{}),
   ...(d.category==='privacy_request'?{rightType:d.rightType||'',accountRequest:!!d.sourceAccountId,privacyReview:d.privacyReview||null}:{}),
   replyNeedsResolution:!!d.replies?.length&&!d.replies.at(-1).resolvedAt&&unresolvedReplyStates.includes(d.replies.at(-1).status),
   ...(d.replies?.length?{replies:d.replies}: {})});
@@ -160,6 +162,36 @@ export function registerPublicContactRoutes(ctx){
   if(!claimed)return res.status(409).json({error:'Another IPS employee already claimed this request.'});
   await audit(req.actor,'academic_public_contact_claimed',item.id,{category:item.category});
   res.json({case:publicView(claimed)});
+ }));
+ // A classification is an accountable recommendation, never an approved scope,
+ // quote, commission or consent. The original verified request remains intact.
+ app.post('/api/administration/public-contacts/:id/classify',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root','manager','staff']))return;
+  const a=req.actor,item=await db.publicContacts.findOne({id:req.params.id,contactVerified:true});
+  if(!item)return res.status(404).json({error:'Verified written request not found.'});
+  if(item.category!=='general'||!permitted(a,item.category)||(a.role!=='root'&&item.assignedTo!==a.id))
+   return res.status(403).json({error:'Only the accountable Client Relations employee or Root may classify this verified general enquiry.'});
+  if(!['open','replied'].includes(item.status)||item.activeReplyId)
+   return res.status(409).json({error:'Resolve pending correspondence before changing the classification.'});
+  const version=req.body?.classificationVersion,decision=String(req.body?.decision||''),
+   serviceId=String(req.body?.serviceId||''),reason=String(req.body?.reason||'').trim();
+  if(!Number.isSafeInteger(version)||version<0||
+   !['recommend_service','clarification_needed','outside_scope'].includes(decision)||
+   (decision==='recommend_service'?!SERVICE_MAP.has(serviceId):serviceId!=='')||
+   reason.length<20||reason.length>1200)
+   return res.status(400).json({error:'Choose a supported service or an appropriate clarification/outside-scope decision and document your reasoning.'});
+  if(version!==(item.classification?.version??0))
+   return res.status(409).json({error:'The classification changed. Review the current request before deciding again.'});
+  const at=now(),classification={version:version+1,decision,serviceId,
+   serviceName:SERVICE_MAP.get(serviceId)?.title||'',reason,by:a.id,at};
+  const changed=await db.publicContacts.findOneAndUpdate({id:item.id,category:'general',contactVerified:true,
+   status:item.status,assignedTo:exactField(item,'assignedTo'),activeReplyId:{$exists:false},
+   'classification.version':version===0?{$exists:false}:version},
+   {$set:{classification,updatedAt:at},$push:{classificationHistory:classification}},
+   {returnDocument:'after'});
+  if(!changed)return res.status(409).json({error:'The request changed. Refresh and review the current responsibility and classification.'});
+  await audit(a,'academic_public_contact_classified',item.id,{version:classification.version,decision,serviceId});
+  res.json({success:true,case:publicView(changed),quotationCreated:false});
  }));
  app.post('/api/administration/public-contacts/:id/resolve-delivery',wrap(async(req,res)=>{
   if(!authorize(req,res,['root']))return;

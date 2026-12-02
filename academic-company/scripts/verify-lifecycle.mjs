@@ -2674,8 +2674,25 @@ try{
   await call('/administration/public-contacts/'+generalId,{cookie:staffCookie},404);
   const generalCode=token(await inbox(generalMail,'Confirm your written IPS Academic Services request'),'contactverify');
   await call('/public/contact/verify',{method:'POST',body:{email:generalMail,reference:generalId,token:generalCode}});
+  const classificationRoute='/administration/public-contacts/'+generalId+'/classify';
+  const classification={classificationVersion:0,decision:'recommend_service',serviceId:'academic-editing',reason:'The visitor describes editorial guidance on their independently authored academic work.'};
+  await call(classificationRoute,withAuth(staffCookie,classification),403);
   const generalClaim=await call('/administration/public-contacts/'+generalId+'/claim',withAuth(staffCookie,{}));
   assert.equal(generalClaim.data.case.category,'general');
+  const quoteCount=await db.collection('academic_quotations').countDocuments({contactEmail:generalMail});
+  await call(classificationRoute,withAuth(studentCookie,classification),403);
+  await call(classificationRoute,withAuth(staffCookie,{...classification,serviceId:'invalid-service'}),400);
+  const classified=await call(classificationRoute,withAuth(staffCookie,classification));
+  assert.equal(classified.data.case.classification.serviceId,'academic-editing');
+  assert.equal(classified.data.case.classification.version,1);
+  assert.ok(classified.data.case.classification.serviceName.length>0);
+  assert.equal(classified.data.quotationCreated,false);
+  await call(classificationRoute,withAuth(rootCookie,classification),409);
+  const persisted=await db.collection('academic_public_contacts').findOne({id:generalId});
+  assert.equal(persisted.classificationHistory.length,1);
+  assert.equal(persisted.message,generalPayload.message);
+  assert.equal(await db.collection('academic_quotations').countDocuments({contactEmail:generalMail}),quoteCount);
+  console.log('SCENARIO WITNESS V03: verified general enquiry classified by assigned Client Relations with stale, invalid and unrelated actor rejection, no quote created');
   const generalReply=await call('/administration/public-contacts/'+generalId+'/reply',withAuth(staffCookie,{
    requestId:'IPS-REPLY-'+random(),message:'IPS responds in writing rather than by telephone. We can explain confidential quotations and legitimate editorial guidance by email.'}),202);
   const generalLetter=await inbox(generalMail,'IPS Academic Services — written response '+generalId);
