@@ -25,7 +25,15 @@ export function createTourContext(roles,control) {
   return data;
  };
  ctx.beforeAction=async()=>{await ctx.wait(()=>document.getElementById('app')?.dataset.ipsBusy!=='true',30000,'previous application action to settle');await control.gate()};
- ctx.clickNode=async(node)=>{await ctx.beforeAction();if(!node?.isConnected||node.disabled)throw Error('Tour control became unavailable before click');node.click()};
+ ctx.clickNode=async(resolve,expected='live control')=>{
+  await ctx.beforeAction();
+  await ctx.wait(async()=>{
+   await control.gate();
+   if(document.getElementById('app')?.dataset.ipsBusy==='true')return false;
+   const live=resolve();if(!live?.isConnected||live.disabled)return false;
+   live.click();return true;
+  },8000,expected);
+ };
  ctx.click=async(selector)=>{
   // Real IPS is asynchronous. Requery after scrolling: a page render can
   // detach the original button before .click(), especially over cloud latency.
@@ -36,7 +44,7 @@ export function createTourContext(roles,control) {
    const fresh=document.querySelector(selector);
    return fresh?.isConnected&&!fresh.disabled?fresh:false;
   },8000);
-  await ctx.clickNode(live);return live;
+  await ctx.clickNode(()=>document.querySelector(selector),selector);return live;
  };
  ctx.set=(f,name,value)=>{
   const node=f.querySelector('[name="'+name+'"]');
@@ -46,16 +54,25 @@ export function createTourContext(roles,control) {
   node.dispatchEvent(new Event('input',{bubbles:true}));
   node.dispatchEvent(new Event('change',{bubbles:true}));
  };
- ctx.submitForm=async(f,values={})=>{
-  await ctx.beforeAction();if(!f?.isConnected)throw Error('Tour form unavailable');
-  for(const [name,value] of Object.entries(values))ctx.set(f,name,value);
+ ctx.submitForm=async(resolve,values={},prepare,expected='real form')=>{
+  await ctx.beforeAction();
+  const first=await ctx.wait(resolve,20000,expected);
+  for(const [name,value] of Object.entries(values))ctx.set(first,name,value);
   await sleep(500);await ctx.beforeAction();
-  if(!f.isConnected||f.querySelector('button[type=submit]')?.disabled)throw Error('Tour form changed before submission');
-  f.requestSubmit();
+  // Reacquire the exact live form after the final pause and any asynchronous render.
+  // The actual requestSubmit executes once, only on the current form.
+  await ctx.wait(async()=>{
+   await control.gate();
+   if(document.getElementById('app')?.dataset.ipsBusy==='true')return false;
+   const f=resolve();if(!f?.isConnected||f.querySelector('button[type=submit]')?.disabled)return false;
+   for(const [name,value] of Object.entries(values))ctx.set(f,name,value);
+   if(prepare)prepare(f);
+   if(!f.isConnected||f.querySelector('button[type=submit]')?.disabled)return false;
+   f.requestSubmit();return true;
+  },8000,expected+' submission');
  };
  ctx.submit=async(kind,values={})=>{
-  const f=await ctx.wait(()=>document.querySelector('form[data-form="'+kind+'"]'));
-  await ctx.submitForm(f,values);
+  await ctx.submitForm(()=>document.querySelector('form[data-form="'+kind+'"]'),values,undefined,kind);
  };
  ctx.go=async(key)=>{
   const expected=roleMap.get(key);
@@ -71,7 +88,7 @@ export function createTourContext(roles,control) {
     if(choice)return choice;
     const sw=document.querySelector('button[data-action="review-switch"]');
     if(!sw||sw.disabled)return false;
-    await ctx.clickNode(sw);
+    await ctx.clickNode(()=>document.querySelector('button[data-action="review-switch"]'),'review workspace switch');
     await sleep(150);
     return document.querySelector(target);
    },18000,'visible '+key+' review chooser');
@@ -114,12 +131,13 @@ export function createTourContext(roles,control) {
    document.querySelector('#workbody')&&!document.querySelector('#workbody .boot'));
  };
  ctx.record=async(id,action)=>{
-  const button=await ctx.wait(()=>{
+  const resolve=()=>{
    const row=[...document.querySelectorAll('.record')].find(x=>x.textContent.includes(id)
     &&x.querySelector('button[data-action="'+action+'"]'));
    return row?.querySelector('button[data-action="'+action+'"]');
-  });
-  button.scrollIntoView({block:'center'});await sleep(330);await ctx.clickNode(button);
+  };
+  const button=await ctx.wait(resolve,20000,action+' '+id);
+  button.scrollIntoView({block:'center'});await sleep(330);await ctx.clickNode(resolve,action+' '+id);
  };
  ctx.openQuote=async()=>{
   await ctx.tab('quotes');await ctx.record(ctx.quoteId,'quote-detail');
@@ -138,15 +156,13 @@ export function createTourContext(roles,control) {
   return d.commissions.find(x=>x.id===ctx.commissionId&&x.status===status);
  },30000,'commission '+ctx.commissionId+' reaches '+status);
  ctx.attach=async(name,text)=>{
-  const f=await ctx.wait(()=>document.querySelector('form[data-form="case-upload"]'));
-  await ctx.beforeAction();if(!f.isConnected)throw Error('Tour upload form unavailable');
-  ctx.set(f,'purpose','deliverable');
-  const input=f.querySelector('input[name="upload"]');
-  const transfer=new DataTransfer();
-  transfer.items.add(new File([text],name,{type:'text/plain'}));
-  input.files=transfer.files;
-  input.dispatchEvent(new Event('change',{bubbles:true}));
-  await sleep(550);await ctx.submitForm(f);
+  await ctx.submitForm(()=>document.querySelector('form[data-form="case-upload"]'),{purpose:'deliverable'},f=>{
+   const input=f.querySelector('input[name="upload"]');
+   const transfer=new DataTransfer();
+   transfer.items.add(new File([text],name,{type:'text/plain'}));
+   input.files=transfer.files;
+   input.dispatchEvent(new Event('change',{bubbles:true}));
+  },'private deliverable '+name);
  };
  ctx.fileVisible=async()=>{
   const d=await ctx.api('/academic/commissions/'+encodeURIComponent(ctx.commissionId)+'/files');

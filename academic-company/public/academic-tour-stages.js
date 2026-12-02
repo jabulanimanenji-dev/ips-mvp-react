@@ -63,9 +63,9 @@ export function createTourStages(c) {
  }),
  stage('Specialist voluntarily accepts the actual scope and fee','Specialist',async()=>{
   await c.go('specialist');await c.tab('commissions');
-  const f=await c.wait(()=>[...document.querySelectorAll('form[data-form="assignment-decision"]')]
-   .find(x=>x.querySelector('[name="commissionId"]')?.value===c.commissionId));
-  await c.submitForm(f,{decision:'accept'});
+  await c.submitForm(()=>[...document.querySelectorAll('form[data-form="assignment-decision"]')]
+   .find(x=>x.querySelector('[name="commissionId"]')?.value===c.commissionId),
+   {decision:'accept'},undefined,'exact Specialist assignment '+c.commissionId);
   const p=await c.case('specialist_assigned');
   if(p.specialistId!=='SPC-DEMO-2026')throw Error('Wrong specialist was assigned');
  }),
@@ -76,11 +76,12 @@ export function createTourStages(c) {
  }),
  stage('Independent QA Manager claims this exact case','Quality Assurance Manager',async()=>{
   await c.go('manager-quality_assurance');await c.tab('queues');
-  const b=await c.wait(()=>[...document.querySelectorAll('.inbox-row')]
+  const resolve=()=>[...document.querySelectorAll('.inbox-row')]
    .find(x=>x.textContent.includes(c.commissionId)
     &&x.querySelector('button[data-action="queue-claim"]'))
-   ?.querySelector('button[data-action="queue-claim"]'));
-  b.scrollIntoView({block:'center'});await c.clickNode(b);
+   ?.querySelector('button[data-action="queue-claim"]');
+  const b=await c.wait(resolve);b.scrollIntoView({block:'center'});
+  await c.clickNode(resolve,'QA claim '+c.commissionId);
   const p=await c.case('qa_pending');
   if(p.qaOwnerId!=='EMP-MANAGER-QUALITY_ASSURANCE-2026')
    throw Error('Quality Assurance owner mismatch');
