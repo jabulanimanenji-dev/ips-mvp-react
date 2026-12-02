@@ -1,3 +1,4 @@
+import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 // A pending offer is not an accepted obligation. Pausing allocations or
 // losing eligibility may withdraw ONLY the still-unaccepted version.
 export const activeAssignmentFilter=id=>({specialistId:id,status:{$nin:['completed','cancelled','closed']}});
@@ -5,6 +6,37 @@ export const pendingOfferFilter=id=>({status:'awaiting_specialist_acceptance','a
 export const allocationEligible=account=>!!account&&account.role==='specialist'&&account.verified===true&&
  account.approved===true&&account.status==='active'&&['available','limited'].includes(account.availabilityStatus)&&
  Number.isSafeInteger(account.maxConcurrentCases)&&account.maxConcurrentCases>0;
+export const allocationEligibleForService=(account,serviceId)=>allocationEligible(account)&&
+ account.specialistAgreementVersion===SPECIALIST_AGREEMENT_VERSION&&
+ typeof serviceId==='string'&&Array.isArray(account.expertise)&&account.expertise.includes(serviceId);
+
+// $filter scoped account alias: $$s, not $s. Pending offers reserve no capacity.
+export const ineligiblePendingOffersPipeline=(limit=100)=>[
+ {$match:{status:'awaiting_specialist_acceptance'}},
+ {$lookup:{from:'academic_accounts',localField:'assignmentOffer.specialistId',foreignField:'id',as:'candidate'}},
+ {$set:{eligibleCandidate:{$filter:{input:'$candidate',as:'s',cond:{$and:[
+  {$eq:['$$s.role','specialist']},{$eq:['$$s.verified',true]},
+  {$eq:['$$s.approved',true]},{$eq:['$$s.status','active']},
+  {$in:['$$s.availabilityStatus',['available','limited']]},
+  {$isNumber:'$$s.maxConcurrentCases'},{$gt:['$$s.maxConcurrentCases',0]},
+  {$eq:['$$s.specialistAgreementVersion',SPECIALIST_AGREEMENT_VERSION]},
+  {$in:['$serviceId',{$cond:[{$isArray:'$$s.expertise'},'$$s.expertise',[]]}]}
+ ]}}}}},
+ {$match:{'eligibleCandidate.0':{$exists:false}}},
+ {$project:{candidate:0,eligibleCandidate:0}},{$limit:limit}
+];
+export async function recoverIneligiblePendingOffers(ctx,limit=100){
+ const candidates=await ctx.db.projects.aggregate(ineligiblePendingOffersPipeline(limit)).toArray();
+ let withdrawn=0;
+ for(const job of candidates){
+  // Recheck the account after aggregate selection before exact-offer CAS.
+  const current=await ctx.db.accounts.findOne({id:job.assignmentOffer?.specialistId});
+  if(allocationEligibleForService(current,job.serviceId))continue;
+  if(await withdrawPendingOffer(ctx,job,{id:'system',role:'system'},
+   'Specialist is no longer eligible for new allocation; automated unaccepted-offer recovery.'))withdrawn++;
+ }
+ return withdrawn;
+}
 export async function withdrawPendingOffer(ctx,job,actor,reason,decision='withdrawn_for_coverage'){
  const offer=job?.assignmentOffer;
  if(job?.status!=='awaiting_specialist_acceptance'||!offer?.specialistId||!Number.isSafeInteger(offer.version))return null;

@@ -1927,6 +1927,29 @@ try{
    id:pendingId,quoteId:'IPS-Q-CI-PENDING-ROOT-'+random()});
   await call('/academic/commissions/'+pendingId+'/assignment-offer',
    withAuth(rootCookie,offerBody),201);
+  // Real recovery sweep: incompatible offer is withdrawn; valid offer survives.
+  const invalidId='IPS-A-CI-INELIGIBLE-'+random();
+  await db.collection('academic_commissions').insertOne({...baseJob,id:invalidId,
+   quoteId:'IPS-Q-CI-INELIGIBLE-'+random(),serviceId:'translation',
+   status:'awaiting_specialist_acceptance',assignmentVersion:1,
+   assignmentOffer:{specialistId:specialist.id,version:1,feeMinor:12000,
+    terms:offerBody.terms,createdAt:at,expiresAt:new Date(Date.now()+3600000)}});
+  let invalid;
+  for(let i=0;i<45;i++){
+   invalid=await db.collection('academic_commissions').findOne({id:invalidId});
+   if(invalid?.status==='ready_for_assignment')break;
+   await sleep(250);
+  }
+  assert.equal(invalid?.status,'ready_for_assignment','Real eligibility worker must withdraw incompatible pending offer');
+  assert.equal(invalid.assignmentHistory.at(-1).decision,'withdrawn_for_coverage');
+  assert.equal(invalid.assignmentOffer,undefined);
+  const survived=await db.collection('academic_commissions').findOne({id:pendingId});
+  assert.equal(survived.status,'awaiting_specialist_acceptance','Eligible offer must survive the actual recovery sweep');
+  assert.equal(survived.assignmentOffer.specialistId,specialist.id);
+  assert.equal(survived.assignmentOffer.version,1);
+  assert.equal((await call('/academic/assignment-offers',{cookie:specialistCookie})).data.offers.find(x=>x.id===pendingId)?.offerVersion,1);
+  assert.equal((await db.collection('academic_accounts').findOne({id:specialist.id})).activeAssignments,previous.activeAssignments);
+  await db.collection('academic_commissions').deleteOne({id:invalidId});
   await call('/operations/'+pendingId+'/takeover',withAuth(rootCookie,{}),409);
   const takeoverSnapshot={expectedStatus:'awaiting_specialist_acceptance',expectedAssignmentVersion:1,
    expectedSpecialistId:'',expectedOfferedSpecialistId:specialist.id,confirmedAssignmentChange:true};

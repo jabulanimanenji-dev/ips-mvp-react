@@ -4,7 +4,7 @@
 // work and agreed fee; decline/expiry returns the job to allocation.
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
-import {allocationEligible,withdrawPendingOffer} from './specialist-continuity.mjs';
+import {allocationEligibleForService,withdrawPendingOffer} from './specialist-continuity.mjs';
 import {reserveSpecialistCapacity,releaseReservation,reservationFilter,acceptedAgreement,ensureAcceptedFee} from './assignment-recovery.mjs';
 import {updatedMilestones} from './case-lifecycle.mjs';
 
@@ -23,7 +23,7 @@ export function registerAssignmentOfferRoutes(ctx){
    verified:true,approved:true,status:'active',
    specialistAgreementVersion:SPECIALIST_AGREEMENT_VERSION,
    expertise:p.serviceId,availabilityStatus:{$in:['available','limited']}});
-  if(!a||!a.maxConcurrentCases)return null;
+  if(!allocationEligibleForService(a,p.serviceId))return null;
   const actual=await db.projects.countDocuments({specialistId:a.id,
    status:{$nin:['completed','cancelled','closed']}});
   if(Math.max(actual,a.activeAssignments||0)>=a.maxConcurrentCases)return null;
@@ -73,8 +73,7 @@ export function registerAssignmentOfferRoutes(ctx){
   // Close the read/insert gap if the candidate paused or lost approval while
   // the offer was being written. Acceptance independently reserves only an active slot.
   const current=await db.accounts.findOne({id,role:'specialist'});
-  if(!allocationEligible(current)||current.specialistAgreementVersion!==SPECIALIST_AGREEMENT_VERSION||
-   !current.expertise?.includes(p.serviceId)){
+  if(!allocationEligibleForService(current,p.serviceId)){
    const withdrawn=await withdrawPendingOffer(ctx,updated,req.actor,'Specialist eligibility changed while issuing the offer.');
    if(withdrawn)return res.status(409).json({error:'Specialist availability changed. The unaccepted offer was withdrawn.'});
    return res.status(409).json({error:'The assignment changed during the offer. Refresh the case.'});

@@ -5,7 +5,7 @@ import {recoverChallengeDeliveries} from './challenge-delivery.mjs';
 import {publicDocument} from './security.mjs';
 import {reconcileResendDelivery} from './routes-resend-webhook.mjs';
 import {caseFilter} from './case-access.mjs';
-import {withdrawPendingOffer} from './specialist-continuity.mjs';
+import {recoverIneligiblePendingOffers} from './specialist-continuity.mjs';
 import {ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commission.mjs';
 import {ensureAcceptedFee,recoverSpecialistCapacityBatch} from './assignment-recovery.mjs';
 import {recoverDepartedWorkforceBatch} from './routes-people-governance.mjs';
@@ -442,17 +442,7 @@ export function beginCompanyAutomation(ctx){
    // Recover an interrupted allocation pause or an offer created concurrently
    // with suspension. Filter before limiting so eligible pending work cannot
    // starve the exception queue. Never change accepted assignments automatically.
-   const unavailableOffers=await db.projects.aggregate([
-    {$match:{status:'awaiting_specialist_acceptance'}},
-    {$lookup:{from:'academic_accounts',localField:'assignmentOffer.specialistId',foreignField:'id',as:'candidate'}},
-    {$set:{eligibleCandidate:{$filter:{input:'$candidate',as:'s',cond:{$and:[
-     {$eq:['$s.role','specialist']},{$eq:['$s.verified',true]},{$eq:['$s.approved',true]},{$eq:['$s.status','active']},
-     {$in:['$s.availabilityStatus',['available','limited']]},{$gt:['$s.maxConcurrentCases',0]},
-     {$in:['$serviceId',{$ifNull:['$s.expertise',[]]}]}]}}}}},
-    {$match:{'eligibleCandidate.0':{$exists:false}}},
-    {$project:{candidate:0,eligibleCandidate:0}},{$limit:100}]).toArray();
-   for(const p of unavailableOffers)await withdrawPendingOffer(ctx,p,{id:'system',role:'system'},
-    'Specialist is no longer eligible for new allocation; automated unaccepted-offer recovery.');
+   await recoverIneligiblePendingOffers(ctx);
    const overdue=new Date(Date.now()-24*3600000);
    for(const p of await db.projects.find({status:'qa_pending',updatedAt:{$lt:overdue}}).limit(100).toArray())
     await escalate('qa_escalation',p.id,'Academic deliverable QA overdue for '+p.id);
