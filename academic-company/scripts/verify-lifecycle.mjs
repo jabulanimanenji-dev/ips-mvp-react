@@ -121,7 +121,26 @@ try{
   }
   assert.equal((await db.collection('academic_accounts').findOne({id:pendingRow.id})).verificationDelivery.status,'synthetic_dispatched');
   assert.equal(await db.collection('academic_evaluation_mail').countDocuments({idempotencyKey:pendingRow.verificationDelivery.id}),1);
-  const verified=await call('/auth/verify',{method:'POST',body:{email:studentMail,token:token(m,'verify')}});
+  // C07/C08: fault injection changes the deadline only; recovery and consumption are real API operations.
+  const originalToken=token(m,'verify');
+  await db.collection('academic_accounts').updateOne({id:pendingRow.id},{$set:{challengeUntil:new Date(0)}});
+  await call('/auth/verify',{method:'POST',body:{email:studentMail,token:originalToken}},400);
+  assert.equal((await db.collection('academic_accounts').findOne({id:pendingRow.id})).verified,false);
+  await call('/auth/resend-verification',{method:'POST',body:{email:studentMail}},202);
+  const renewed=await db.collection('academic_accounts').findOne({id:pendingRow.id});
+  assert.notEqual(renewed.verificationDelivery.id,pendingRow.verificationDelivery.id);
+  let replacement;
+  for(let i=0;i<30;i++){
+   replacement=await db.collection('academic_evaluation_mail').findOne({idempotencyKey:renewed.verificationDelivery.id});
+   if(replacement)break;await sleep(250);
+  }
+  assert.ok(replacement?.text);
+  const newToken=token(replacement,'verify');assert.notEqual(newToken,originalToken);
+  await call('/auth/verify',{method:'POST',body:{email:studentMail,token:originalToken}},400);
+  const verified=await call('/auth/verify',{method:'POST',body:{email:studentMail,token:newToken}});
+  const replayed=await call('/auth/verify',{method:'POST',body:{email:studentMail,token:newToken}},400);
+  assert.equal(replayed.cookie,'');
+  console.log('SCENARIO WITNESS C07 C08: expired verification, replacement and rejected token replay');
   studentCookie=verified.cookie;assert.ok(studentCookie.startsWith('ips_academic_session='));
   const row=await db.collection('academic_accounts').findOne({email:studentMail});
   assert.equal(row.name,'');assert.equal(row.verified,true);assert.ok(row.username.startsWith('PrivateScholar'));
@@ -250,16 +269,36 @@ try{
    email:managerMail,department:'client_relations'}),201);
   assert.equal(m.data.employee.role,'manager');
   const oldInvite=token(await inbox(managerMail,'Your IPS Academic Services department invitation'),'invite');
+  // H04: expired invitation must not activate a manager account before reissue.
+  await db.collection('academic_accounts').updateOne({id:m.data.employee.id},{$set:{invitationUntil:new Date(0)}});
+  await call('/auth/invitation/accept',{method:'POST',body:{email:managerMail,token:oldInvite,password:'ManagerAcademic2026!',confirmPassword:'ManagerAcademic2026!'}},400);
+  const expiredInvite=await db.collection('academic_accounts').findOne({id:m.data.employee.id});
+  assert.equal(expiredInvite.status,'invited');assert.equal(expiredInvite.verified,false);
   await call('/administration/people/'+m.data.employee.id+'/resend-invitation',withAuth(rootCookie,{}),202);
   const mt=token(await inbox(managerMail,'Your IPS Academic Services department invitation'),'invite');
   assert.notEqual(mt,oldInvite);
   await call('/auth/invitation/accept',{method:'POST',body:{email:managerMail,token:oldInvite,password:'ManagerAcademic2026!',confirmPassword:'ManagerAcademic2026!'}},400);
   managerCookie=(await call('/auth/invitation/accept',{method:'POST',body:{email:managerMail,token:mt,password:'ManagerAcademic2026!',confirmPassword:'ManagerAcademic2026!'}})).cookie;
+  console.log('SCENARIO WITNESS H04: expired invitation rejected and authorized reissue accepted');
   staffMail=emailFor('clientrelations-staff');
   const s=await call('/administration/invite',withAuth(managerCookie,{name:'Academic Client Relations Associate',email:staffMail}),201);
   assert.equal(s.data.employee.role,'staff');assert.equal(s.data.employee.department,'client_relations');
   const st=token(await inbox(staffMail,'Your IPS Academic Services department invitation'),'invite');
   staffCookie=(await call('/auth/invitation/accept',{method:'POST',body:{email:staffMail,token:st,password:'StaffAcademic2026!',confirmPassword:'StaffAcademic2026!'}})).cookie;
+  // H05: real staff self-service reset, role preservation and session revocation.
+  const beforeStaffRecovery=await db.collection('academic_accounts').findOne({email:staffMail});
+  await call('/auth/recovery/request',{method:'POST',body:{email:staffMail}},202);
+  const staffRecoveryToken=token(await inbox(staffMail,'Your private IPS password recovery'),'recover');
+  const recoveredStaff=await call('/auth/recovery/complete',{method:'POST',body:{email:staffMail,token:staffRecoveryToken,password:'RecoveredStaff2027!',confirmPassword:'RecoveredStaff2027!'}});
+  await call('/session',{cookie:staffCookie},401);
+  staffCookie=recoveredStaff.cookie;
+  const restoredStaff=(await call('/session',{cookie:staffCookie})).data.account;
+  assert.equal(restoredStaff.role,'staff');assert.equal(restoredStaff.id,beforeStaffRecovery.id);
+  const afterStaffRecovery=await db.collection('academic_accounts').findOne({email:staffMail});
+  assert.equal(afterStaffRecovery.managerId,beforeStaffRecovery.managerId);
+  assert.equal(afterStaffRecovery.department,beforeStaffRecovery.department);
+  assert.equal(afterStaffRecovery.sessionVersion,beforeStaffRecovery.sessionVersion+1);
+  console.log('SCENARIO WITNESS H05: staff self-service recovery preserved role and revoked session');
   await call('/administration/invite',withAuth(staffCookie,{name:'Unauthorized Manager',email:emailFor('unauthorized'),department:'governance'}),403);
  });
  await assertCheck('Client Relations staff claims an unowned enquiry and managers perform audited handoff',async()=>{
@@ -1209,7 +1248,17 @@ try{
    assigneeId:staff.id}),403);
   await call('/support/'+id+'/reply',withAuth(staffCookie,{
    message:'The original review will proceed through the IPS Academic Services team.'}));
-  await call('/support/'+id+'/resolve',withAuth(studentCookie,{}));
+  // U15: competing authorized closure actors cannot both record a closure.
+  const closes=await Promise.all([
+   request('/support/'+id+'/resolve',withAuth(studentCookie,{})),
+   request('/support/'+id+'/resolve',withAuth(staffCookie,{}))]);
+  assert.deepEqual(closes.map(x=>x.status).sort((a,b)=>a-b),[200,409]);
+  const closed=await db.collection('academic_support_cases').findOne({id});
+  assert.equal(closed.status,'closed');
+  const winningActor=closes[0].status===200?closed.ownerId:staff.id;
+  assert.equal(closed.closedBy,winningActor);
+  assert.equal(await db.collection('academic_audit_events').countDocuments({ref:id,action:'academic_support_resolved'}),1);
+  console.log('SCENARIO WITNESS U15: exactly one competing support closure and one audit event');
  });
  await assertCheck('Completing a case releases the reserved slot for another real commission',async()=>{
   const specialist=await db.collection('academic_accounts').findOne({email:specialistMail});
@@ -1610,6 +1659,21 @@ try{
   const student=await db.collection('academic_accounts').findOne({email:studentMail});
   const quote=(await db.collection('academic_quotations').findOne({studentId:student.id}));
   assert.ok(quote?.id);
+  // W08/W09: actual binary transport rejects oversized and unsupported documents without persistence.
+  const beforeRejectedFiles=await db.collection('academic_quote_files').countDocuments({quoteId:quote.id});
+  const beforeRejectedBlobs=await db.collection('academic_document_blobs.files').countDocuments({'metadata.quoteId':quote.id});
+  const uploadRejected=async(filename,mime,body)=>fetch(url+'/api/academic/quotes/'+quote.id+'/files-binary',{
+   method:'POST',headers:{Cookie:studentCookie,Origin:url,'Content-Type':'application/octet-stream',
+    'X-IPS-File-Name':filename,'X-IPS-File-Type':mime},body});
+  const oversize=await uploadRejected('over-limit.txt','text/plain',Buffer.alloc(20*1024*1024+1,65));
+  assert.equal(oversize.status,400);assert.match((await oversize.json()).error,/20 MB/);
+  const unsupported=await uploadRejected('unsupported.bin','application/octet-stream',Buffer.from('Synthetic invalid academic document format.'));
+  assert.equal(unsupported.status,400);assert.match((await unsupported.json()).error,/PDF, DOCX or TXT/);
+  const disguised=await uploadRejected('disguised.pdf','application/pdf',Buffer.from('Synthetic invalid PDF bytes.'));
+  assert.equal(disguised.status,400);assert.match((await disguised.json()).error,/contents do not match/);
+  assert.equal(await db.collection('academic_quote_files').countDocuments({quoteId:quote.id}),beforeRejectedFiles);
+  assert.equal(await db.collection('academic_document_blobs.files').countDocuments({'metadata.quoteId':quote.id}),beforeRejectedBlobs);
+  console.log('SCENARIO WITNESS W08 W09: invalid binary documents denied, no private metadata or GridFS blob created');
   const bytes=Buffer.alloc(7*1024*1024,65);
   const checksum=crypto.createHash('sha256').update(bytes).digest('hex');
   const saved=await fetch(url+'/api/academic/quotes/'+quote.id+'/files-binary',{
