@@ -144,6 +144,25 @@ try{
   await publicPage.locator('input[name=privacyConsent]').check();
   await publicPage.getByRole('button',{name:'Create private IPS account'}).click();
   await publicPage.getByText('Confirm password must match').waitFor();
+  // Fresh browser application: five negative requests within the unchanged seven-request limit.
+  const registrationRejections=await publicPage.evaluate(async existingUsername=>{
+   const outcomes=[];
+   const post=async(username,password,suffix)=>{
+    const email='negative-registration-'+suffix+'-'+Date.now()+'@example.org';
+    const response=await fetch('/api/auth/register',{method:'POST',credentials:'same-origin',
+     headers:{'Content-Type':'application/json'},body:JSON.stringify({role:'student',username,email,password,confirmPassword:password,privacyConsent:true})});
+    outcomes.push({email,status:response.status,body:await response.json()});
+   };
+   await post(existingUsername.toUpperCase(),'AcademicSecure2026!','duplicate');
+   for(const [suffix,weak] of [['length','Aa1!xyz'],['uppercase','academic2026!'],['digit','AcademicSecure!'],['symbol','Academic2026']])
+    await post('Rejected'+suffix,weak,suffix);
+   return outcomes;
+  },student.username);
+  assert.equal(registrationRejections[0].status,409);
+  assert.ok(registrationRejections.slice(1).every(x=>x.status===400),JSON.stringify(registrationRejections.map(x=>x.status)));
+  assert.equal(await a.countDocuments({email:{$in:registrationRejections.map(x=>x.email)}}),0);
+  assert.equal(await mongo.db.collection('academic_evaluation_mail').countDocuments({to:{$in:registrationRejections.map(x=>x.email)}}),0);
+  console.log('SCENARIO WITNESS C03 C04: case-insensitive duplicate username and all four weak password conditions denied with no account or verification email');
   await publicPage.getByRole('button',{name:'Academic services',exact:true}).click();
  });
  await pass('Specialist signup shows the actual versioned agreement, signature and acceptance controls',async()=>{
@@ -210,6 +229,18 @@ try{
   await publicPage.locator('select[name=academicLevel]').waitFor();
   await publicPage.locator('textarea[name=requirements]').waitFor();
   assert.equal(await publicPage.locator('input[name=deadline]').getAttribute('min'),new Date().toISOString().slice(0,10),'The quotation date picker must not offer past deadlines');
+  await publicPage.locator('input[name=username]').waitFor();
+  const abandonedEmail='abandoned-quote-'+Date.now()+'@example.org';
+  await publicPage.locator('input[name=email]').fill(abandonedEmail);
+  await publicPage.locator('textarea[name=requirements]').fill('Unsubmitted fictional brief; navigating away must not create any quotation or email.');
+  await publicPage.locator('a.mark[data-nav=home]').click();
+  await publicPage.locator('img.hero-photo').waitFor();
+  assert.equal(await mongo.db.collection('academic_quotations').countDocuments({contactEmail:abandonedEmail}),0);
+  assert.equal(await mongo.db.collection('academic_evaluation_mail').countDocuments({to:abandonedEmail}),0);
+  console.log('SCENARIO WITNESS V10: abandoning a filled but unsubmitted guest enquiry creates no case or email');
+  await publicPage.getByRole('button',{name:'Academic services',exact:true}).click();
+  await publicPage.locator('.service-card').first().getByRole('button',{name:'View service'}).click();
+  await publicPage.getByRole('button',{name:'Request a quote for this service'}).click();
   await publicPage.locator('input[name=username]').waitFor();
   await screen(publicPage,'04-subject-specific-private-quotation');
  });
@@ -329,7 +360,7 @@ try{
   const pending=await mongo.db.collection('academic_quotations').findOne({id:quoteId});
   assert.equal(pending.guestReviewVersion,pending.offerVersion);
   await rootPost('/academic/quotes/'+quoteId+'/revise-offer',{
-   priceMinor:46000,
+   offerVersion:pending.offerVersion,priceMinor:46000,
    deliverables:'Updated written academic methodology review with ethics and reference-format feedback.',
    terms:'Student authorship and documented limits to research guidance remain mandatory.',
    reason:'Guest asked IPS to clarify the methodology consultation and scope in the written offer.'});
@@ -1065,10 +1096,10 @@ try{
    const base='/api/academic/quotes/'+encodeURIComponent(id);
    const opts=body=>({method:'POST',credentials:'same-origin',
     headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-   const scope=await fetch(base+'/scope',opts({decision:'approved',
+   const scope=await fetch(base+'/scope',opts({scopeRevision:1,decision:'approved',
     note:'Verified student-authored content for permitted editorial and citation feedback.'}));
    const offer=await fetch(base+'/offer',opts({
-    priceMinor:12500,deliverables:'Editorial notes on existing student-authored text.',
+    scopeRevision:1,revisionAllowance:2,priceMinor:12500,deliverables:'Editorial notes on existing student-authored text.',
     terms:'No ghostwriting, fabricated references or unpermitted academic assistance.'}));
    return {scope:scope.status,offer:offer.status,body:await offer.json()};
   },id);
@@ -1079,6 +1110,10 @@ try{
    .getByRole('button',{name:'Open enquiry'}).click();
   await rootPage.getByRole('heading',{name:'Revise written quotation'}).waitFor();
   const form=rootPage.locator('form[data-form=quote-revise]');
+  assert.equal(await form.locator('input[name=offerVersion]').inputValue(),'1');
+  assert.equal(await form.locator('select[name=revisionAllowance]').inputValue(),'2');
+  const agreedDeadline=new Date(Date.now()+32*86400000).toISOString().slice(0,10);
+  await form.locator('input[name=deliveryDeadline]').fill(agreedDeadline);
   await form.locator('input[name=pricePLN]').fill('155');
   await form.locator('textarea[name=deliverables]')
    .fill('Expanded English editing feedback for an existing student research document.');
@@ -1089,6 +1124,11 @@ try{
   await form.getByRole('button',{name:'Issue revised quotation'}).click();
   await rootPage.getByText('New quotation version issued').waitFor();
   await rootPage.getByText('Quotation version:').waitFor();
+  const persisted=await mongo.db.collection('academic_quotations').findOne({id});
+  assert.equal(persisted.offerVersion,2);assert.equal(persisted.revisionAllowance,2);
+  assert.equal(persisted.deliveryDeadline,agreedDeadline);
+  assert.equal(persisted.offerHistory[0].revisionAllowance,2);
+  assert.equal(persisted.offerHistory[1].deliveryDeadline,agreedDeadline);
   await overflow(rootPage);
   await screen(rootPage,'24-root-versioned-written-quotation');
  });

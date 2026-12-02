@@ -9,10 +9,12 @@ export function quoteDecisionPlan(q,actor,decision,version,at,rootOperatorId){
  if(q?.status!=='offered'||q.studentId!==actor.id||q.scopeDecision!=='approved'||
   !['accept','decline'].includes(decision)||!Number.isSafeInteger(version)||version<1||
   reviewedVersion(q)!==version||
-  q.expires&&q.expires<at.toISOString().slice(0,10))return null;
+  q.expires&&q.expires<at.toISOString().slice(0,10)||
+  (q.deliveryDeadline??q.deadline)&&(q.deliveryDeadline??q.deadline)<at.toISOString().slice(0,10))return null;
  const accepted=decision==='accept';
  return {filter:{id:q.id,studentId:actor.id,status:'offered',scopeDecision:'approved',
-  offerVersion:exactField(q,'offerVersion'),expires:exactField(q,'expires')},
+  offerVersion:exactField(q,'offerVersion'),expires:exactField(q,'expires'),
+  deliveryDeadline:exactField(q,'deliveryDeadline'),deadline:exactField(q,'deadline')},
   update:{$set:{status:accepted?'accepted':'declined',clientDecisionAt:at,
    clientDecisionOfferVersion:version,decisionActorId:rootOperatorId||actor.id,updatedAt:at,
    ...(accepted?{acceptedOfferVersion:version,commissionProjectionPending:true}:{}),
@@ -39,7 +41,7 @@ export async function ensureAcceptedCommission(ctx,q){
    serviceId:q.serviceId,serviceName:q.serviceName,academicLevel:q.academicLevel,
    ...(q.priorCommissionId?{priorCommissionId:q.priorCommissionId,engagementType:q.engagementType}:{}),
    subject:q.subject,requirements:q.requirements,deliverables:q.deliverables,
-   deadline:q.deadline,priceMinor:q.priceMinor,currency:q.currency,
+   deadline:q.deliveryDeadline??q.deadline,requestedDeadline:q.deadline||'',priceMinor:q.priceMinor,currency:q.currency,
    status:'awaiting_payment_integration',paymentStatus:'not_collected',
    milestones:[{name:'Academic scope and quotation',status:'complete',at:q.clientDecisionAt},
     {name:'Commission/payment verification',status:'blocked',at},

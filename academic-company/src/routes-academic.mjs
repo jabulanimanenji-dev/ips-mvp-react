@@ -20,7 +20,8 @@ export function registerAcademicRoutes(ctx){
   delete x.intakeRetryKey;delete x.intakeRetryPayload;delete x.intakeEmailAccepted;
   delete x.intakeEmailLease;delete x.intakeEmailLeaseUntil;
   delete x.guestVerificationDelivery;delete x.guestVerificationResentAt;
-  if(x.status==='offered')x.offerVersion=reviewedVersion(q);
+  if(['offered','expired'].includes(x.status))x.offerVersion=reviewedVersion(q);
+  x.scopeRevision=q.scopeRevision??0;
   return x;
  };
  const commissionView=(p,a)=>{
@@ -83,7 +84,8 @@ export function registerAcademicRoutes(ctx){
   const q=await db.quotes.findOne({id:ref,studentId:'',contactVerified:true,
    contactChannel:'email',status:'offered',scopeDecision:'approved',
    expires:{$gte:utcDate()},guestOfferUntil:{$gt:now()}});
-  if(!q||!validToken(q.guestOfferNonce)||q.guestOfferVersion!==q.offerVersion)return null;
+  if(!q||!validToken(q.guestOfferNonce)||q.guestOfferVersion!==q.offerVersion||
+   ((q.deliveryDeadline??q.deadline)&&(q.deliveryDeadline??q.deadline)<utcDate()))return null;
   const expected=Buffer.from(security.digest('ips-guest-offer-link:'+
    q.id+':'+q.offerVersion+':'+q.guestOfferNonce),'hex').toString('base64url');
   if(expected.length!==token.length||
@@ -91,14 +93,36 @@ export function registerAcademicRoutes(ctx){
   return q;
  };
 
- const reviewedOffer=input=>{
+ // A review/offer must refer to the same brief the manager actually inspected.
+ const scopeVersion=input=>{
+  const v=input?.scopeRevision??0;
+  return Number.isSafeInteger(v)&&v>=0?v:null;
+ };
+ const sameScope=(q,v)=>!!q&&v!==null&&(q.scopeRevision??0)===v;
+ const calendarDate=value=>{
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+  const d=new Date(value+'T00:00:00.000Z');
+  return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===value;
+ };
+ const reviewedOffer=(input,current)=>{
   const total=Number(input?.priceMinor),terms=String(input?.terms||'').trim(),
    deliverables=String(input?.deliverables||'').trim();
-  const revisions=Number(input?.revisionAllowance===''||input?.revisionAllowance===undefined?1:input.revisionAllowance);
+  const raw=input?.revisionAllowance;
+  const revisions=raw===undefined||raw===''?(current?.revisionAllowance??1):
+   (typeof raw==='number'||typeof raw==='string'?Number(raw):NaN);
   if(!Number.isSafeInteger(revisions)||revisions<0||revisions>5)
    return {error:'State the included revision allowance as 0–5 review rounds.'};
+  const deliveryDeadline=input?.deliveryDeadline===undefined?
+   (current?.deliveryDeadline??current?.deadline??''):input.deliveryDeadline;
+  if(typeof deliveryDeadline!=='string'||deliveryDeadline&&
+   (!calendarDate(deliveryDeadline)||deliveryDeadline<utcDate()))
+   return {error:'Choose a real agreed delivery date that is not in the past.'};
   const requested=String(input?.expires||'').trim();
-  const expires=requested||new Date(Date.now()+14*86400000).toISOString().slice(0,10);
+  let expires=requested||(current?.expires>=utcDate()?current.expires:
+   new Date(Date.now()+14*86400000).toISOString().slice(0,10));
+  if(!requested&&deliveryDeadline&&expires>deliveryDeadline)expires=deliveryDeadline;
+  if(deliveryDeadline&&expires>deliveryDeadline)
+   return {error:'A quotation cannot remain open beyond its agreed delivery date.'};
   if(!Number.isSafeInteger(total)||total<=0||total>100000000||
    terms.length<20||terms.length>2500||deliverables.length<15||deliverables.length>2000)
    return {error:'Provide a positive PLN price, complete academic deliverables and written terms.'};
@@ -107,7 +131,7 @@ export function registerAcademicRoutes(ctx){
    expiryDate.toISOString().slice(0,10)!==expires||
    expires<utcDate()||expiryDate.getTime()>Date.now()+366*86400000)
    return {error:'Choose a real quotation expiry date from today up to one year ahead (UTC date).'};
-  return {priceMinor:total,currency:'PLN',terms,deliverables,expires,revisionAllowance:revisions};
+  return {priceMinor:total,currency:'PLN',terms,deliverables,expires,deliveryDeadline,revisionAllowance:revisions};
  };
  const quoteBase=(input,valid,owner)=>({
   id:uid('IPS-Q'),studentId:owner?.id||'',username:owner?.username||String(input?.username||''),
@@ -121,7 +145,7 @@ export function registerAcademicRoutes(ctx){
   createdAt:now(),updatedAt:now(),priceMinor:null,currency:'PLN',
   assignedDepartment:'client_relations',assignedTo:'',assignedBy:'',ownerAssignedAt:null,
   ownershipHistory:[],reviewedBy:'',scopeDecision:'pending',
-  offerVersion:0,offerHistory:[],clarificationHistory:[],
+  scopeRevision:0,offerVersion:0,offerHistory:[],clarificationHistory:[],
   autoAcknowledged:!!owner
  });
  // A browser-generated request identity protects retries, not separate intentional
@@ -242,7 +266,8 @@ export function registerAcademicRoutes(ctx){
   res.set('Cache-Control','no-store');
   res.json({offer:{reference:q.id,serviceName:q.serviceName,subject:q.subject,
    deliverables:q.deliverables,terms:q.terms,priceMinor:q.priceMinor,
-   currency:q.currency,expires:q.expires,revisionAllowance:q.revisionAllowance,
+   currency:q.currency,expires:q.expires,revisionAllowance:q.revisionAllowance??1,
+   deliveryDeadline:q.deliveryDeadline??q.deadline??'',
    version:q.offerVersion,reviewRequested:q.guestReviewVersion===q.offerVersion},
    registrationRequiredToView:false,paymentsEnabled:false});
  }));
@@ -424,15 +449,20 @@ export function registerAcademicRoutes(ctx){
   const decision=String(req.body?.decision||''),note=String(req.body?.note||'').trim();
   if(!['approved','clarify','declined'].includes(decision)||note.length<10||note.length>1700)
    return res.status(400).json({error:'Document an academic eligibility decision and meaningful explanation.'});
+  const version=scopeVersion(req.body);
+  if(version===null)return res.status(400).json({error:'Review the exact academic brief version.'});
+  const current=await db.quotes.findOne({id:req.params.id,status:'received'});
+  if(!sameScope(current,version))return res.status(409).json({error:'The academic brief changed or is no longer waiting for review. Reload before reviewing.'});
+  const scopeFence={scopeRevision:exactField(current,'scopeRevision')};
   // No human-reviewed scope or binding offer may remain an ownerless company task.
-  const claimed=await db.quotes.findOneAndUpdate({id:req.params.id,status:'received',
+  const claimed=await db.quotes.findOneAndUpdate({id:req.params.id,status:'received',...scopeFence,
    $or:[{assignedTo:''},{assignedTo:null},{assignedTo:{$exists:false}}]},
    {$set:{assignedTo:req.actor.id,assignedBy:req.actor.id,ownerAssignedAt:now(),updatedAt:now()},
     $push:{ownershipHistory:{to:req.actor.id,by:req.actor.id,at:now(),
      action:'reviewer_assumes_responsibility'}}},{returnDocument:'after'});
   if(claimed)await audit(req.actor,'academic_enquiry_scope_owner_assigned',claimed.id);
   const q=await db.quotes.findOneAndUpdate({id:req.params.id,status:'received',
-   assignedTo:{$nin:['',null]}},
+   ...scopeFence,assignedTo:{$nin:['',null]}},
    {$set:{status:decision==='approved'?'scoped':decision,scopeDecision:decision,
      scopeNote:note,reviewedBy:req.actor.id,updatedAt:now()}},{returnDocument:'after'});
   if(!q)return res.status(409).json({error:'This academic enquiry is not waiting for initial review.'});
@@ -444,17 +474,22 @@ export function registerAcademicRoutes(ctx){
   if(!authorize(req,res,['root','manager']))return;
   if(req.actor.role==='manager'&&req.actor.department!=='client_relations')
    return res.status(403).json({error:'Only Client Relations management may issue a binding written quotation.'});
-  const offer=reviewedOffer(req.body);
+  const version=scopeVersion(req.body);
+  if(version===null)return res.status(400).json({error:'Review the exact approved academic brief.'});
+  const current=await db.quotes.findOne({id:req.params.id,status:'scoped',scopeDecision:'approved'});
+  if(!sameScope(current,version))return res.status(409).json({error:'Academic scope approval of the current brief is required before a final quotation.'});
+  const offer=reviewedOffer(req.body,current);
   if(offer.error)return res.status(400).json({error:offer.error});
+  const scopeFence={scopeRevision:exactField(current,'scopeRevision')};
   const at=now();
   const adopted=await db.quotes.findOneAndUpdate({id:req.params.id,status:'scoped',
-   scopeDecision:'approved',$or:[{assignedTo:''},{assignedTo:null},{assignedTo:{$exists:false}}]},
+   ...scopeFence,scopeDecision:'approved',$or:[{assignedTo:''},{assignedTo:null},{assignedTo:{$exists:false}}]},
    {$set:{assignedTo:req.actor.id,assignedBy:req.actor.id,ownerAssignedAt:at},
     $push:{ownershipHistory:{to:req.actor.id,by:req.actor.id,at,
      action:'legacy_offer_owner_adopted'}}},{returnDocument:'after'});
   if(adopted)await audit(req.actor,'academic_enquiry_offer_owner_adopted',adopted.id);
   const q=await db.quotes.findOneAndUpdate({id:req.params.id,status:'scoped',scopeDecision:'approved',
-   assignedTo:{$nin:['',null]}},{
+   ...scopeFence,assignedTo:{$nin:['',null]}},{
    $set:{status:'offered',...offer,offeredBy:req.actor.id,offeredAt:at,updatedAt:at},
    $inc:{offerVersion:1},
    $push:{offerHistory:{version:1,...offer,issuedAt:at,issuedBy:req.actor.id,
@@ -474,12 +509,15 @@ export function registerAcademicRoutes(ctx){
   if(note.length<20||note.length>3500||(requirements&&
    (requirements.length<25||requirements.length>6000)))
    return res.status(400).json({error:'Provide an academic clarification of 20–3,500 characters and a valid revised brief.'});
+  const version=scopeVersion(req.body);
+  if(version===null)return res.status(400).json({error:'Review the exact clarification version.'});
+  const current=await db.quotes.findOne({id:req.params.id,studentId:req.actor.id,status:'clarify'});
+  if(!sameScope(current,version))return res.status(409).json({error:'This academic clarification has changed. Reload before responding.'});
   const at=now();
   const q=await db.quotes.findOneAndUpdate({
-   id:req.params.id,studentId:req.actor.id,status:'clarify'},{
+   id:req.params.id,studentId:req.actor.id,status:'clarify',scopeRevision:exactField(current,'scopeRevision')},{
    $set:{status:'received',scopeDecision:'pending',scopeNote:'',
-    reviewedBy:'',updatedAt:at,...(requirements?{requirements}:{})},
-   $inc:{scopeRevision:1},
+    reviewedBy:'',updatedAt:at,scopeRevision:version+1,...(requirements?{requirements}:{})},
    $push:{clarificationHistory:{message:note,at,by:req.actor.id}}
   },{returnDocument:'after'});
   if(!q)return res.status(409).json({error:'This academic enquiry is not awaiting your clarification.'});
@@ -495,21 +533,26 @@ export function registerAcademicRoutes(ctx){
   if(!authorize(req,res,['root','manager']))return;
   if(req.actor.role==='manager'&&req.actor.department!=='client_relations')
    return res.status(403).json({error:'Only Client Relations management may revise a written quotation.'});
-  const reason=String(req.body?.reason||'').trim();
-  const offer=reviewedOffer(req.body);
-  if(offer.error)return res.status(400).json({error:offer.error});
+  const reason=String(req.body?.reason||'').trim(),version=req.body?.offerVersion;
+  if(!Number.isSafeInteger(version)||version<1)
+   return res.status(400).json({error:'Review the exact written quotation version before revising.'});
   if(reason.length<15||reason.length>1400)
    return res.status(400).json({error:'Document why the academic price, scope or terms must change.'});
   const current=await db.quotes.findOne({id:req.params.id,
    status:{$in:['offered','expired']},scopeDecision:'approved'});
-  if(!current)return res.status(409).json({error:'Only a previously approved academic quotation can be revised.'});
-  const version=current.offerVersion||1,next=version+1,at=now();
-  const initial=current.offerHistory?.length?[]:[{version:1,priceMinor:current.priceMinor,
+  if(!current||reviewedVersion(current)!==version)
+   return res.status(409).json({error:'The quotation changed or is no longer eligible for revision. Review the current written terms.'});
+  const offer=reviewedOffer(req.body,current);
+  if(offer.error)return res.status(400).json({error:offer.error});
+  const next=version+1,at=now();
+  const initial=current.offerHistory?.length?[]:[{version,priceMinor:current.priceMinor,
    currency:current.currency||'PLN',terms:current.terms||'',deliverables:current.deliverables||'',
-   expires:current.expires||'',issuedAt:current.offeredAt||current.updatedAt,
+   expires:current.expires||'',deliveryDeadline:current.deliveryDeadline??current.deadline??'',
+   revisionAllowance:current.revisionAllowance??1,issuedAt:current.offeredAt||current.updatedAt,
    issuedBy:current.offeredBy||'',note:'Previous preserved academic offer'}];
   const q=await db.quotes.findOneAndUpdate({id:current.id,status:current.status,
-   ...(current.offerVersion?{offerVersion:current.offerVersion}:{offerVersion:{$exists:false}})
+   scopeDecision:'approved',scopeRevision:exactField(current,'scopeRevision'),
+   offerVersion:exactField(current,'offerVersion')
   },{
    $set:{status:'offered',...offer,offerVersion:next,offeredBy:req.actor.id,
     offeredAt:at,updatedAt:at},

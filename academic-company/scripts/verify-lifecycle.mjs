@@ -768,7 +768,7 @@ try{
   const listed=await call('/academic/quotes',{cookie:rootCookie});
   assert.ok(!Object.hasOwn(listed.data.quotes.find(x=>x.id===q),'guestOfferNonce'));
   const revised=await call('/academic/quotes/'+q+'/revise-offer',withAuth(rootCookie,{
-   priceMinor:57500,
+   offerVersion:1,priceMinor:57500,
    deliverables:'Updated research consultation, literature feedback and permitted reference-format checks.',
    terms:'Expanded advisory guidance within the academic integrity policy and the verified student-owned scope.',
    reason:'Guest requested a revised academic consultation package and documented scope.'}));
@@ -866,9 +866,16 @@ try{
   assert.equal(reply.data.quote.scopeRevision,1);
   const messages=await call('/academic/quotes/'+q.id+'/messages',{cookie:studentCookie});
   assert.ok(messages.data.messages.some(x=>x.body.includes('faculty requires APA')));
+  await call('/academic/quotes/'+q.id+'/scope',withAuth(rootCookie,{
+   scopeRevision:0,decision:'approved',note:'Stale academic review must not approve changed instructions.'}),409);
   const approved=await call('/academic/quotes/'+q.id+'/scope',withAuth(rootCookie,{
-   decision:'approved',note:'Student-authorized editing and citation checks are now clearly scoped.'}));
+   scopeRevision:1,decision:'approved',note:'Student-authorized editing and citation checks are now clearly scoped.'}));
   assert.equal(approved.data.quote.status,'scoped');
+  await call('/academic/quotes/'+q.id+'/offer',withAuth(rootCookie,{
+   scopeRevision:0,priceMinor:12500,deliverables:'Old editorial scope must not override updated instructions.',
+   terms:'A stale form may not issue a quotation against a new academic brief.'}),409);
+  assert.equal((await db.collection('academic_quotations').findOne({id:q.id})).status,'scoped');
+  console.log('SCENARIO WITNESS Q05 O09: stale brief review and offer denied after revised instructions');
   assert.ok(await db.collection('academic_audit_events').findOne({
    action:'academic_quotation_clarification_submitted',ref:q.id}));
  });
@@ -877,7 +884,7 @@ try{
   await call('/academic/quotes/'+q.id+'/scope',withAuth(rootCookie,{
    decision:'approved',note:'Legitimate editorial support on student-authored academic materials.'}));
   const first=await call('/academic/quotes/'+q.id+'/offer',withAuth(rootCookie,{
-   priceMinor:14000,deliverables:'Permitted English language editing with written feedback.',
+   priceMinor:14000,revisionAllowance:2,deliverables:'Permitted English language editing with written feedback.',
    terms:'Student retains authorship. Initial editing service only; no fabricated references.'}));
   assert.equal(first.data.quote.offerVersion,1);
   assert.equal(first.data.quote.offerHistory.length,1);
@@ -886,18 +893,49 @@ try{
    priceMinor:22000,deliverables:'Client cannot revise a manager-issued price.',
    terms:'This access must be rejected and must not change the approved quotation.',
    reason:'Student has no finance authority.'}),403);
-  const second=await call('/academic/quotes/'+q.id+'/revise-offer',withAuth(rootCookie,{
-   priceMinor:22000,deliverables:'Additional annotated reference-format guidance on existing academic writing.',
+  const newDeadline=new Date(Date.now()+21*86400000).toISOString().slice(0,10);
+  const revision={offerVersion:1,priceMinor:22000,deliveryDeadline:newDeadline,
+   deliverables:'Additional annotated reference-format guidance on existing academic writing.',
    terms:'Author-owned editing and documented reference-format checks with two review rounds.',
-   reason:'The verified faculty guidance requires additional reference review.'}));
+   reason:'The verified faculty guidance requires additional reference review.'};
+  const endpoint='/academic/quotes/'+q.id+'/revise-offer';
+  await call(endpoint,withAuth(rootCookie,{...revision,offerVersion:undefined}),400);
+  await call(endpoint,withAuth(rootCookie,{...revision,deliveryDeadline:'2020-01-01'}),400);
+  await call(endpoint,withAuth(rootCookie,{...revision,deliveryDeadline:'2026-02-31'}),400);
+  await call(endpoint,withAuth(rootCookie,{...revision,expires:new Date(Date.now()+25*86400000).toISOString().slice(0,10)}),400);
+  const competing=await Promise.all([request(endpoint,withAuth(rootCookie,revision)),
+   request(endpoint,withAuth(managerCookie,revision))]);
+  assert.deepEqual(competing.map(x=>x.status).sort((a,b)=>a-b),[200,409]);
+  const second=competing.find(x=>x.status===200);
   assert.equal(second.data.quote.offerVersion,2);
   assert.equal(second.data.quote.priceMinor,22000);
   assert.equal(second.data.quote.offerHistory.length,2);
   assert.equal(second.data.quote.offerHistory[0].priceMinor,14000);
   assert.equal(second.data.quote.offerHistory[1].priceMinor,22000);
   assert.equal(second.data.quote.offerHistory[1].note,'The verified faculty guidance requires additional reference review.');
-  assert.ok(await db.collection('academic_audit_events').findOne({
-   action:'academic_written_offer_revised',ref:q.id}));
+  assert.equal(second.data.quote.revisionAllowance,2,'Omitted allowance must preserve reviewed terms');
+  assert.equal(second.data.quote.deliveryDeadline,newDeadline);
+  assert.equal(second.data.quote.deadline,first.data.quote.deadline,'Original request must remain intact');
+  assert.equal(second.data.quote.offerHistory[0].deliveryDeadline,first.data.quote.deliveryDeadline);
+  assert.equal(second.data.quote.offerHistory[1].deliveryDeadline,newDeadline);
+  assert.equal(await db.collection('academic_audit_events').countDocuments({ref:q.id,action:'academic_written_offer_revised'}),1);
+  await call(endpoint,withAuth(rootCookie,{...revision,priceMinor:100}),409);
+  const reduced=await call(endpoint,withAuth(rootCookie,{...revision,offerVersion:2,priceMinor:9000,
+   revisionAllowance:0,deliverables:'One short review of the student-authored reference list only.',
+   terms:'The client receives reference-list feedback only, with no included revision rounds.',
+   reason:'Client requests an explicitly reduced scope and a lower price.'}));
+  assert.equal(reduced.data.quote.offerVersion,3);
+  assert.equal(reduced.data.quote.offerHistory[1].revisionAllowance,2);
+  assert.equal(reduced.data.quote.offerHistory[2].revisionAllowance,0);
+  await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept',offerVersion:2}),409);
+  const accepted=await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept',offerVersion:3}));
+  assert.equal(accepted.data.commission.acceptedOfferVersion,3);
+  assert.equal(accepted.data.commission.priceMinor,9000);
+  assert.equal(accepted.data.commission.revisionAllowance,0);
+  assert.equal(accepted.data.commission.deadline,newDeadline);
+  assert.equal(accepted.data.commission.requestedDeadline,first.data.quote.deadline);
+  assert.equal(accepted.data.commission.paymentStatus,'not_collected');
+  console.log('SCENARIO WITNESS O10 O17: version-bound reduced scope, agreed delivery date, allowance and explicit client acceptance');
  });
  await assertCheck('Expired quote cannot be accepted; worker expires it and a fresh offer reopens acceptance',async()=>{
   const q=(await call('/academic/quotes',withAuth(studentCookie,brief('academic-editing')),201)).data.quote;
@@ -917,7 +955,7 @@ try{
   }
   assert.equal(expired?.status,'expired','Automatic expiry worker must update the actual MongoDB quotation');
   const reopened=await call('/academic/quotes/'+q.id+'/revise-offer',withAuth(rootCookie,{
-   priceMinor:20500,deliverables:'A refreshed and appropriately reviewed academic editing service.',
+   offerVersion:1,priceMinor:20500,deliverables:'A refreshed and appropriately reviewed academic editing service.',
    terms:'Updated expiry, unchanged student authorship and truthful consultant responsibilities.',
    reason:'Original quotation expired before the Student gave a decision.'}));
   assert.equal(reopened.data.quote.status,'offered');
@@ -1117,6 +1155,13 @@ try{
    terms:'Academic editing is limited to student-authored materials and requires independent review.'}));
   const r=await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept',offerVersion:1}));
   secondCommissionId=r.data.commission.id;
+  assert.notEqual(secondCommissionId,commissionId);
+  const independent=await db.collection('academic_commissions').find({id:{$in:[commissionId,secondCommissionId]}}).toArray();
+  assert.equal(independent.length,2);
+  assert.equal(new Set(independent.map(x=>x.quoteId)).size,2);
+  assert.equal(new Set(independent.map(x=>x.studentId)).size,1);
+  assert.equal(await db.collection('academic_billing_records').countDocuments({commissionId:{$in:[commissionId,secondCommissionId]}}),2);
+  console.log('SCENARIO WITNESS P07: simultaneous commissions for one Student retain distinct quote and billing identities');
   await call('/evaluation/confirm-synthetic-payment/'+secondCommissionId,withAuth(rootCookie,{}));
   await call('/academic/commissions/'+secondCommissionId+'/assign',
    withAuth(rootCookie,{specialistId:specialist.id}),409);
@@ -2646,7 +2691,7 @@ try{
     assert.equal(reviewed.status,'declined');assert.equal(reviewed.scopeDecision,'declined');assert.equal(reviewed.scopeNote,note);
     const blockedOffer={priceMinor:10000,deliverables:'This fictional request must never be commercially offered.',terms:'Fictional negative test; no transaction or academic service.'};
     await call(endpoint+'/offer',withAuth(rootCookie,blockedOffer),409);
-    await call(endpoint+'/revise-offer',withAuth(rootCookie,{...blockedOffer,reason:'Attempt to reopen prohibited scope without a fresh review.'}),409);
+    await call(endpoint+'/revise-offer',withAuth(rootCookie,{...blockedOffer,offerVersion:1,reason:'Attempt to reopen prohibited scope without a fresh review.'}),409);
     assert.equal(await db.collection('academic_commissions').countDocuments({quoteId:q.id}),0);
     assert.ok(await db.collection('academic_audit_events').findOne({ref:q.id,action:'academic_scope_declined'}));
     assert.equal((await call('/academic/quotes',{cookie:studentCookie})).data.quotes.find(x=>x.id===q.id)?.scopeNote,note);

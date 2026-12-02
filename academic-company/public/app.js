@@ -285,6 +285,7 @@ function guestOfferPage(){
    '<p><strong>Reviewed price:</strong> '+e(price(offer.priceMinor))+'</p>'+
    '<p><strong>Offer valid until:</strong> '+e(offer.expires)+'</p>'+
    '<p><strong>Included revisions:</strong> '+e(offer.revisionAllowance)+'</p>'+
+   '<p><strong>Agreed delivery date:</strong> '+e(offer.deliveryDeadline||'As specified in the written terms')+'</p>'+
    '<h3>Deliverables</h3><p class="pre-wrap">'+e(offer.deliverables)+'</p>'+
    '<h3>Written terms</h3><p class="pre-wrap">'+e(offer.terms)+'</p>')+
   (offer.reviewRequested?
@@ -1141,11 +1142,18 @@ async function quoteDetail(q,a){
    field('PDF, DOCX or TXT (up to 20 MB)','upload','file','','true'),
    'Upload document'));
  const authorizedQuoteManager=!state.rootLens&&
-  (a.role==='root'||a.role==='manager'&&['client_relations','academic_delivery'].includes(a.department));
+  (a.role==='root'||a.role==='manager'&&a.department==='client_relations');
+ const briefVersion='<input type="hidden" name="scopeRevision" value="'+e(q.scopeRevision??0)+'">';
+ const today=new Date().toISOString().slice(0,10);
+ const quoteDateField=(label,name,value)=>'<label class="field">'+e(label)+
+  '<input type="date" name="'+e(name)+'" min="'+e(today)+'" value="'+e(value||'')+'"></label>';
+ const quoteRevisionField=value=>'<label class="field">Included revision rounds<select name="revisionAllowance">'+
+  Array.from({length:6},(_,n)=>'<option value="'+n+'"'+(n===(value??1)?' selected':'')+'>'+n+'</option>').join('')+
+  '</select></label>';
  const clarificationActions=a.role==='student'&&q.status==='clarify'&&(!state.rootLens||state.isEvaluation)?
   panel('Clarification requested by IPS','Send your updated instructions back into the academic scope review queue.',
    form('quote-resubmit',
-    '<input type="hidden" name="quoteId" value="'+e(q.id)+'">'+
+    '<input type="hidden" name="quoteId" value="'+e(q.id)+'">'+briefVersion+
     textarea('Your academic clarification','clarification','Explain exactly what IPS requested and what you need')+
     textarea('Revised requirements (optional)','requirements','Replace the original brief if its scope changed',false),
     'Resubmit for academic scope review')):'';
@@ -1154,15 +1162,16 @@ async function quoteDetail(q,a){
    quoteDecisionButton('Decline quotation','quote-decline',q)+'</div>':'';
  const adminActions=authorizedQuoteManager&&q.status==='received'?
   panel('Review academic scope','',
-   form('scope',options('Decision','decision',[['approved','Approve appropriate support'],
+   form('scope',briefVersion+options('Decision','decision',[['approved','Approve appropriate support'],
     ['clarify','Ask for clarification'],['declined','Decline scope']])+
     textarea('Review note','note','Explain the permitted academic scope'),
     'Record review',' data-id="'+e(q.id)+'"')):authorizedQuoteManager&&q.status==='scoped'?
   panel('Send written quotation','',
-   form('offer',field('Reviewed amount (PLN)','pricePLN','number','250.00')+
+   form('offer',briefVersion+field('Reviewed amount (PLN)','pricePLN','number','250.00')+
     textarea('Academic deliverables','deliverables','Describe the permitted work')+
     textarea('Quotation terms','terms','Scope, deadlines and revisions')+
-    field('Offer valid until','expires','date','',false),
+    quoteRevisionField(1)+quoteDateField('Agreed delivery date (if fixed)','deliveryDeadline',q.deadline)+
+    quoteDateField('Offer valid until (UTC)','expires',''),
     'Send quotation',' data-id="'+e(q.id)+'"')):'';
  const authorizedIntake=!state.rootLens&&(a.role==='root'||a.role==='manager'&&a.department==='client_relations');
  let ownershipPanel='';
@@ -1196,17 +1205,21 @@ async function quoteDetail(q,a){
   panel('Revise written quotation','Preserve every earlier amount, scope and expiry. The Student must review this new version.',
    form('quote-revise',
     '<input type="hidden" name="quoteId" value="'+e(q.id)+'">'+
-    field('Revised amount in PLN','pricePLN','number','Enter reviewed amount')+
-    textarea('Revised academic deliverables','deliverables','State the permitted service')+
-    textarea('Revised quotation terms','terms','State limits, deadlines and revision terms')+
-    field('Valid until (UTC date)','expires','date','',false)+
+    '<input type="hidden" name="offerVersion" value="'+e(q.offerVersion)+'">'+
+    '<label class="field">Revised amount in PLN<input name="pricePLN" type="number" step="0.01" min="0.01" required value="'+e((q.priceMinor/100).toFixed(2))+'"></label>'+
+    '<label class="field full">Revised academic deliverables<textarea name="deliverables" required>'+e(q.deliverables||'')+'</textarea></label>'+
+    '<label class="field full">Revised quotation terms<textarea name="terms" required>'+e(q.terms||'')+'</textarea></label>'+
+    quoteRevisionField(q.revisionAllowance)+quoteDateField('Agreed delivery date (if fixed)','deliveryDeadline',q.deliveryDeadline??q.deadline)+
+    quoteDateField('Valid until (UTC date)','expires',q.expires>=today?q.expires:'')+
     textarea('Reason for revision','reason','Document what changed from the previous offer'),
     'Issue revised quotation')):'';
  const summary='<div class="case-summary"><div class="kicker">ENQUIRY / '+e(q.id)+'</div><h3>'+
    e(q.subject)+'</h3><p>'+e(q.requirements)+'</p><div class="separator"></div>'+
    '<div class="case-flow"><span>'+e(q.academicLevel)+'</span><span>'+e(q.serviceName)+'</span>'+
-   stat(q.status)+'</div><p><strong>Deadline:</strong> '+e(q.deadline||'To be agreed')+'</p>'+
-   (q.offerVersion?'<p><strong>Quotation version:</strong> '+e(q.offerVersion)+'</p>':'')+
+   stat(q.status)+'</div><p><strong>Requested deadline:</strong> '+e(q.deadline||'To be agreed')+'</p>'+
+   (q.offerVersion?'<p><strong>Quotation version:</strong> '+e(q.offerVersion)+'</p>'+
+    '<p><strong>Agreed delivery date:</strong> '+e((q.deliveryDeadline??q.deadline)||'As specified in the written terms')+'</p>'+
+    '<p><strong>Included revision rounds:</strong> '+e(q.revisionAllowance??1)+'</p>':'')+
    (q.status==='accepted'&&q.commissionProjectionPending?'<p class="next-action">Your acceptance is recorded. IPS is preparing the academic commission; no payment has been collected.</p>':'')+
    (q.expires?'<p><strong>Offer valid until (UTC):</strong> '+e(q.expires)+'</p>':'')+
    (q.scopeNote?'<p><strong>Reviewed scope:</strong> '+e(q.scopeNote)+'</p>':'')+
@@ -1809,7 +1822,7 @@ async function submit(name,formNode){
  }
  if(name==='quote-resubmit'){
   await api('/academic/quotes/'+encodeURIComponent(data.quoteId)+'/resubmit',
-   {method:'POST',body:{clarification:data.clarification,requirements:data.requirements}});
+   {method:'POST',body:{clarification:data.clarification,requirements:data.requirements,scopeRevision:Number(data.scopeRevision)}});
   return 'Your clarification was received; the academic scope is back in Client Relations review.';
  }
  if(name==='quote-revise'){
@@ -1817,7 +1830,8 @@ async function submit(name,formNode){
   await api('/academic/quotes/'+encodeURIComponent(data.quoteId)+'/revise-offer',
    {method:'POST',operator:state.account?.role==='root',
     body:{priceMinor:data.priceMinor,terms:data.terms,deliverables:data.deliverables,
-     expires:data.expires,reason:data.reason}});
+     expires:data.expires,reason:data.reason,offerVersion:Number(data.offerVersion),
+     revisionAllowance:Number(data.revisionAllowance),deliveryDeadline:data.deliveryDeadline}});
   return 'New quotation version issued and client notified according to contact preference.';
  }
  if(name==='quote-assign'){
@@ -1832,8 +1846,9 @@ async function submit(name,formNode){
   return result.alreadyAssigned?'This employee already owns the enquiry.':
    'Responsibility assigned and recorded automatically.';
  }
- if(name==='scope'){await api('/academic/quotes/'+encodeURIComponent(id)+'/scope',{method:'POST',operator:state.account?.role==='root',body:data});return 'Academic scope decision has been recorded.'}
+ if(name==='scope'){data.scopeRevision=Number(data.scopeRevision);await api('/academic/quotes/'+encodeURIComponent(id)+'/scope',{method:'POST',operator:state.account?.role==='root',body:data});return 'Academic scope decision has been recorded.'}
  if(name==='offer'){data.priceMinor=Math.round(Number(data.pricePLN)*100);delete data.pricePLN;
+  data.scopeRevision=Number(data.scopeRevision);data.revisionAllowance=Number(data.revisionAllowance);
   await api('/academic/quotes/'+encodeURIComponent(id)+'/offer',{method:'POST',operator:state.account?.role==='root',body:data});return 'Reviewed academic quotation issued in writing.'}
  if(name==='assignment-offer'){
   await api('/academic/commissions/'+encodeURIComponent(data.commissionId)+'/assignment-offer',
