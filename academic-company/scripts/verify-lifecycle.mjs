@@ -2453,7 +2453,7 @@ try{
    console.log('SCENARIO WITNESS A14 A15 A17 R12: confirmed replacement, independent consent, separate preserved obligations and revoked previous access');
   }finally{
    await db.collection('academic_private_files').deleteMany({commissionId:replacementId});
-   await db.collection('academic_commission_messages').deleteMany({commissionId:replacementId});
+   await db.collection('academic_case_messages').deleteMany({commissionId:replacementId});
    await db.collection('academic_commissions').deleteOne({id:replacementId});
    await db.collection('academic_specialist_compensation').deleteOne({commissionId:replacementId});
    await db.collection('academic_specialist_replacement_compensation').deleteMany({commissionId:replacementId});

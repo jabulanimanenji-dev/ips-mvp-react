@@ -83,6 +83,14 @@ export async function ensureAcceptedFee(ctx,job){
  // commission-level record or relax its original unique index.
  const replaced=job.assignmentReplacementHistory||[];
  if(replaced.length&&a.version<=replaced.at(-1).feeAgreement.version)throw Error('Replacement agreement version is not newer.');
+ // Historical accepted obligations must still correspond to the exact durable
+ // records, not only to a copied history snapshot.
+ for(const [i,h] of replaced.entries()){
+  const prior=h.feeAgreement,ledger=i===0?db.compensation:db.replacementCompensation;
+  const record=await ledger.findOne({id:h.compensationRecordId,commissionId:job.id,specialistId:prior.specialistId,
+   assignmentVersion:prior.version,status:'accepted',proposedFeeMinor:prior.feeMinor,currency:prior.currency});
+  if(!record||record.reason!==prior.terms)throw Error('Preserved Specialist fee record is absent or inconsistent.');
+ }
  const ledger=replaced.length?db.replacementCompensation:db.compensation;
  const key=replaced.length?{commissionId:job.id,assignmentVersion:a.version}:{commissionId:job.id};
  try{await ledger.updateOne(key,{$setOnInsert:{

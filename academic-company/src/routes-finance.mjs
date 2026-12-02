@@ -147,10 +147,14 @@ export function registerFinanceRoutes(ctx){
  }));
  app.get('/api/finance/compensation/:commissionId',wrap(async(req,res)=>{
   if(!authorize(req,res,['specialist','root','manager','staff']))return;
-  const rows=await compensationRows({commissionId:req.params.commissionId});
-  if(!rows.length)return res.status(404).json({error:'No compensation proposal exists for this commission.'});
-  const visible=finance(req.actor)?rows:req.actor.role==='specialist'?rows.filter(x=>x.specialistId===req.actor.id):[];
-  if(!visible.length)return res.status(403).json({error:'The compensation proposal is not assigned to your account.'});
+  if(!finance(req.actor)&&req.actor.role!=='specialist')
+   return res.status(403).json({error:'The compensation proposal is not assigned to your account.'});
+  const key={commissionId:req.params.commissionId};
+  const visible=await compensationRows(req.actor.role==='specialist'?{...key,specialistId:req.actor.id}:key);
+  if(!visible.length){
+   const exists=await db.compensation.findOne(key,{projection:{id:1}})||await db.replacementCompensation.findOne(key,{projection:{id:1}});
+   return res.status(exists?403:404).json({error:exists?'The compensation proposal is not assigned to your account.':'No compensation proposal exists for this commission.'});
+  }
   visible.sort((a,b)=>(b.assignmentVersion??0)-(a.assignmentVersion??0));
   res.json({proposal:summary(visible[0]),agreements:visible.map(summary),payoutExecuted:false});
  }));

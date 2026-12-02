@@ -804,6 +804,55 @@ try{
   await overflow(rootPage);
   await screen(rootPage,'41-root-simplified-pending-offer-withdrawal');
  });
+ await pass('Specialist reports deadline risk and Nyoro returns accepted work to allocation without erasing the fee',async()=>{
+  const id='IPS-A-CHROME-SPECIALIST-COVERAGE',subject='Accepted Specialist continuity browser witness',at=new Date();
+  const cases=mongo.db.collection('academic_commissions');
+  await cases.insertOne({id,quoteId:'IPS-Q-CHROME-SPECIALIST-COVERAGE',studentId:student.id,specialistId:'',
+   serviceId:'academic-editing',serviceName:'Academic Editing & Proofreading',academicLevel:'Undergraduate',
+   subject,requirements:'Synthetic consent-based editorial support.',deliverables:'Feedback on student-owned text.',
+   status:'ready_for_assignment',paymentStatus:'synthetic_test_only',priceMinor:35000,currency:'PLN',
+   deadline:new Date(Date.now()+19*86400000).toISOString().slice(0,10),evaluationPayment:true,synthetic:true,
+   revisionCount:0,createdAt:at,updatedAt:at,milestones:[{name:'Specialist assignment',status:'pending',at:null}]});
+  const offer=await rootPage.evaluate(async({id,specialistId})=>{
+   const r=await fetch('/api/academic/commissions/'+id+'/assignment-offer',{method:'POST',credentials:'same-origin',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({specialistId,feeMinor:12000,terms:'Voluntary synthetic editorial assistance, seven day turnaround.'})});
+   return {status:r.status,body:await r.json()};
+  },{id,specialistId:specialist.id});
+  assert.equal(offer.status,201,JSON.stringify(offer.body));
+  await specialistPage.locator('.sidebar').getByRole('button',{name:'Assignments & files',exact:true}).click();
+  const consent=specialistPage.locator('form[data-form=assignment-decision]').filter({has:specialistPage.locator('input[name=commissionId][value="'+id+'"]')});
+  await consent.locator('select[name=decision]').selectOption('accept');
+  await consent.getByRole('button',{name:'Send my decision'}).click();
+  await specialistPage.getByText('You accepted the assignment and fee. IPS has reserved your available capacity.').waitFor();
+  await specialistPage.locator('.record').filter({hasText:subject}).getByRole('button',{name:'Open job'}).click();
+  const request=specialistPage.locator('form[data-form=specialist-coverage]');
+  await request.locator('textarea[name=reason]').fill('Synthetic deadline risk: please review the written continuation plan before a replacement is needed.');
+  await request.getByRole('button',{name:'Report concern to IPS'}).click();
+  await specialistPage.getByText('Your coverage concern is recorded for IPS review. Your accepted obligation remains intact.').waitFor();
+  await screen(specialistPage,'45-specialist-deadline-risk');
+  const before=await cases.findOne({id});
+  assert.equal(before.specialistCoverageRequest.status,'pending');
+  await rootPage.locator('.sidebar').getByRole('button',{name:'Academic jobs',exact:true}).click();
+  await rootPage.locator('.record').filter({hasText:subject}).getByRole('button',{name:'Open job'}).click();
+  const review=rootPage.locator('form[data-form=coverage-review]');
+  await review.locator('textarea[name=note]').fill('IPS reviewed the coverage concern; the agreed deadline and fee will be preserved.');
+  await review.getByRole('button',{name:'Record continuation plan'}).click();
+  await rootPage.getByText('The written continuation plan was recorded without changing the contractual date.').waitFor();
+  await rootPage.getByText('Replace assigned Specialist',{exact:true}).click();
+  const replacement=rootPage.locator('form[data-form=specialist-reallocate]');
+  await replacement.locator('textarea[name=reason]').fill('Synthetic continuity decision: return work to allocation without deleting accepted contractual obligations.');
+  await replacement.locator('input[name=confirmedAssignmentChange]').check();
+  await replacement.getByRole('button',{name:'Return to allocation for replacement'}).click();
+  await rootPage.getByText('The case is ready for a new voluntary Specialist offer. Previous accepted obligations are preserved.').waitFor();
+  const after=await cases.findOne({id});
+  assert.equal(after.status,'ready_for_assignment');assert.equal(after.specialistId,'');
+  assert.equal(after.deadline,before.deadline);assert.equal(after.priceMinor,before.priceMinor);
+  const old=await mongo.db.collection('academic_specialist_compensation').findOne({commissionId:id});
+  assert.equal(old.proposedFeeMinor,12000);assert.equal(after.assignmentReplacementHistory[0].compensationRecordId,old.id);
+  const denied=await specialistPage.evaluate(async id=>(await fetch('/api/academic/commissions/'+id,{credentials:'same-origin'})).status,id);
+  assert.equal(denied,403);
+  await overflow(rootPage);await screen(rootPage,'46-root-confirmed-specialist-replacement');
+ });
  await pass('Nyoro sends a live-workflow private message and document to a Student in one account directory',async()=>{
   await rootPage.locator('.sidebar').getByRole('button',{name:'Students',exact:true}).click();
   const p=rootPage.locator('tr[data-directory-row]',{hasText:'PrivateScholar'}).first();
