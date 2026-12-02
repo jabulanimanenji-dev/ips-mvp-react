@@ -1927,7 +1927,12 @@ try{
    id:pendingId,quoteId:'IPS-Q-CI-PENDING-ROOT-'+random()});
   await call('/academic/commissions/'+pendingId+'/assignment-offer',
    withAuth(rootCookie,offerBody),201);
-  const quick=await call('/operations/'+pendingId+'/takeover',withAuth(rootCookie,{}));
+  await call('/operations/'+pendingId+'/takeover',withAuth(rootCookie,{}),409);
+  const takeoverSnapshot={expectedStatus:'awaiting_specialist_acceptance',expectedAssignmentVersion:1,
+   expectedSpecialistId:'',expectedOfferedSpecialistId:specialist.id,confirmedAssignmentChange:true};
+  await call('/operations/'+pendingId+'/takeover',withAuth(rootCookie,{...takeoverSnapshot,expectedAssignmentVersion:0}),409);
+  assert.equal((await db.collection('academic_commissions').findOne({id:pendingId})).status,'awaiting_specialist_acceptance');
+  const quick=await call('/operations/'+pendingId+'/takeover',withAuth(rootCookie,takeoverSnapshot));
   assert.equal(quick.data.commission.status,'root_in_progress');
   const withdrawn=await db.collection('academic_commissions').findOne({id:pendingId});
   assert.equal(withdrawn.assignmentOffer,undefined,

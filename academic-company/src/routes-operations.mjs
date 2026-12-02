@@ -537,6 +537,16 @@ export function registerOperationsRoutes(ctx){
   if(p.status==='awaiting_specialist_acceptance'&&
     (!offered?.specialistId||!Number.isSafeInteger(offered.version)))
    return res.status(409).json({error:'The outstanding assignment is inconsistent. Refresh before taking over.'});
+  // Bind any disruptive takeover to the exact offer/assignment the operator saw.
+  // An old unassigned button or a direct request without explicit confirmation
+  // cannot silently cancel a newly issued offer or replace a Specialist.
+  const snapshot=req.body||{},disruptive=Boolean(offered||before);
+  if(disruptive&&(snapshot.confirmedAssignmentChange!==true||snapshot.expectedStatus!==p.status))
+   return res.status(409).json({error:'Review and confirm the current Specialist assignment before taking over.'});
+  if(snapshot.expectedStatus!==undefined&&(
+   snapshot.expectedStatus!==p.status||snapshot.expectedAssignmentVersion!==(p.assignmentVersion??null)||
+   snapshot.expectedSpecialistId!==before||snapshot.expectedOfferedSpecialistId!==(offered?.specialistId||'')))
+   return res.status(409).json({error:'The assignment changed. Refresh and review the current case before taking over.'});
   const previousSpecialistFilter=before?{specialistId:before}:
    {$or:[{specialistId:''},{specialistId:null},{specialistId:{$exists:false}}]};
   const offerFilter=offered?{assignmentVersion:offered.version,
@@ -552,7 +562,9 @@ export function registerOperationsRoutes(ctx){
   // CAS on status, specialist and offered-version prevents a pending Specialist
   // acceptance from succeeding after Root withdraws the offer.
   const u=await db.projects.findOneAndUpdate({
-   id:p.id,status:p.status,...previousSpecialistFilter,...offerFilter},
+   id:p.id,status:p.status,paymentStatus:p.paymentStatus,
+   assignmentVersion:Object.hasOwn(p,'assignmentVersion')?p.assignmentVersion:{$exists:false},
+   ...previousSpecialistFilter,...offerFilter},
    change,{returnDocument:'after'});
   if(!u)return res.status(409).json({error:'The case changed while Root took responsibility.'});
   // Reassignment immediately releases the former Specialist's reserved capacity.

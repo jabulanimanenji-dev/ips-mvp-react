@@ -688,29 +688,47 @@ try{
  });
  await pass('Root takeover of a pending Specialist offer confirms withdrawal and stops later acceptance',async()=>{
   const id='IPS-A-CHROME-PENDING-OFFER';
+  // A real, currently eligible offer must exist, not an impossible fixture that
+  // the actual background eligibility worker can correctly withdraw.
+  const capacity=await specialistPage.evaluate(async()=>{
+   const r=await fetch('/api/specialist/availability',{method:'PATCH',credentials:'same-origin',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({availabilityStatus:'available',maxConcurrentCases:8,turnaroundDays:7})});
+   return {status:r.status,body:await r.json()};
+  });
+  assert.equal(capacity.status,200,JSON.stringify(capacity.body));
   const now=new Date();
   await mongo.db.collection('academic_commissions').insertOne({
    id,quoteId:'IPS-Q-CHROME-PENDING-OFFER',studentId:student.id,specialistId:'',
    serviceId:'academic-editing',serviceName:'Academic Editing & Proofreading',
    academicLevel:'Undergraduate',subject:'Pending Specialist offer quick Root decision',
    requirements:'Synthetic consent-based editorial assistance.',
-   status:'awaiting_specialist_acceptance',paymentStatus:'synthetic_test_only',
+   status:'ready_for_assignment',paymentStatus:'synthetic_test_only',
    priceMinor:13000,currency:'PLN',evaluationPayment:true,synthetic:true,
-   assignmentVersion:1,assignmentOffer:{specialistId:specialist.id,version:1,
-    feeMinor:6000,terms:'Optional, synthetic specialist assignment offer.',
-    createdAt:now,expiresAt:new Date(Date.now()+7200000)},
    createdAt:now,updatedAt:now,
    milestones:[{name:'Specialist assignment',status:'pending',at:null}]
   });
   await rootPage.locator('.sidebar').getByRole('button',{name:'Academic jobs',exact:true}).click();
+  const offered=await rootPage.evaluate(async({id,specialistId})=>{
+   const r=await fetch('/api/academic/commissions/'+id+'/assignment-offer',{method:'POST',credentials:'same-origin',
+    headers:{'Content-Type':'application/json'},body:JSON.stringify({specialistId,feeMinor:6000,terms:'Optional, synthetic specialist assignment offer.'})});
+   return {status:r.status,body:await r.json()};
+  },{id,specialistId:specialist.id});
+  assert.equal(offered.status,201,JSON.stringify(offered.body));
+  await rootPage.locator('.sidebar').getByRole('button',{name:'Academic jobs',exact:true}).click();
   const row=rootPage.locator('.record').filter({hasText:'Pending Specialist offer quick Root decision'});
-  await row.getByRole('button',{name:'Take over job'}).waitFor();
-  rootPage.once('dialog',dialog=>dialog.dismiss());
-  await row.getByRole('button',{name:'Take over job'}).click();
-  assert.equal((await mongo.db.collection('academic_commissions').findOne({id})).status,
-   'awaiting_specialist_acceptance','Declining the withdrawal prompt must not reassign the job');
-  rootPage.once('dialog',dialog=>dialog.accept());
-  await row.getByRole('button',{name:'Take over job'}).click();
+  const take=row.locator('button[data-action=root-takeover-offer]');
+  await take.waitFor();
+  let requests=0;
+  const observe=req=>{if(req.method()==='POST'&&req.url().endsWith('/api/operations/'+id+'/takeover'))requests++};
+  rootPage.on('request',observe);
+  try{
+   await Promise.all([rootPage.waitForEvent('dialog').then(async d=>{assert.match(d.message(),/withdraw the pending Specialist offer/);await d.dismiss()}),take.click()]);
+   const declined=await mongo.db.collection('academic_commissions').findOne({id});
+   assert.equal(requests,0,'Declining the withdrawal prompt must issue no takeover request');
+   assert.equal(declined.status,'awaiting_specialist_acceptance',JSON.stringify({status:declined.status,history:declined.assignmentHistory}));
+   assert.equal(declined.assignmentOffer?.version,offered.body.offerVersion);
+   await Promise.all([rootPage.waitForEvent('dialog').then(d=>d.accept()),take.click()]);
+  }finally{rootPage.off('request',observe)}
   await rootPage.getByText('Nyoro now manages this job. Upload the deliverable for quality review.').waitFor();
   const changed=await mongo.db.collection('academic_commissions').findOne({id});
   assert.equal(changed.status,'root_in_progress');

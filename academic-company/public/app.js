@@ -30,9 +30,10 @@ const stat=value=>'<span class="pill '+(['active','approved','accepted','complet
 const rootCanTakeOver=p=>!!p&&['ready_for_assignment','awaiting_specialist_acceptance',
  'specialist_assigned','correction_requested','student_revision_requested'].includes(p.status)&&
  p.paymentStatus!=='not_collected'&&p.status!=='awaiting_payment_integration';
-const rootTakeoverButton=p=>rootCanTakeOver(p)?b('Take over job',
- p.status==='awaiting_specialist_acceptance'?'root-takeover-offer':
- p.specialistId?'root-takeover-assigned':'root-takeover',p.id,'primary'):'';
+const rootTakeoverButton=p=>rootCanTakeOver(p)?
+ '<button type="button" class="primary" data-action="'+(p.status==='awaiting_specialist_acceptance'?'root-takeover-offer':p.specialistId?'root-takeover-assigned':'root-takeover')+
+ '" data-id="'+e(p.id)+'" data-expected-status="'+e(p.status)+'" data-assignment-version="'+e(p.assignmentVersion??'')+
+ '" data-specialist-id="'+e(p.specialistId||'')+'" data-offered-specialist-id="'+e(p.assignmentOffer?.specialistId||'')+'">Take over job</button>':'';
 
 const date=d=>d?new Date(d).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'}):'Not scheduled';
 const price=c=>Number.isInteger(c)?(c/100).toLocaleString('en-PL',{style:'currency',currency:'PLN'}):'Reviewed quote pending';
@@ -2092,7 +2093,10 @@ if(act==='service'){remember();state.service=id;state.page='service';serviceDeta
    if(act==='root-takeover-offer'&&!window.confirm(
     'This will withdraw the pending Specialist offer and notify the recipient. Take over this job?'))return;
    const r=await api('/operations/'+encodeURIComponent(id)+'/takeover',
-    {method:'POST',operator:true,body:{}});
+    {method:'POST',operator:true,body:{expectedStatus:action.dataset.expectedStatus,
+     expectedAssignmentVersion:action.dataset.assignmentVersion===''?null:Number(action.dataset.assignmentVersion),
+     expectedSpecialistId:action.dataset.specialistId||'',expectedOfferedSpecialistId:action.dataset.offeredSpecialistId||'',
+     confirmedAssignmentChange:act!=='root-takeover'}});
    state.message=r.alreadyManaged?'Nyoro already manages this job.':
     'Nyoro now manages this job. Upload the deliverable for quality review.';
    state.tab='commissions';state.opened=id;
