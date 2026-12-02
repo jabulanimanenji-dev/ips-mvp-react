@@ -100,6 +100,7 @@ const db={
  billing:raw.collection('academic_billing_records'),
  workLogs:raw.collection('academic_specialist_work_logs'),
  compensation:raw.collection('academic_specialist_compensation'),
+ replacementCompensation:raw.collection('academic_specialist_replacement_compensation'),
  billingDisputes:raw.collection('academic_billing_disputes'),
  rateLimits:raw.collection('academic_abuse_rate_windows')
 };
@@ -173,6 +174,9 @@ await Promise.all([
  db.workLogs.createIndex({specialistId:1,requestId:1},{unique:true}),
  db.workLogs.createIndex({commissionId:1,createdAt:-1}),
  db.compensation.createIndex({commissionId:1},{unique:true}),
+ db.replacementCompensation.createIndex({commissionId:1,assignmentVersion:1},{unique:true}),
+ db.replacementCompensation.createIndex({specialistId:1,updatedAt:-1}),
+ db.projects.createIndex({'specialistCoverageRequest.noticePending':1}),
  db.billingDisputes.createIndex({studentId:1,openedAt:-1}),
  db.rateLimits.createIndex({expiresAt:1},{expireAfterSeconds:0})
 ]);

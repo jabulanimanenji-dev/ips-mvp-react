@@ -47,9 +47,14 @@ export function registerFinanceRoutes(ctx){
   }
   return true;
  };
- const summary=c=>({commissionId:c.commissionId,specialistId:c.specialistId,
+ const summary=c=>({recordId:c.id,commissionId:c.commissionId,specialistId:c.specialistId,assignmentVersion:c.assignmentVersion??null,
   proposedFeeMinor:c.proposedFeeMinor,currency:c.currency,status:c.status,
   proposedBy:c.proposedBy,reason:c.reason||'',proposalVersion:financeVersion(c),acceptedAt:c.acceptedAt||null,updatedAt:c.updatedAt});
+ const compensationRows=async(filter={},limit=150)=>{
+  const rows=await Promise.all([db.compensation.find(filter).sort({updatedAt:-1}).limit(limit).toArray(),
+   db.replacementCompensation.find(filter).sort({updatedAt:-1}).limit(limit).toArray()]);
+  return rows.flat().sort((a,b)=>new Date(b.updatedAt)-new Date(a.updatedAt)||String(a.id).localeCompare(String(b.id))).slice(0,limit);
+ };
  const disputeView=d=>({id:d.id,commissionId:d.commissionId,studentId:d.studentId,
   status:d.status,reason:d.reason,assignedTo:d.assignedTo||'',decisionNote:d.decisionNote||'',
   openedAt:d.openedAt,updatedAt:d.updatedAt});
@@ -65,7 +70,7 @@ export function registerFinanceRoutes(ctx){
   const [bills,logs,comp,disputes,summaryRows]=await Promise.all([
    db.billing.find().sort({createdAt:-1}).limit(150).toArray(),
    db.workLogs.find().sort({createdAt:-1}).limit(150).toArray(),
-   db.compensation.find().sort({updatedAt:-1}).limit(150).toArray(),
+   compensationRows(),
    db.billingDisputes.find().sort({updatedAt:-1}).limit(100).toArray(),
    db.billing.aggregate([{$match:{state:{$ne:'cancelled_before_payment'}}},
     {$group:{_id:null,count:{$sum:1},amountMinor:{$sum:'$amountMinor'}}}]).toArray()]);
@@ -137,16 +142,17 @@ export function registerFinanceRoutes(ctx){
  }));
  app.get('/api/finance/my-compensation',wrap(async(req,res)=>{
   if(!authorize(req,res,['specialist']))return;
-  const rows=await db.compensation.find({specialistId:req.actor.id}).sort({updatedAt:-1}).limit(150).toArray();
+  const rows=await compensationRows({specialistId:req.actor.id});
   res.json({proposals:rows.map(summary),payoutsEnabled:false});
  }));
  app.get('/api/finance/compensation/:commissionId',wrap(async(req,res)=>{
   if(!authorize(req,res,['specialist','root','manager','staff']))return;
-  const item=await db.compensation.findOne({commissionId:req.params.commissionId});
-  if(!item)return res.status(404).json({error:'No compensation proposal exists for this commission.'});
-  if(!finance(req.actor)&&!(req.actor.role==='specialist'&&item.specialistId===req.actor.id))
-   return res.status(403).json({error:'The compensation proposal is not assigned to your account.'});
-  res.json({proposal:summary(item),payoutExecuted:false});
+  const rows=await compensationRows({commissionId:req.params.commissionId});
+  if(!rows.length)return res.status(404).json({error:'No compensation proposal exists for this commission.'});
+  const visible=finance(req.actor)?rows:req.actor.role==='specialist'?rows.filter(x=>x.specialistId===req.actor.id):[];
+  if(!visible.length)return res.status(403).json({error:'The compensation proposal is not assigned to your account.'});
+  visible.sort((a,b)=>(b.assignmentVersion??0)-(a.assignmentVersion??0));
+  res.json({proposal:summary(visible[0]),agreements:visible.map(summary),payoutExecuted:false});
  }));
  app.post('/api/finance/compensation/:commissionId/propose',wrap(async(req,res)=>{
   if(!staffGuard(req,res,true))return;

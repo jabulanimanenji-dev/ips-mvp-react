@@ -5,7 +5,7 @@ import {recoverChallengeDeliveries} from './challenge-delivery.mjs';
 import {publicDocument} from './security.mjs';
 import {reconcileResendDelivery} from './routes-resend-webhook.mjs';
 import {caseFilter} from './case-access.mjs';
-import {recoverIneligiblePendingOffers} from './specialist-continuity.mjs';
+import {recoverIneligiblePendingOffers,ensureCoverageNotice} from './specialist-continuity.mjs';
 import {ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commission.mjs';
 import {ensureAcceptedFee,recoverSpecialistCapacityBatch} from './assignment-recovery.mjs';
 import {recoverDepartedWorkforceBatch} from './routes-people-governance.mjs';
@@ -49,7 +49,7 @@ const governanceAlertKinds=['communication_failure','communication_projection_er
  'workforce_coverage_recovered','workforce_reporting_gap','workforce_recovery_error',
  'capacity_recovery_error','assignment_fee_projection_error','commission_projection_error',
  'withdrawal_projection_error','document_persistence_uncertain','academic_hold_aging',
- 'academic_work_aging','academic_clarification_aging','academic_delivery_aging','academic_deadline_missed','allocation_unavailable'];
+ 'academic_work_aging','academic_clarification_aging','academic_delivery_aging','academic_deadline_missed','allocation_unavailable','specialist_coverage'];
 export function registerSupportRoutes(ctx){
  const {app,db,rootEmail,notify,audit,authorize,department,wrap,now,uid}=ctx;
  const canSee=(a,t)=>a&&(a.role==='root'||a.id===t.ownerId||
@@ -277,13 +277,13 @@ export function registerSupportRoutes(ctx){
    const activeScope=root?{}:{$or:[caseFilter(a),{
     status:{$in:['specialist_assigned','root_in_progress','correction_requested','student_revision_requested']},
     $or:[{deliveryOwnerId:''},{deliveryOwnerId:null},{deliveryOwnerId:{$exists:false}}]}]};
-   const exceptionFilter={$and:[{$or:[aging.work,aging.deadline]},
+   const exceptionFilter={$and:[{$or:[aging.work,aging.deadline,{'specialistCoverageRequest.status':'pending'}]},
     {status:{$ne:'ready_for_assignment'}},activeScope]};
    const exceptions=await db.projects.find(exceptionFilter).sort({updatedAt:1,id:1}).limit(50).toArray();
    queues.push({department:'academic_delivery',name:'Academic work requiring progress or deadline review',
     count:await db.projects.countDocuments(exceptionFilter),items:exceptions.map(p=>({
      id:p.id,service:p.serviceName,subject:p.subject,stage:p.status,ownerId:p.deliveryOwnerId||'',
-     createdAt:p.updatedAt,attention:p.deadline&&p.deadline<at.toISOString().slice(0,10)?
+     createdAt:p.updatedAt,attention:p.specialistCoverageRequest?.status==='pending'?'Specialist reported a deadline or capacity concern; review coverage.':p.deadline&&p.deadline<at.toISOString().slice(0,10)?
       'Agreed delivery date passed; review feasible recovery.':'Responsible-team progress review required.'}))});
   }
   if(root||dept==='finance'){
@@ -452,6 +452,8 @@ export function beginCompanyAutomation(ctx){
   try{
    await recoverChallengeDeliveries(ctx,escalate);
    await recoverCommunicationProjections(ctx,escalate);
+   for(const p of await db.projects.find({'specialistCoverageRequest.noticePending':true}).limit(100).toArray())
+    try{await ensureCoverageNotice(ctx,p)}catch{await escalate('communication_projection_error',p.id,'Specialist coverage notice requires reconciliation.');}
    // A recorded decision survives loss of a web response or a restart between
    // the quote, commission and billing writes. Recovery never invents consent.
    for(const q of await db.quotes.find({status:'accepted',commissionProjectionPending:true})

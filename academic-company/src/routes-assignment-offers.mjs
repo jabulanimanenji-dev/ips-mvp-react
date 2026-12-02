@@ -4,13 +4,13 @@
 // work and agreed fee; decline/expiry returns the job to allocation.
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
-import {allocationEligibleForJob,withdrawPendingOffer} from './specialist-continuity.mjs';
+import {allocationEligibleForJob,withdrawPendingOffer,ensureCoverageNotice,coverageStages} from './specialist-continuity.mjs';
 import {expertiseQuery} from './catalogue.mjs';
-import {reserveSpecialistCapacity,releaseReservation,reservationFilter,acceptedAgreement,ensureAcceptedFee} from './assignment-recovery.mjs';
-import {updatedMilestones} from './case-lifecycle.mjs';
+import {reserveSpecialistCapacity,releaseReservation,reservationFilter,acceptedAgreement,ensureAcceptedFee,preservedAssignmentFeeTotal} from './assignment-recovery.mjs';
+import {updatedMilestones,exactField} from './case-lifecycle.mjs';
 
 export function registerAssignmentOfferRoutes(ctx){
- const {app,db,authorize,wrap,audit,notify,now,uid,rootEmail}=ctx;
+ const {app,db,authorize,wrap,audit,notify,now,uid,rootEmail,config}=ctx;
  const canOffer=a=>a?.role==='root'||a?.role==='manager'&&a.department==='academic_delivery';
  const requireOffer=(req,res)=>{
   if(!authorize(req,res,['root','manager']))return false;
@@ -58,8 +58,10 @@ export function registerAssignmentOfferRoutes(ctx){
   if(!p)return res.status(409).json({error:'A genuinely commissioned, unassigned academic job is required before making an offer.'});
   if(req.actor.role==='manager'&&!caseStaffScope(req.actor,p))
    return res.status(403).json({error:'Claim Academic Delivery responsibility for this case before offering work.'});
-  if(feeMinor>p.priceMinor)
-   return res.status(400).json({error:'The Specialist fee cannot exceed the documented client quotation.'});
+  const priorFees=preservedAssignmentFeeTotal(p);
+  if(priorFees===null)return res.status(409).json({error:'Preserved Specialist obligations require Finance review.'});
+  if(feeMinor+priorFees>p.priceMinor)
+   return res.status(400).json({error:'The proposed fee plus preserved accepted obligations cannot exceed the documented client quotation.'});
   const candidate=await checkCandidate({...p,specialistId:id});
   if(!candidate)return res.status(409).json({error:'This Specialist is not currently eligible or has insufficient capacity.'});
   const at=now(),expiresAt=new Date(Date.now()+48*3600000);
@@ -85,6 +87,39 @@ export function registerAssignmentOfferRoutes(ctx){
   await notify(id,'IPS has offered scoped '+p.serviceName+' work '+p.id+
    '. Review the deadline, fee and terms in your Specialist workspace.','assignment_offer');
   res.status(201).json({offered:true,commissionId:p.id,status:updated.status,offerVersion:version,expiresAt});
+ }));
+ // An accepted Specialist can report incapacity without being forced to
+ // abandon a client obligation or forge a contractual deadline change.
+ app.post('/api/academic/commissions/:id/coverage-request',wrap(async(req,res)=>{
+  if(!authorize(req,res,['specialist']))return;
+  if(req.rootOperatorId&&!config.sandbox)return res.status(403).json({error:'The assigned Specialist must submit their own coverage request.'});
+  const reason=String(req.body?.reason||'').trim(),version=req.body?.assignmentVersion;
+  if(reason.length<15||reason.length>1200||!Number.isSafeInteger(version)||version<1)
+   return res.status(400).json({error:'Document the current accepted assignment and the deadline or capacity concern.'});
+  const p=await db.projects.findOne({id:req.params.id,specialistId:req.actor.id,
+   status:{$in:coverageStages},assignmentVersion:version,paymentStatus:{$exists:true,$nin:['not_collected',null]}});
+  if(!p||p.acceptedAssignment?.specialistId!==req.actor.id||p.acceptedAssignment.version!==version)
+   return res.status(409).json({error:'This accepted assignment is no longer yours to review.'});
+  const prior=p.specialistCoverageRequest;
+  if(prior?.status==='pending'){
+   if(prior.specialistId!==req.actor.id||prior.assignmentVersion!==version)return res.status(409).json({error:'An earlier coverage request requires review.'});
+   if(prior.noticePending)await ensureCoverageNotice(ctx,p);
+   return res.json({success:true,alreadyRequested:true,requestId:prior.id});
+  }
+  if(prior?.noticePending)await ensureCoverageNotice(ctx,p);
+  const current=await db.projects.findOne({id:p.id,specialistId:req.actor.id,status:p.status,assignmentVersion:version});
+  if(!current||current.specialistCoverageRequest?.status==='pending')return res.status(409).json({error:'Coverage state changed. Reload the case.'});
+  const at=now(),request={id:uid('COV'),specialistId:req.actor.id,assignmentVersion:version,
+   reason,status:'pending',createdAt:at,noticePending:true};
+  const changed=await db.projects.findOneAndUpdate({id:p.id,status:p.status,specialistId:req.actor.id,
+   assignmentVersion:version,specialistCoverageRequest:exactField(current,'specialistCoverageRequest')},
+   {$set:{specialistCoverageRequest:request},
+    ...(current.specialistCoverageRequest?{$push:{specialistCoverageHistory:current.specialistCoverageRequest}}:{})},
+   {returnDocument:'after'});
+  if(!changed)return res.status(409).json({error:'Assignment changed while recording the request.'});
+  await audit(req.actor,'academic_specialist_coverage_requested',p.id,{requestId:request.id,assignmentVersion:version});
+  await ensureCoverageNotice(ctx,changed);
+  res.status(201).json({success:true,requestId:request.id,alreadyRequested:false});
  }));
  app.post('/api/academic/commissions/:id/assignment-withdraw',wrap(async(req,res)=>{
   if(!requireOffer(req,res))return;
@@ -140,6 +175,8 @@ export function registerAssignmentOfferRoutes(ctx){
    await notify(rootEmail,'Specialist declined academic assignment offer '+p.id,'assignment');
    return res.json({status:'ready_for_assignment',accepted:false,commissionId:p.id});
   }
+  const priorFees=preservedAssignmentFeeTotal(p);
+  if(priorFees===null||offered.feeMinor+priorFees>p.priceMinor)return res.status(409).json({error:'Preserved Specialist obligations require Finance review before acceptance.'});
   const specialist=await checkCandidate({...p,specialistId:req.actor.id});
   if(!specialist)return res.status(409).json({error:'Current service eligibility and capacity must be confirmed before acceptance.'});
   const reservation=await reserveSpecialistCapacity(ctx,p,specialist.id,'offer');

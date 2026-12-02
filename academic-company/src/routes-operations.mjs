@@ -6,9 +6,9 @@ import express from 'express';
 import {publicDocument,normalizeFilename,validEmail,email} from './security.mjs';
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {SERVICE_MAP,requiredServiceIds} from './catalogue.mjs';
-import {availableSpecialists,scopeFeasibility} from './specialist-continuity.mjs';
+import {availableSpecialists,scopeFeasibility,ensureCoverageNotice,coverageStages,coverageResolution} from './specialist-continuity.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
-import {studentDocumentVisible,exactField,updatedMilestones} from './case-lifecycle.mjs';
+import {studentDocumentVisible,specialistDocumentVisible,exactField,updatedMilestones} from './case-lifecycle.mjs';
 import {syncSpecialistCapacity,acceptedAgreement,ensureAcceptedFee} from './assignment-recovery.mjs';
 import {departments,caseCoveragePolicy,managerMayTransfer,replacementFilter,caseTransferPlan} from './department-handoff.mjs';
 import {deliveryRetryFilter,mayRetryDelivery,deliveryExceptionStates} from './communication-identity.mjs';
@@ -96,7 +96,7 @@ export function registerOperationsRoutes(ctx){
  const visibleFile=(a,p,f)=>{
   if(a.role==='root'||staff(a)&&caseStaffScope(a,p))return true;
   if(a.role==='student'&&a.id===p.studentId)return studentDocumentVisible(p,f);
-  if(a.role==='specialist'&&a.id===p.specialistId)return true;
+  if(a.role==='specialist'&&a.id===p.specialistId)return specialistDocumentVisible(p,f,a.id);
   return false;
  };
  const quoteMessageFilter=(a,q)=>a.role==='student'?{audience:{$in:['student','shared']}}:{};
@@ -552,6 +552,65 @@ export function registerOperationsRoutes(ctx){
   const rows=await db.files.find({commissionId:p.id}).sort({createdAt:-1}).toArray();
   res.json({files:rows.filter(f=>visibleFile(req.actor,p,f)).map(metadata)});
  }));
+ app.post('/api/operations/:id/coverage-review',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root','manager']))return;
+  const a=req.actor,requestId=String(req.body?.requestId||''),note=String(req.body?.note||'').trim();
+  if(a.role!=='root'&&a.department!=='academic_delivery')return deny(res);
+  if(!requestId||note.length<15||note.length>1200)return res.status(400).json({error:'Document how the current Specialist can continue the accepted scope.'});
+  const p=await db.projects.findOne({id:req.params.id,status:{$in:coverageStages},
+   ...caseFilter(a),'specialistCoverageRequest.id':requestId,'specialistCoverageRequest.status':'pending'});
+  if(!p||p.specialistCoverageRequest.specialistId!==p.specialistId||
+   p.specialistCoverageRequest.assignmentVersion!==p.assignmentVersion)
+   return res.status(409).json({error:'The current coverage request changed or is not within your responsibility.'});
+  const at=now(),resolution=coverageResolution(p,'reviewed',a.id,note,at);
+  const result=await db.projects.findOneAndUpdate({id:p.id,status:p.status,specialistId:p.specialistId,
+   assignmentVersion:p.assignmentVersion,'specialistCoverageRequest.id':requestId,
+   'specialistCoverageRequest.status':'pending',...caseFilter(a)},
+   {$set:resolution},{returnDocument:'after'});
+  if(!result)return res.status(409).json({error:'The assignment or coverage review changed.'});
+  await audit(a,'academic_specialist_coverage_reviewed',p.id,{requestId,note});
+  await notify(p.specialistId,'IPS reviewed your coverage concern for '+p.id+'. Open the case for the written plan.','assignment');
+  res.json({success:true,status:result.status,deadlineChanged:false});
+ }));
+ // Confirmed replacement returns the SAME commissioned case to allocation.
+ // The next Specialist must independently accept their own scoped offer.
+ app.post('/api/operations/:id/reallocate',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root']))return;
+  const input=req.body||{},reason=String(input.reason||'').trim();
+  if(input.confirmedAssignmentChange!==true||reason.length<15||reason.length>1200||
+   !Number.isSafeInteger(input.expectedAssignmentVersion)||input.expectedAssignmentVersion<1)
+   return res.status(400).json({error:'Confirm the exact accepted assignment and document the replacement reason.'});
+  const p=await db.projects.findOne({id:req.params.id,status:{$in:coverageStages},
+   paymentStatus:{$exists:true,$nin:['not_collected',null]}});
+  if(!p||p.status!==input.expectedStatus||p.specialistId!==input.expectedSpecialistId||
+   p.assignmentVersion!==input.expectedAssignmentVersion||!p.specialistId||
+   p.acceptedAssignment?.specialistId!==p.specialistId||p.acceptedAssignment.version!==p.assignmentVersion)
+   return res.status(409).json({error:'The accepted Specialist assignment changed. Refresh and review it before replacement.'});
+  // Persist the accepted obligation before releasing the case. Its original
+  // record remains immutable and visible to the former Specialist and Finance.
+  const fee=await ensureAcceptedFee(ctx,p);
+  const at=now(),history={fromSpecialistId:p.specialistId,fromAssignmentVersion:p.assignmentVersion,
+   fromStatus:p.status,feeAgreement:p.acceptedAssignment,compensationRecordId:fee.id,
+   priorPendingFileId:p.pendingFileId||'',reason,by:req.actor.id,at};
+  const resolved=coverageResolution(p,'reallocated',req.actor.id,reason,at);
+  const changed=await db.projects.findOneAndUpdate({id:p.id,status:p.status,specialistId:p.specialistId,
+   assignmentVersion:p.assignmentVersion,'acceptedAssignment.version':p.assignmentVersion,
+   assignmentFeeProjectionPending:{$ne:true},specialistCoverageRequest:exactField(p,'specialistCoverageRequest')},
+   {$set:{status:'ready_for_assignment',specialistId:'',updatedAt:at,...resolved,
+    milestones:updatedMilestones(p,{'Specialist assignment':'pending'},at)},
+    $unset:{assignmentOffer:'',acceptedAssignment:'',assignmentTermsAcceptedAt:'',specialistFeeMinor:'',
+     allocationReservationId:'',pendingFileId:'',qaSubmittedAt:''},
+    $push:{assignmentReplacementHistory:history,assignmentHistory:{specialistId:p.specialistId,
+     version:p.assignmentVersion,decision:'returned_for_replacement',reason,at}}},
+   {returnDocument:'after'});
+  if(!changed)return res.status(409).json({error:'The assignment or coverage state changed while preparing replacement.'});
+  await syncSpecialistCapacity(ctx,p.specialistId);
+  if(changed.specialistCoverageRequest?.noticePending)await ensureCoverageNotice(ctx,changed);
+  await audit(req.actor,'academic_specialist_returned_for_replacement',p.id,{priorSpecialistId:p.specialistId,version:p.assignmentVersion,reason});
+  await notify(p.specialistId,'IPS reassigned academic job '+p.id+'. Your accepted fee agreement and prior records remain preserved.','assignment');
+  await notify(p.studentId,'IPS is arranging new qualified academic coverage for '+p.id+'. Your accepted client terms remain unchanged.','assignment');
+  res.json({success:true,commission:publicDocument(changed),paymentChanged:false});
+ }));
  app.post('/api/operations/:id/takeover',wrap(async(req,res)=>{
   if(!authorize(req,res,['root']))return;
   // Routine unassigned work needs ONE action, not a mandatory narrative form.
@@ -592,7 +651,8 @@ export function registerOperationsRoutes(ctx){
   const at=now();
   const preserved=p.acceptedAssignment|| (p.assignmentTermsAcceptedAt&&p.assignmentOffer?.specialistId===before?
    acceptedAgreement(p,p.assignmentOffer,p.assignmentTermsAcceptedAt):null);
-  const change={$set:{status:'root_in_progress',specialistId:'',managedBy:rootEmail,
+  const resolved=coverageResolution(p,'root_takeover',req.actor.id,note,at);
+  const change={$set:{status:'root_in_progress',specialistId:'',managedBy:rootEmail,...resolved,
     fulfilmentMode:'root',updatedAt:at,milestones:updatedMilestones(p,{'Specialist assignment':'complete'},at),
     ...(preserved?{acceptedAssignment:preserved,assignmentFeeProjectionPending:true}:{})},$unset:{assignmentOffer:''},
    ...(offered?{$push:{assignmentHistory:{specialistId:offered.specialistId,
@@ -602,11 +662,12 @@ export function registerOperationsRoutes(ctx){
   const u=await db.projects.findOneAndUpdate({
    id:p.id,status:p.status,paymentStatus:p.paymentStatus,
    assignmentVersion:Object.hasOwn(p,'assignmentVersion')?p.assignmentVersion:{$exists:false},
-   ...previousSpecialistFilter,...offerFilter},
+   ...previousSpecialistFilter,...offerFilter,specialistCoverageRequest:exactField(p,'specialistCoverageRequest')},
    change,{returnDocument:'after'});
   if(!u)return res.status(409).json({error:'The case changed while Root took responsibility.'});
   // Reassignment immediately releases the former Specialist's reserved capacity.
   if(before)await syncSpecialistCapacity(ctx,before);
+  if(u.specialistCoverageRequest?.noticePending)await ensureCoverageNotice(ctx,u);
   // Fee projection is independently recoverable and must not interrupt Root's
   // takeover of an already accepted business obligation.
   if(preserved)try{await ensureAcceptedFee(ctx,u)}catch{

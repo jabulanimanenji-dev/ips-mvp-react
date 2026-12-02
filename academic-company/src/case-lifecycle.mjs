@@ -10,6 +10,13 @@ export function studentDocumentVisible(row,file){
   (file.purpose==='reference'||file.kind==='client_reference'||
    [row.releasedFileId,...(row.releasedFileHistory||[])].filter(Boolean).includes(file.id));
 }
+// A newly assigned Specialist receives client references, prior approved
+// releases and their own submissions, not an earlier professional's private drafts.
+export function specialistDocumentVisible(row,file,specialistId){
+ if(!row||!file||row.specialistId!==specialistId||file.commissionId!==row.id)return false;
+ return !row.assignmentReplacementHistory?.length||studentDocumentVisible(row,file)||
+  file.specialistId===specialistId||file.uploadedBy===specialistId;
+}
 // A decision must name the actual immutable document presented to the reviewer.
 export const reviewedArtifactMatches=(requested,current)=>typeof requested==='string'&&requested.length>0&&requested===current;
 export function deliverableMatches(row,file,sandbox){

@@ -2347,6 +2347,27 @@ try{
   assert.equal((await db.collection('academic_accounts').findOne({id:specialist.id})).activeAssignments,(previous.activeAssignments||0)+2);
   await db.collection('academic_commissions').deleteMany({id:{$in:contenders}});
   await db.collection('academic_specialist_compensation').deleteMany({commissionId:{$in:contenders}});
+  // S15: an accepted professional reports a deadline concern; management
+  // must record the continuation plan without changing the actual terms.
+  const coverageEndpoint='/academic/commissions/'+id+'/coverage-request';
+  const concern={assignmentVersion:2,reason:'The accepted deadline may be at risk; I request documented coverage planning before any contractual change.'};
+  await call(coverageEndpoint,withAuth(studentCookie,concern),403);
+  await call(coverageEndpoint,withAuth(specialistCookie,{...concern,assignmentVersion:1}),409);
+  const cov=(await call(coverageEndpoint,withAuth(specialistCookie,concern),201)).data;
+  assert.equal((await call(coverageEndpoint,withAuth(specialistCookie,concern))).data.requestId,cov.requestId);
+  const covNotice=await db.collection('academic_notifications').findOne({accountId:vars.ROOT_EMAIL,kind:'specialist_coverage',ref:cov.requestId});
+  assert.ok(covNotice?.id);
+  assert.equal(await db.collection('academic_notification_deliveries').countDocuments({notificationId:covNotice.id}),1);
+  const covReview='/operations/'+id+'/coverage-review';
+  const plan={requestId:cov.requestId,note:'Reviewed viable existing coverage; agreed date remains unchanged while IPS monitors progress.'};
+  await call(covReview,withAuth(managerCookie,plan),403);
+  await call(covReview,withAuth(rootCookie,{...plan,requestId:'STALE'}),409);
+  await call(covReview,withAuth(rootCookie,plan));
+  const covered=await db.collection('academic_commissions').findOne({id});
+  assert.equal(covered.specialistCoverageRequest.status,'reviewed');
+  assert.equal(covered.deadline,baseJob.deadline);assert.equal(covered.status,'specialist_assigned');
+  assert.ok(!JSON.stringify((await call('/academic/commissions/'+id,{cookie:studentCookie})).data).includes(concern.reason));
+  console.log('SCENARIO WITNESS S15: current Specialist reports deadline risk; one durable alert and explicit review preserve the accepted terms');
   // R12/A17: transfer an already accepted voluntary assignment to Root;
   // the former Specialist must lose case access, not their earned agreement.
   const snapshot={expectedStatus:'specialist_assigned',expectedAssignmentVersion:2,
@@ -2367,6 +2388,77 @@ try{
   await call('/academic/commissions/'+id,{cookie:specialistCookie},403);
   await call('/academic/commissions/'+id,{cookie:studentCookie});
   console.log('SCENARIO WITNESS A17 R12: confirmed Root takeover of accepted assignment retains fee obligation and revokes case access');
+  // Distinct replacement commission: preserve the first fee and private
+  // correspondence, qualify a separately accepted second professional.
+  const replacementId='IPS-A-CI-REPLACE-'+random(),replacementSpecialistId='SPC-REPLACE-'+random().toUpperCase();
+  const replacementMail=emailFor('replacement-specialist'),replacementAt=new Date();
+  await db.collection('academic_accounts').insertOne({id:replacementSpecialistId,email:replacementMail,
+   name:'Fictional replacement professional',role:'specialist',status:'active',verified:true,approved:true,
+   sessionVersion:1,specialistAgreementVersion:SPECIALIST_AGREEMENT.version,
+   expertise:['academic-editing'],availabilityStatus:'available',maxConcurrentCases:1,activeAssignments:0,
+   turnaroundDays:5,contactPreference:'workspace',createdAt:replacementAt,updatedAt:replacementAt});
+  // The actual server verifies a genuine signed evaluation session and live DB
+  // role. This fixture avoids exceeding the independently tested login throttle.
+  const replacementCookie='ips_academic_session='+createSecurity(vars,{sandbox:true}).issue({role:'specialist',id:replacementSpecialistId,version:1});
+  await db.collection('academic_commissions').insertOne({...baseJob,id:replacementId,quoteId:'IPS-Q-CI-REPLACE-'+random()});
+  try{
+   const endpoint='/academic/commissions/'+replacementId;
+   await call(endpoint+'/assignment-offer',withAuth(rootCookie,offerBody),201);
+   await call(endpoint+'/assignment-decision',withAuth(specialistCookie,{decision:'accept',offerVersion:1}));
+   const oldFee=await db.collection('academic_specialist_compensation').findOne({commissionId:replacementId});
+   assert.equal(oldFee.proposedFeeMinor,12000);
+   const privateMessage='Fictional confidential former Specialist coordination, not intended for any replacement professional.';
+   await call(endpoint+'/messages',withAuth(specialistCookie,{body:privateMessage}),201);
+   const reference=(await call('/operations/'+replacementId+'/upload',withAuth(studentCookie,{
+    filename:'replacement-reference.txt',mime:'text/plain',purpose:'reference',data:Buffer.from('Student-owned fictional reference material for the same academic commission.').toString('base64')}),201)).data.file;
+   const draft=(await call(endpoint+'/submission',withAuth(specialistCookie,{
+    filename:'former-private-draft.txt',mime:'text/plain',data:Buffer.from('Unapproved fictional editorial draft from the former Specialist.').toString('base64')}),201)).data;
+   await call(endpoint+'/quality',withAuth(rootCookie,{fileId:draft.submissionId,decision:'return_for_correction',note:'Fictional QA returned the draft for further author-owned editorial corrections.'}));
+   const replaceEndpoint='/operations/'+replacementId+'/reallocate';
+   const replaceBody={expectedStatus:'correction_requested',expectedAssignmentVersion:1,expectedSpecialistId:specialist.id,
+    confirmedAssignmentChange:true,reason:'Former Specialist cannot complete the accepted correction. Return to allocation while preserving accepted fees.'};
+   await call(replaceEndpoint,withAuth(managerCookie,replaceBody),403);
+   await call(replaceEndpoint,withAuth(rootCookie,{...replaceBody,confirmedAssignmentChange:false}),400);
+   await call(replaceEndpoint,withAuth(rootCookie,{...replaceBody,expectedAssignmentVersion:2}),409);
+   const changed=(await call(replaceEndpoint,withAuth(rootCookie,replaceBody))).data.commission;
+   assert.equal(changed.status,'ready_for_assignment');assert.equal(changed.specialistId,'');
+   assert.equal(changed.assignmentReplacementHistory[0].compensationRecordId,oldFee.id);
+   assert.equal(changed.deadline,baseJob.deadline);assert.equal(changed.priceMinor,baseJob.priceMinor);
+   await call(endpoint,{cookie:specialistCookie},403);
+   await call('/academic/files/'+draft.submissionId,{cookie:specialistCookie},403);
+   await call(endpoint+'/assignment-offer',withAuth(rootCookie,{...offerBody,specialistId:replacementSpecialistId,feeMinor:baseJob.priceMinor}),400);
+   const nextTerms={specialistId:replacementSpecialistId,feeMinor:14000,terms:'Voluntary replacement editorial corrections with preserved client scope and a separate agreed fee.'};
+   await call(endpoint+'/assignment-offer',withAuth(rootCookie,nextTerms),201);
+   await call(endpoint+'/assignment-decision',withAuth(specialistCookie,{decision:'accept',offerVersion:2}),409);
+   await call(endpoint+'/assignment-decision',withAuth(replacementCookie,{decision:'accept',offerVersion:2}));
+   const newJob=await db.collection('academic_commissions').findOne({id:replacementId});
+   assert.equal(newJob.specialistId,replacementSpecialistId);assert.equal(newJob.acceptedAssignment.version,2);
+   const nextFee=await db.collection('academic_specialist_replacement_compensation').findOne({commissionId:replacementId,assignmentVersion:2});
+   assert.equal(nextFee.proposedFeeMinor,14000);assert.equal(nextFee.specialistId,replacementSpecialistId);
+   assert.equal((await db.collection('academic_specialist_compensation').findOne({commissionId:replacementId})).id,oldFee.id);
+   const oldView=(await call('/finance/compensation/'+replacementId,{cookie:specialistCookie})).data;
+   const newView=(await call('/finance/compensation/'+replacementId,{cookie:replacementCookie})).data;
+   assert.equal(oldView.agreements.length,1);assert.equal(oldView.proposal.recordId,oldFee.id);
+   assert.equal(newView.agreements.length,1);assert.equal(newView.proposal.recordId,nextFee.id);
+   assert.equal((await call('/finance/compensation/'+replacementId,{cookie:rootCookie})).data.agreements.length,2);
+   await call('/finance/compensation/'+replacementId,{cookie:studentCookie},403);
+   assert.ok(!(await call(endpoint+'/messages',{cookie:replacementCookie})).data.messages.some(x=>x.body===privateMessage));
+   await call('/academic/files/'+draft.submissionId,{cookie:replacementCookie},403);
+   assert.ok(!(await call(endpoint+'/files',{cookie:replacementCookie})).data.files.some(x=>x.id===draft.submissionId));
+   assert.ok(!(await call('/operations/'+replacementId+'/files',{cookie:replacementCookie})).data.files.some(x=>x.id===draft.submissionId));
+   await call('/academic/files/'+reference.id,{cookie:replacementCookie});
+   const studentCase=(await call(endpoint,{cookie:studentCookie})).data.commission;
+   assert.ok(!('assignmentReplacementHistory' in studentCase)&&!('acceptedAssignment' in studentCase));
+   assert.equal(studentCase.deadline,baseJob.deadline);assert.equal(studentCase.priceMinor,baseJob.priceMinor);
+   console.log('SCENARIO WITNESS A14 A15 A17 R12: confirmed replacement, independent consent, separate preserved obligations and revoked previous access');
+  }finally{
+   await db.collection('academic_private_files').deleteMany({commissionId:replacementId});
+   await db.collection('academic_commission_messages').deleteMany({commissionId:replacementId});
+   await db.collection('academic_commissions').deleteOne({id:replacementId});
+   await db.collection('academic_specialist_compensation').deleteOne({commissionId:replacementId});
+   await db.collection('academic_specialist_replacement_compensation').deleteMany({commissionId:replacementId});
+   await db.collection('academic_accounts').deleteOne({id:replacementSpecialistId});
+  }
   // Remove synthetic fixture only. Preserve all company tests and their owned records.
   await db.collection('academic_commissions').deleteOne({id});
   await db.collection('academic_specialist_compensation').deleteOne({commissionId:id});

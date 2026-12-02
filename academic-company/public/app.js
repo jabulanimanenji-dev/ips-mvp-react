@@ -902,7 +902,7 @@ async function loadTab(activeEpoch){
     panel('Specialist compensation terms','Your current and historical fee agreements remain available, including after a job is transferred. No automatic payout occurs.',
      fees.proposals.length?fees.proposals.map(p=>
       '<article class="record"><div><h3>'+e(p.commissionId)+'</h3><p>Agreed or proposed amount: '+price(p.proposedFeeMinor)+
-      ' · Version '+e(p.proposalVersion)+'</p><p>'+e(p.reason)+'</p></div><aside>'+stat(p.status)+'</aside></article>'+
+      ' · '+(p.assignmentVersion?'Assignment version '+e(p.assignmentVersion):'Proposal version '+e(p.proposalVersion))+'</p><p>'+e(p.reason)+'</p></div><aside>'+stat(p.status)+'</aside></article>'+
       (p.status==='proposed'&&!rootAssisted?form('compensation-respond',
        '<input type="hidden" name="commissionId" value="'+e(p.commissionId)+'">'+
        '<input type="hidden" name="proposalVersion" value="'+e(p.proposalVersion)+'">'+
@@ -938,7 +938,7 @@ async function loadTab(activeEpoch){
    panel('Proposed Specialist compensation','Proposals require a documented, agreed fee; no payout is executed.',
     d.compensation.length?'<div class="small-list">'+d.compensation.map(c=>
       record('Specialist compensation · '+price(c.proposedFeeMinor),
-       c.commissionId+' · '+c.specialistId,c.commissionId,c.status)).join('')+'</div>':
+       c.commissionId+' · '+c.specialistId+(c.assignmentVersion?' · assignment version '+c.assignmentVersion:''),c.recordId||c.commissionId,c.status)).join('')+'</div>':
      empty('No compensation has been proposed yet.'))+
    (a.role!=='staff'?panel('Offer Specialist compensation','Only assigned jobs are eligible for a written fee proposal.',
     form('compensation-propose',
@@ -1271,6 +1271,29 @@ async function commissionDetail(p,a){
  const canQuality=directRoot||a.role==='manager'&&a.department==='quality_assurance';
  const operator=directRoot||['manager','staff'].includes(a.role);
  let actions='';
+ const coverage=p.specialistCoverageRequest;
+ const acceptedCoverage=['specialist_assigned','correction_requested','student_revision_requested'].includes(p.status)&&p.specialistId&&Number.isSafeInteger(p.assignmentVersion)&&p.acceptedAssignment?.version===p.assignmentVersion;
+ if(specialist&&!assisted&&acceptedCoverage){
+  actions+=panel('Deadline and capacity concern','If you cannot meet the accepted scope, inform IPS early. Reporting a concern does not change the contractual date or remove the assignment.',
+   (coverage?.specialistId===a.id?'<p>'+stat(coverage.status)+' '+e(coverage.reason)+'</p>'+(coverage.resolutionNote?'<p>'+e(coverage.resolutionNote)+'</p>':''):'')+
+   (coverage?.status==='pending'?'':form('specialist-coverage','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
+    '<input type="hidden" name="assignmentVersion" value="'+e(p.assignmentVersion)+'">'+
+    textarea('Capacity or deadline concern','reason','Explain the risk and a viable recovery proposal'),'Report concern to IPS')));
+ }
+ if(canAllocate&&!assisted&&coverage?.status==='pending')
+  actions+=panel('Specialist coverage request','The accepted client terms and Specialist obligation remain unchanged until authorized action.',
+   '<p>'+e(coverage.reason)+'</p>'+form('coverage-review','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
+    '<input type="hidden" name="requestId" value="'+e(coverage.id)+'">'+
+    textarea('Written continuation plan','note','Document the feasible plan without unilaterally changing agreed terms'),'Record continuation plan'));
+ if(directRoot&&acceptedCoverage)
+  actions+='<details class="optional-root-tools"><summary>Replace assigned Specialist</summary>'+
+   form('specialist-reallocate','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
+    '<input type="hidden" name="expectedStatus" value="'+e(p.status)+'">'+
+    '<input type="hidden" name="expectedAssignmentVersion" value="'+e(p.assignmentVersion)+'">'+
+    '<input type="hidden" name="expectedSpecialistId" value="'+e(p.specialistId)+'">'+
+    textarea('Replacement reason','reason','Record the need for new qualified coverage')+
+    '<label class="check"><input type="checkbox" name="confirmedAssignmentChange" required> Confirm release of this exact assignment; preserve the former accepted fee and records.</label>',
+    'Return to allocation for replacement')+'</details>';
  const holdable=['awaiting_payment_integration','ready_for_assignment','specialist_assigned','root_in_progress','qa_pending','client_delivery','correction_requested','student_revision_requested'];
  if(!assisted&&(a.role==='root'||a.role==='manager'&&['client_relations','academic_delivery','quality_assurance'].includes(a.department))&&(holdable.includes(p.status)||p.status==='on_hold'))
   actions+='<details class="optional-root-tools"><summary>'+(p.status==='on_hold'?'Review and resume paused work':'Pause work for documented review')+'</summary>'+
@@ -1878,6 +1901,20 @@ async function submit(name,formNode){
  if(name==='offer'){data.priceMinor=Math.round(Number(data.pricePLN)*100);delete data.pricePLN;
   data.scopeRevision=Number(data.scopeRevision);data.revisionAllowance=Number(data.revisionAllowance);
   await api('/academic/quotes/'+encodeURIComponent(id)+'/offer',{method:'POST',operator:state.account?.role==='root',body:data});return 'Reviewed academic quotation issued in writing.'}
+ if(name==='specialist-coverage'){
+  await api('/academic/commissions/'+encodeURIComponent(data.commissionId)+'/coverage-request',{method:'POST',body:{assignmentVersion:Number(data.assignmentVersion),reason:data.reason}});
+  return 'Your coverage concern is recorded for IPS review. Your accepted obligation remains intact.';
+ }
+ if(name==='coverage-review'){
+  await api('/operations/'+encodeURIComponent(data.commissionId)+'/coverage-review',{method:'POST',body:{requestId:data.requestId,note:data.note}});
+  return 'The written continuation plan was recorded without changing the contractual date.';
+ }
+ if(name==='specialist-reallocate'){
+  await api('/operations/'+encodeURIComponent(data.commissionId)+'/reallocate',{method:'POST',body:{expectedStatus:data.expectedStatus,
+   expectedAssignmentVersion:Number(data.expectedAssignmentVersion),expectedSpecialistId:data.expectedSpecialistId,reason:data.reason,
+   confirmedAssignmentChange:!!formNode.querySelector('[name=confirmedAssignmentChange]:checked')}});
+  return 'The case is ready for a new voluntary Specialist offer. Previous accepted obligations are preserved.';
+ }
  if(name==='allocation-escalate'){
   const result=await api('/operations/'+encodeURIComponent(data.commissionId)+'/allocation-escalate',{method:'POST',body:{reason:data.reason}});
   return result.alreadyEscalated?'The allocation exception is already recorded for Root review.':'The allocation exception has been recorded for Root review without changing the commission.';

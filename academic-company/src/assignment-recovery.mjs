@@ -62,20 +62,36 @@ export function acceptedAgreement(job,offer,at){
   feeMinor:offer.feeMinor,currency:job.currency||'PLN',terms:offer.terms,
   offeredBy:offer.createdBy,acceptedAt:at};
 }
+export function preservedAssignmentFeeTotal(job){
+ let total=0,last=0;
+ for(const row of job.assignmentReplacementHistory||[]){
+  const a=row.feeAgreement;
+  if(!a||!Number.isSafeInteger(a.version)||a.version<=last||!Number.isSafeInteger(a.feeMinor)||a.feeMinor<1||!row.compensationRecordId)return null;
+  total+=a.feeMinor;last=a.version;
+  if(!Number.isSafeInteger(total))return null;
+ }
+ return total;
+}
 export async function ensureAcceptedFee(ctx,job){
- const a=job.acceptedAssignment;
+ const a=job.acceptedAssignment,prior=preservedAssignmentFeeTotal(job);
  if(!a?.specialistId||!Number.isSafeInteger(a.version)||a.version<1||
-  !Number.isSafeInteger(a.feeMinor)||a.feeMinor<1||a.feeMinor>job.priceMinor||
+  !Number.isSafeInteger(a.feeMinor)||a.feeMinor<1||prior===null||a.feeMinor+prior>job.priceMinor||
   a.currency!=='PLN'||typeof a.terms!=='string'||a.terms.length<20||!a.acceptedAt)
   throw Error('Authentic accepted Specialist fee evidence is required.');
  const {db,uid,now}=ctx;
- try{await db.compensation.updateOne({commissionId:job.id},{$setOnInsert:{
+ // A replacement is a distinct fee obligation. Never rewrite the first
+ // commission-level record or relax its original unique index.
+ const replaced=job.assignmentReplacementHistory||[];
+ if(replaced.length&&a.version<=replaced.at(-1).feeAgreement.version)throw Error('Replacement agreement version is not newer.');
+ const ledger=replaced.length?db.replacementCompensation:db.compensation;
+ const key=replaced.length?{commissionId:job.id,assignmentVersion:a.version}:{commissionId:job.id};
+ try{await ledger.updateOne(key,{$setOnInsert:{
   id:uid('IPS-COMP'),commissionId:job.id,specialistId:a.specialistId,
   proposedFeeMinor:a.feeMinor,currency:a.currency,status:'accepted',reason:a.terms,
   proposedBy:a.offeredBy,acceptedAt:a.acceptedAt,respondedAt:a.acceptedAt,
   assignmentVersion:a.version,createdAt:a.acceptedAt,updatedAt:now()
  }},{upsert:true})}catch(err){if(err?.code!==11000)throw err}
- const record=await db.compensation.findOne({commissionId:job.id});
+ const record=await ledger.findOne(key);
  if(!record||record.specialistId!==a.specialistId||record.proposedFeeMinor!==a.feeMinor||
   record.currency!==a.currency||record.status!=='accepted'||record.reason!==a.terms||
   record.assignmentVersion!==undefined&&record.assignmentVersion!==a.version)

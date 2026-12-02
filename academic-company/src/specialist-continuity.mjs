@@ -1,5 +1,6 @@
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {hasRequiredExpertise,requiredServiceIds} from './catalogue.mjs';
+import {ensureDeliveryProjection,escalationJob} from './communication-recovery.mjs';
 // A pending offer is not an accepted obligation. Pausing allocations or
 // losing eligibility may withdraw ONLY the still-unaccepted version.
 export const activeAssignmentFilter=id=>({specialistId:id,status:{$nin:['completed','cancelled','closed']}});
@@ -13,6 +14,28 @@ export const allocationEligibleForService=(account,serviceId)=>allocationEligibl
 export const allocationEligibleForJob=(account,job)=>allocationEligible(account)&&
  account.specialistAgreementVersion===SPECIALIST_AGREEMENT_VERSION&&hasRequiredExpertise(account,job);
 
+export const coverageStages=['specialist_assigned','correction_requested','student_revision_requested'];
+export function coverageResolution(job,status,by,note,at){
+ const c=job.specialistCoverageRequest;
+ return c?.status==='pending'?{'specialistCoverageRequest.status':status,
+  'specialistCoverageRequest.resolvedAt':at,'specialistCoverageRequest.resolvedBy':by,
+  'specialistCoverageRequest.resolutionNote':note}:{};
+}
+export async function ensureCoverageNotice(ctx,job){
+ const c=job.specialistCoverageRequest;
+ if(!c?.id||!c.noticePending)return;
+ const {db,rootEmail,uid,now}=ctx,kind='specialist_coverage',ref=c.id;
+ const filter={accountId:rootEmail,kind,ref};
+ try{await db.notifications.updateOne(filter,{$setOnInsert:{id:uid('NT'),accountId:rootEmail,kind,ref,
+  caseRef:job.id,message:'A Specialist reported a deadline or capacity concern on '+job.id+'. Review the private case.',
+  read:false,createdAt:c.createdAt||now(),deliveryProjectionPending:true}},{upsert:true})}
+ catch(err){if(err?.code!==11000)throw err}
+ const notice=await db.notifications.findOne(filter);
+ if(!notice)throw Error('Coverage notice was not persisted.');
+ if(notice.deliveryProjectionPending){await ensureDeliveryProjection(db,escalationJob(ctx,notice));
+  await db.notifications.updateOne({id:notice.id},{$set:{deliveryProjectionPending:false}})}
+ await db.projects.updateOne({id:job.id,'specialistCoverageRequest.id':c.id},{$set:{'specialistCoverageRequest.noticePending':false}});
+}
 // Shared authoritative availability query. Filter occupied capacity before
 // applying the directory limit. Feasibility counts the entire eligible set.
 export const availableSpecialistStages=services=>[

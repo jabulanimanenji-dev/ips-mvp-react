@@ -8,7 +8,7 @@ import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {reviewedVersion,quoteDecisionPlan,sameQuoteDecision,ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commission.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
 import {persistNewDocument,uncertainDocumentIncident} from './document-persistence.mjs';
-import {qualityTransition,clientDecisionTransition,studentDocumentVisible,exactField,reviewedArtifactMatches,updatedMilestones} from './case-lifecycle.mjs';
+import {qualityTransition,clientDecisionTransition,studentDocumentVisible,specialistDocumentVisible,exactField,reviewedArtifactMatches,updatedMilestones} from './case-lifecycle.mjs';
 import {reserveSpecialistCapacity,releaseReservation,reservationFilter,syncSpecialistCapacity} from './assignment-recovery.mjs';
 import {scopeFeasibility} from './specialist-continuity.mjs';
 
@@ -28,6 +28,9 @@ export function registerAcademicRoutes(ctx){
  };
  const commissionView=(p,a)=>{
   const x=publicDocument(p);
+  if(a?.role!=='root')delete x.assignmentReplacementHistory;
+  if(a?.role!=='root'&&a?.department!=='academic_delivery')delete x.specialistCoverageHistory;
+  if(a?.role!=='root'&&a?.department!=='academic_delivery'&&!(a?.role==='specialist'&&x.specialistCoverageRequest?.specialistId===a.id))delete x.specialistCoverageRequest;
   if(['student','specialist'].includes(a?.role)){
    delete x.holdHistory;
    if(x.operationalHold)x.operationalHold={previousStatus:x.operationalHold.previousStatus,at:x.operationalHold.at};
@@ -39,6 +42,8 @@ export function registerAcademicRoutes(ctx){
    delete x.assignmentFeeProjectionPending;delete x.allocationReservationId;delete x.allocationFence;
   }else if(a?.role==='specialist'){
    delete x.studentId;delete x.priceMinor;delete x.coordinatorId;
+   if(Array.isArray(x.assignmentHistory))x.assignmentHistory=x.assignmentHistory.filter(h=>h.specialistId===a.id);
+   if(x.acceptedAssignment?.specialistId!==a.id)delete x.acceptedAssignment;
    if(x.assignmentOffer)delete x.assignmentOffer.createdBy;
   }
   return x;
@@ -676,6 +681,7 @@ export function registerAcademicRoutes(ctx){
   const p=await db.projects.findOne({id:req.params.id,status:'ready_for_assignment'});
   if(!p)return res.status(409).json({error:'The commission cannot be assigned until verified payment readiness.'});
   if(req.actor.role==='manager'&&!caseStaffScope(req.actor,p))return denial(res);
+  if(p.assignmentReplacementHistory?.length)return res.status(409).json({error:'Replacement requires a new voluntary scoped Specialist offer.'});
   if(specialist.specialistAgreementVersion!==SPECIALIST_AGREEMENT_VERSION)
    return res.status(409).json({error:'This Specialist must accept the current confidentiality agreement before being assigned private academic work.'});
   if(!hasRequiredExpertise(specialist,p))
@@ -835,7 +841,8 @@ export function registerAcademicRoutes(ctx){
   if(!p||!canSee(req.actor,p))return denial(res);
   const rows=await db.files.find({commissionId:p.id}).sort({createdAt:-1}).toArray();
   // Failed QA submissions and Specialist working drafts are never released to Students.
-  const accessible=studentOwner(req.actor,p)?rows.filter(x=>studentDocumentVisible(p,x)):rows;
+  const accessible=studentOwner(req.actor,p)?rows.filter(x=>studentDocumentVisible(p,x)):
+   specialistOwner(req.actor,p)?rows.filter(x=>specialistDocumentVisible(p,x,req.actor.id)):rows;
   res.json({files:accessible.map(x=>({id:x.id,filename:x.filename,mime:x.mime,sha256:x.sha256,createdAt:x.createdAt,revision:x.revision,purpose:x.purpose||x.kind,byteLength:x.byteLength,scanStatus:x.scanStatus}))});
  }));
  app.get('/api/academic/files/:id',wrap(async(req,res)=>{
@@ -844,6 +851,7 @@ export function registerAcademicRoutes(ctx){
   const p=await db.projects.findOne({id:file.commissionId});
   if(!p||!canSee(req.actor,p))return denial(res);
   if(studentOwner(req.actor,p)&&!studentDocumentVisible(p,file))return denial(res);
+  if(specialistOwner(req.actor,p)&&!specialistDocumentVisible(p,file,req.actor.id))return denial(res);
   await audit(req.actor,'academic_private_document_download_authorized',p.id,{fileId:file.id,sha256:file.sha256});
   res.setHeader('Cache-Control','private,no-store');
   res.setHeader('Content-Type',file.mime);
@@ -865,7 +873,9 @@ export function registerAcademicRoutes(ctx){
  // Written central relay: clients and specialists send to IPS; the company forwards deliberately.
  const messageFilter=(a,p)=>a.role==='root'||adminOf(a,p)?{}:
    a.role==='student'?{audience:{$in:['student','shared']}}:
-   a.role==='specialist'?{audience:{$in:['specialist','shared']}}:{id:'none'};
+   a.role==='specialist'?(p.assignmentReplacementHistory?.length?
+    {$or:[{audience:'shared'},{audience:'specialist',specialistRecipientId:a.id}]}:
+    {audience:{$in:['specialist','shared']}}):{id:'none'};
  app.get('/api/academic/commissions/:id/messages',wrap(async(req,res)=>{
   const p=await db.projects.findOne({id:req.params.id});
   if(!p||!canSee(req.actor,p))return denial(res);
@@ -894,7 +904,8 @@ export function registerAcademicRoutes(ctx){
   const item={id:uid('AM'),commissionId:p.id,
    actorId:req.rootOperatorId||a.id,actorRole:req.rootOperatorId?'root':a.role,
    ...(req.rootOperatorId?{assistedAccountId:a.id,rootAssisted:true}:{}),
-   audience,body,createdAt:now(),channel:'ips_workspace'};
+   audience,body,createdAt:now(),channel:'ips_workspace',
+   ...(audience==='specialist'&&p.specialistId?{specialistRecipientId:p.specialistId}:{})};
   await db.messages.insertOne(item);
   if(['student','specialist'].includes(a.role)&&!req.rootOperatorId)await notify(rootEmail,'Written academic coordination message for '+p.id,'communications');
   else if(audience==='student')await notify(p.studentId,'IPS replied to your academic commission '+p.id,'communications');
