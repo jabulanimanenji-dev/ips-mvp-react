@@ -3061,9 +3061,10 @@ try{
     await call(offerPath,withAuth(rootCookie,offer),409);
     await call('/administration/people/'+capacityId+'/expertise-review',withAuth(managerCookie,{decision:'approve',proposalId:proposed.id,credentialEvidenceReviewed:true,reviewNote:'This role is not permitted to approve professional eligibility.'}),403);
     await approve(proposed);
-    const after=(await call(endpoint+'/feasibility',{cookie:managerCookie})).data.feasibility;assert.equal(after.availableCount,1);assert.ok(!JSON.stringify(after).includes(capacityId));
     assert.deepEqual((await db.collection('academic_accounts').findOne({id:capacityId})).approvedTools,['r','spss']);
     const directory=(await call('/operations/available-specialists?commissionId='+jobId,{cookie:rootCookie})).data;assert.ok(directory.specialists.some(a=>a.id===capacityId));
+    assert.equal(directory.feasibility.availableCount,1);assert.ok(!JSON.stringify(directory.feasibility).includes(capacityId));
+    await call(endpoint+'/feasibility',{cookie:managerCookie},404);
     const first=(await call(offerPath,withAuth(rootCookie,offer),201)).data;
     await approve(await propose(['R']));
     assert.equal((await db.collection('academic_commissions').findOne({id:jobId})).status,'ready_for_assignment');
