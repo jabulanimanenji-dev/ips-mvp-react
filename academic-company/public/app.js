@@ -3,12 +3,12 @@ const root=document.getElementById('app');
 // Discard stale asynchronous workroom results after a role, tab or case transition.
 let workEpoch=0;
 const state={account:null,catalogue:null,page:'home',category:'all',registerRole:'student',service:'',tab:'overview',opened:'',
- message:'',error:'',busy:false,workPage:0,backStack:[],isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestVerification:null,guestOfferLink:null,guestOffer:null,guestOfferError:'',guestReferenceLink:null,guestReferenceUpload:null,guestReferenceError:'',contactPage:1,contactKind:'general'};
+ message:'',error:'',busy:false,workPage:0,backStack:[],isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestVerification:null,guestOfferLink:null,guestOffer:null,guestOfferError:'',guestReferenceLink:null,guestReferenceUpload:null,guestReferenceError:'',supportDraft:null,contactPage:1,contactKind:'general'};
 const setBusy=value=>{state.busy=value;root.dataset.ipsBusy=String(value)};
 setBusy(false);
 // Every screen has a Back control. Native browser Back restores the same in-app context.
 const snap=()=>({page:state.page,tab:state.tab,opened:state.opened,
- service:state.service,category:state.category,rootLens:state.rootLens});
+ service:state.service,category:state.category,rootLens:state.rootLens,supportDraft:state.supportDraft});
 const remember=()=>{
  state.backStack.push(snap());
  if(state.backStack.length>35)state.backStack.shift();
@@ -220,7 +220,7 @@ function contact(){
  form('public-contact',
  options('Request type','category',[['general','General academic services enquiry'],
   ['specialist_appeal','Specialist application review or appeal'],
-  ['privacy_request','Privacy, data access or correction']])+
+  ['privacy_request','Privacy, data access or correction'],['serious_complaint','Serious confidential complaint']])+
  field('Reply email address','email','email','you@example.com')+
  field('Subject','subject','text','What should IPS help you with?')+
  textarea('Your request','message','Describe the question or review you need. Do not include passwords or confidential documents.')+
@@ -658,8 +658,9 @@ async function loadTab(activeEpoch){
   const summaries=d.cases||[];
   if(state.opened){
    const item=(await api('/administration/public-contacts/'+encodeURIComponent(state.opened))).case;
-   const canRespond=a.role==='root'||item.assignedTo===a.id;
-   const contactCoverage=['root','manager'].includes(a.role)&&item.status==='open'?
+   const serious=item.category==='serious_complaint';
+   const canRespond=serious?item.assignedTo===a.id&&!(item.seriousReview?.excludedActorIds||[]).includes(a.id)&&![a.email,a.id].some(x=>typeof x==='string'&&x.toLowerCase()===item.email.toLowerCase()):a.role==='root'||item.assignedTo===a.id;
+   const contactCoverage=serious?a.role==='root'&&!item.replyPending?await api('/administration/public-contacts/'+encodeURIComponent(item.id)+'/coverage'):null:['root','manager'].includes(a.role)&&item.status==='open'?
     await api('/administration/public-contacts/'+encodeURIComponent(item.id)+'/coverage'):null;
    html=panel('Verified written contact · '+item.id,
     'IPS accepted the request after the sender verified email ownership. Keep correspondence confidential and in writing.',
@@ -670,12 +671,26 @@ async function loadTab(activeEpoch){
     '<h3>'+e(item.subject)+'</h3><p>'+e(item.message)+'</p>'+
     (item.replies||[]).map(x=>'<div class="message"><small>'+date(x.at)+
      ' · IPS written reply · '+e(x.status||'historical reply')+'</small><p>'+e(x.message)+'</p></div>').join('')+
-    (item.status==='open'&&!item.assignedTo?
+    (!serious&&item.status==='open'&&!item.assignedTo?
      b('Claim this written request','contact-claim',item.id,'primary'):'')+
-    (contactCoverage?.employees.length?'<details class="optional-root-tools"><summary>Transfer this written request</summary>'+
+    (!serious&&contactCoverage?.employees.length?'<details class="optional-root-tools"><summary>Transfer this written request</summary>'+
      form('contact-handoff','<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
       options('Responsible employee','assigneeId',contactCoverage.employees.map(x=>[x.id,x.name+' · '+x.role]))+
       textarea('Reason','reason','Document why this correspondence changes owner'),'Transfer responsibility')+'</details>':'')+
+    (serious?panel('Independent serious complaint review','Preserve the verified original report. Only an unimplicated assigned reviewer may determine and communicate the outcome.',
+     '<p><strong>Investigation:</strong> '+e(item.seriousReview?.reviewStatus||'pending')+'</p>'+
+     (item.seriousReview?.outcome?'<p><strong>Recorded outcome:</strong> '+e(item.seriousReview.outcome.summary)+'</p>':'<p>No investigation conclusion is recorded.</p>')+
+     (a.role==='root'&&contactCoverage?.employees.length?form('contact-allocate-complaint',
+      '<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
+      options('Independent reviewer','assigneeId',contactCoverage.employees.map(x=>[x.id,x.name+' · '+x.role]))+
+      field('Implicated account reference (if identified)','implicatedActorId','text','Account ID',false)+
+      textarea('Conflict assessment','reason','Document why the selected reviewer is independent')+
+      '<label class="field"><input type="checkbox" name="conflictChecked" required> I checked the selected reviewer is not the complainant or an implicated participant.</label>',
+      'Allocate independent complaint reviewer'):'')+
+     (canRespond&&!item.replyPending?form('contact-serious-review','<input type="hidden" name="contactId" value="'+e(item.id)+'"><input type="hidden" name="reviewVersion" value="'+e(item.seriousReview?.outcome?.version||0)+'">'+
+      textarea('Reviewed facts, reasoned outcome and next steps','summary','Record the actual reviewed facts; do not presume an allegation is proven'),'Record complaint outcome'):'')+
+     (item.seriousReview?.reviewStatus==='reviewed'?'<p class="subtle">The investigation outcome is recorded separately from written delivery. Send an appropriate factual response below; provider acceptance is not evidence that the sender read it.</p>':'')
+    ):'')+
     (item.category==='general'?panel('Academic service classification','A recommendation does not approve an academic scope or create a quotation. Reply separately in writing.',
      (item.classification?'<p><strong>Current decision:</strong> '+e(item.classification.decision.replaceAll('_',' '))+' · '+e(item.classification.serviceName||item.classification.serviceId||'No service selected')+'</p><p>'+e(item.classification.reason)+'</p>':'<p>No service classification has been recorded.</p>')+
      (item.classificationHistory||[]).map(x=>'<div class="message"><small>Decision '+e(x.version)+' · '+date(x.at)+' · '+e(x.by)+'</small><p>'+e(x.decision.replaceAll('_',' '))+' · '+e(x.serviceName||x.serviceId||'No service selected')+' · '+e(x.reason)+'</p></div>').join('')+
@@ -702,10 +717,10 @@ async function loadTab(activeEpoch){
       '<input type="hidden" name="requestId" value="'+e(crypto.randomUUID())+'">'+
       textarea('Written response','message',
        'Write a factual reply without copying confidential documents into email'),
-      'Queue reply to verified sender'):'<p>Claim this request before responding on behalf of IPS.</p>')+
+      'Queue reply to verified sender'):(serious?'<p>Only the assigned independent reviewer may respond.</p>':'<p>Claim this request before responding on behalf of IPS.</p>'))+
     '<div class="case-actions">'+b('← Back to written contacts','contact-close')+'</div>');
   }else html=panel('Public written contacts',
-   'Verified guest enquiries, Specialist application appeals and data-rights requests belong to accountable departments.',
+   'Verified guest enquiries, Specialist appeals, data-rights requests and independently allocated serious complaints belong to accountable departments.',
    '<p>'+e(d.total)+' matching written requests · Page '+e(d.page)+'</p>'+
    (summaries.length?summaries.map(x=>
     record(x.subject,x.category.replaceAll('_',' ')+' · '+x.email+
@@ -819,17 +834,14 @@ async function loadTab(activeEpoch){
     '<div class="case-actions">'+b('← Back to directory','close-case','','primary')+'</div>');
   }
  }else if(tab==='support'){
-  const d=await api('/support');
-  if(state.opened)html=await supportDetail(d.tickets.find(t=>t.id===state.opened));
-  else html=(a.role!=='root'&&canSimulate?
+  if(state.opened)html=await supportDetail((await api('/support/'+encodeURIComponent(state.opened))).ticket);
+  else {const d=await api('/support');html=(a.role!=='root'&&canSimulate?
    panel('Ask IPS for help or report a complaint','Sensitive complaints go directly to independent review rather than the ordinary support queue.',
-   form('support',options('Type of request','category',[
-    ...(['student','specialist'].includes(a.role)?[['academic_service','Academic service or access assistance']]:[]),...supportReviewCategories])+
-    field('Subject','subject')+textarea('Message','message','Describe the issue, relevant record references, and any person involved'),'Send message')):'')+
-   panel('Support conversations','',d.tickets.length?'<div class="small-list">'+d.tickets.map(t=>
+   supportRequestForm(a)):'')+
+   panel('Support conversations','Recent conversations. Find older authorized records through Inbox & messages.',d.tickets.length?'<div class="small-list">'+d.tickets.map(t=>
     record(t.subject,t.replies?.at(-1)?.message,t.id,t.status,b('Open conversation','support-open',t.id))).join('')+'</div>':
     empty('No support cases yet.'))+
-   '';
+   '';}
  }else if(tab==='profile'){
   html=panel('Account & preferences','',
    '<p><strong>'+e(a.username||a.name)+'</strong> · '+e(a.email)+'</p>'+
@@ -1180,7 +1192,8 @@ async function quoteDetail(q,a){
  const docRows=(docs.files||[]).map(f=>'<article class="file-item"><div><strong>'+
   e(f.filename)+'</strong><small>'+e(f.audience==='internal'?'Internal IPS document':'Academic enquiry document')+
   ' · '+date(f.createdAt)+'</small></div><a href="/api/academic/quote-files/'+
-  encodeURIComponent(f.id)+'" download>Download ↓</a></article>').join('');
+  encodeURIComponent(f.id)+'" download>Download ↓</a>'+
+  (a.role==='student'&&!state.rootLens?b('Report download issue','support-context','quote::'+q.id+'::document_download::'+f.id,'small'):'')+'</article>').join('');
  const docsPanel=panel('Supporting documents','Attach your instructions, institution guidelines or reference drafts before the quotation is agreed.',
   '<div class="file-tray">'+(docRows||empty('No supporting documents yet.'))+'</div>'+
   form('quote-upload','<input type="hidden" name="quoteId" value="'+e(q.id)+'">'+
@@ -1287,7 +1300,8 @@ async function quoteDetail(q,a){
    (q.deliverables?'<p><strong>Deliverables:</strong> '+e(q.deliverables)+'</p>':'')+
    (Number.isInteger(q.priceMinor)?'<p><strong>Written quotation:</strong> '+price(q.priceMinor)+'</p>':'')+
    (q.terms?'<p><strong>Terms:</strong> '+e(q.terms)+'</p>':'')+
-   decisionActions+'<div class="case-actions">'+b('← Back to quotations','close-case')+'</div></div>';
+   decisionActions+'<div class="case-actions">'+b('← Back to quotations','close-case')+
+   (a.role==='student'&&!state.rootLens?b('Ask about this quotation','support-context','quote::'+q.id+'::'+(q.offerVersion?'quotation_dispute':'quotation_delay'),'quiet'):'')+'</div></div>';
  return '<section class="mt"><div class="section-head"><h2>Enquiry & written conversation</h2></div>'+
  '<div class="case-layout"><div>'+summary+capacityPanel+clarificationActions+adminActions+
  (q.status==='received'&&authorizedQuoteManager?
@@ -1407,7 +1421,9 @@ async function commissionDetail(p,a){
  const fileRows=(fileData.files||[]).map(f=>'<article class="file-item"><div><strong>'+e(f.filename)+
    '</strong><small>'+e((f.purpose||'academic file').replaceAll('_',' '))+' · Uploaded '+date(f.createdAt)+
    ' · '+e(f.sha256?.slice(0,12)||'')+'</small></div>'+
-   '<a href="/api/academic/files/'+encodeURIComponent(f.id)+'" download>Download ↓</a></article>').join('');
+   '<a href="/api/academic/files/'+encodeURIComponent(f.id)+'" download>Download ↓</a>'+
+   ((student||specialist)&&!assisted?b('Report download issue','support-context','commission::'+p.id+'::document_download::'+f.id,'small'):'')+
+   (student&&!assisted&&[p.releasedFileId,...(p.releasedFileHistory||[])].includes(f.id)?b('Dispute quality','support-context','commission::'+p.id+'::quality_dispute::'+f.id,'small'):'')+'</article>').join('');
  if(student&&!assisted&&(p.status==='awaiting_payment_integration'||p.status==='on_hold'&&p.operationalHold?.previousStatus==='awaiting_payment_integration'))
   actions+=panel('Accepted quotation · commissioning not yet open',
    'You have not been charged. IPS will not begin paid work before verified commissioning. You may withdraw this request without a refund process because no payment was collected.',
@@ -1519,7 +1535,7 @@ async function commissionDetail(p,a){
    '<p class="next-action"><strong>You manage this job.</strong> Upload the deliverable below; quality review follows automatically.</p>':'')+
   (p.qaMode==='root_supervised_exception'?'<p><strong>Quality record:</strong> IPS Root-supervised release exception</p>':'')+
   '<div class="case-actions">'+b('← Back to jobs','close-case')+
-   b('Open inbox','tab-inbox')+'</div></div>';
+   b('Open inbox','tab-inbox')+(specialist&&!assisted?b('Report job access issue','support-context','commission::'+p.id+'::assignment_access','quiet'):'')+'</div></div>';
  return '<section class="mt"><div class="section-head"><div><span class="kicker">SINGLE JOB WORKSPACE</span>'+
   '<h2>Work, messages & delivery</h2></div></div>'+
   '<div class="case-layout"><div>'+overview+
@@ -1532,17 +1548,44 @@ async function commissionDetail(p,a){
    '<p>Communication stays attached to the academic job.</p>'+conversation+'</section></div></section>';
 }
 const supportReviewCategories=[['employee_conduct','Employee conduct complaint'],['specialist_conduct','Specialist conduct complaint'],['confidentiality','Confidentiality concern'],['suspected_fraud','Suspected fraud or misconduct'],['serious_complaint','Serious complaint'],['higher_level_review','Higher-level independent review']];
+const supportContextCategories=[['assignment_access','Assigned job access problem'],['document_download','Document download problem'],['quotation_delay','Quotation delay'],['quotation_dispute','Disputed quotation'],['quality_dispute','Dispute a released academic document']];
+function supportRequestForm(a){
+ const d=state.supportDraft?.ownerId===a.id?state.supportDraft:{};
+ const direct=['student','specialist'].includes(a.role),categories=[
+  ...(direct?[['academic_service','Academic service or access assistance'],...supportContextCategories.filter(x=>a.role==='student'?x[0]!=='assignment_access':!x[0].startsWith('quotation_')&&x[0]!=='quality_dispute')]:[]),
+  ...supportReviewCategories];
+ const category=d.category||categories[0][0],linked=supportContextCategories.some(x=>x[0]===category),optionalEvidence=direct&&category==='suspected_fraud';
+ const kind=d.kind||(category.startsWith('quotation_')?'quote':['assignment_access','quality_dispute'].includes(category)?'commission':'');
+ const pick=(label,name,items,value)=>'<label class="field">'+e(label)+'<select name="'+e(name)+'">'+items.map(x=>'<option value="'+e(x[0])+'"'+(x[0]===value?' selected':'')+'>'+e(x[1])+'</option>').join('')+'</select></label>';
+ const valueField=(label,name,value,placeholder,required=false)=>'<label class="field">'+e(label)+'<input name="'+e(name)+'" value="'+e(value||'')+'" placeholder="'+e(placeholder)+'"'+(required?' required':'')+'></label>';
+ return form('support',pick('Type of request','category',categories,category)+
+  '<div class="field full" data-support-context'+(linked||optionalEvidence?'':' hidden')+'><p class="subtle">Link the exact record from your verified account. For suspected fraud an owned record and accessible document reference are optional evidence. No private authorization is bypassed.</p>'+
+  pick('Record type','recordKind',[['','Choose record type'],['quote','Quotation'],['commission','Academic job']],kind)+
+  valueField('Record reference','recordReference',d.reference,'IPS-Q-… or IPS-A-…',linked)+
+  '<div data-support-document'+(['document_download','quality_dispute'].includes(category)||optionalEvidence?'':' hidden')+'>'+valueField('Document reference','documentReference',d.fileId,'Exact file reference',['document_download','quality_dispute'].includes(category))+'</div></div>'+
+  valueField('Subject','subject',d.subject,'Briefly describe the issue',true)+
+  textarea('Message','message','Describe the issue, including the actual error or concern'),'Send message');
+}
+function updateSupportContextFields(formNode){
+ const container=formNode.querySelector('[data-support-context]');if(!container)return;
+ const category=formNode.elements.category.value,linked=supportContextCategories.some(x=>x[0]===category),optionalEvidence=category==='suspected_fraud'&&['student','specialist'].includes((state.rootLens?.account||state.account)?.role);
+ container.hidden=!(linked||optionalEvidence);formNode.elements.recordReference.required=linked;formNode.elements.recordKind.required=linked;
+ if(category.startsWith('quotation_'))formNode.elements.recordKind.value='quote';
+ if(['assignment_access','quality_dispute'].includes(category))formNode.elements.recordKind.value='commission';
+ const doc=['document_download','quality_dispute'].includes(category);formNode.querySelector('[data-support-document]').hidden=!(doc||optionalEvidence);
+ formNode.elements.documentReference.required=doc;
+}
 async function supportDetail(t){
  if(!t)return '<p>This support case is not available in your authorized list.</p>';
  const a=state.rootLens?.account||state.account,company=['root','manager','staff'].includes(a.role);
  const restricted=!!t.independentReview,owner=a.id===t.ownerId,owned=!!t.assignedTo&&t.assignedTo===a.id;
  const excluded=t.independentReview?.excludedActorIds||[];
- const reviewer=restricted&&owned&&!owner&&!excluded.includes(a.id)&&(a.role==='root'||a.role==='manager'&&a.department==='governance');
+ const reviewer=restricted&&owned&&!owner&&!excluded.includes(a.id)&&(a.role==='root'||a.role==='manager'&&a.department===(t.independentReview?.category==='quality_dispute'?'quality_assurance':'governance'));
  const canOwn=!restricted&&company&&(a.role==='root'||a.department==='client_relations')&&!owner;
  let assignment='';
  if(t.status==='open'&&restricted&&a.role==='root'){
   const r=await api('/administration/people?role=manager&pageSize=100',{operator:true});
-  const people=[{id:a.id,name:'Nyoro Root Admin'},...r.people.filter(p=>p.department==='governance'&&p.status==='active')]
+  const people=[{id:a.id,name:'Nyoro Root Admin'},...r.people.filter(p=>p.department===(t.independentReview?.category==='quality_dispute'?'quality_assurance':'governance')&&p.status==='active')]
    .filter(p=>p.id!==t.ownerId&&!excluded.includes(p.id));
   assignment=panel('Allocate independent reviewer','Review the reported conflict before assigning. The complainant and implicated participants may not investigate.',
    people.length?form('support-assign','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+
@@ -1569,6 +1612,15 @@ async function supportDetail(t){
  const canReopen=t.status==='closed'&&(a.role==='root'||owner||(restricted?reviewer:a.role==='manager'&&a.department==='client_relations'));
  const reopen=canReopen?panel('Need more assistance?','Continue this same support case without creating a duplicate request.',
    form('support-reopen','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+textarea('What still needs attention?','reason','Explain what is unresolved or has changed.'),'Reopen support case')):'';
+ const canDiagnose=t.status==='open'&&t.supportContext&&(owner||(restricted?reviewer:a.role==='root'||owned&&canOwn));
+ const linked=t.supportContext?panel('Linked academic record','These checks use the reporting account’s actual authority and, for document issues, verify stored bytes. They do not grant access or amend accepted terms.',
+  '<p><strong>Reference:</strong> '+e(t.supportContext.reference)+'</p>'+
+  (t.supportContext.fileId?'<p><strong>Document:</strong> '+e(t.supportContext.fileId)+'</p>':'')+
+  (t.supportContext.filedOfferVersion!==undefined?'<p><strong>Quotation version at filing:</strong> '+e(t.supportContext.filedOfferVersion)+'</p>':'')+
+  (t.latestDiagnosis?'<div class="message"><small>Last checked '+date(t.latestDiagnosis.at)+'</small><p>'+e(t.latestDiagnosis.summary)+'</p></div>':'<p>No current diagnostic check has been recorded.</p>')+
+  (canDiagnose?b('Check linked record','support-diagnose',t.id,'primary'):'')+
+  (reviewer&&t.status==='open'&&t.independentReview?.category==='quality_dispute'?'<p><a download href="/api/support/'+encodeURIComponent(t.id)+'/review-document">Download exact disputed release ↓</a></p>':'')+
+  (owner&&!state.rootLens&&!['record_access_unavailable','assignment_no_longer_current','account_access_unavailable'].includes(t.latestDiagnosis?.code)?'<div class="action-row">'+b('Return to linked record','support-record',t.supportContext.kind+'::'+t.supportContext.reference,'quiet')+'</div>':'')):'';
  const canEscalate=!restricted&&(owner||a.role==='root'||a.role==='manager'&&a.department==='client_relations'&&owned);
  const escalation=canEscalate?panel('Request independent review','The original case and conversation will be preserved and transferred out of the ordinary handling team.',
   form('support-escalate','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+options('Reason for independent review','category',supportReviewCategories)+
@@ -1577,12 +1629,14 @@ async function supportDetail(t){
   panel('Support case '+t.id,restricted?'Confidential independent complaint review. The previous handling team cannot access or decide this investigation.':'Written assistance, case ownership and resolution history.',
   '<p><strong>Status:</strong> '+e(readableStatus(t.status))+' · <strong>Responsible:</strong> '+e(t.assignedTo||(restricted?'Independent review allocation pending':'IPS Client Relations queue'))+'</p>'+
   (restricted?'<p><strong>Review type:</strong> '+e(t.independentReview.category.replaceAll('_',' '))+'</p>':'')+
+  (t.fraudPreservation||t.evidencePreserved?'<p><strong>Original evidence preserved:</strong> '+e((t.fraudPreservation||t.evidencePreserved).id)+' · '+e((t.fraudPreservation||t.evidencePreserved).sha256)+' · allegation not determined</p>':'')+
   '<div class="messages">'+(t.replies||[]).map(r=>'<div class="message"><small>'+e(r.role)+' · '+date(r.at)+'</small><p>'+e(r.message)+'</p></div>').join('')+'</div>'+
   (canRespond?form('support-reply','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+textarea('Private reply','message','Write the next helpful response'),'Send secure reply')+
-   (restricted?(reviewer?form('support-review-resolve','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+textarea('Investigation outcome and next steps','outcome','Record the reasoned conclusion without presuming misconduct'),'Conclude independent review'):''):
+   (restricted?(reviewer?form('support-review-resolve','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+textarea('Investigation outcome and next steps','outcome','Record the reasoned conclusion without presuming misconduct')+
+     (t.independentReview.category==='quality_dispute'?'<input type="hidden" name="reviewedFileId" value="'+e(t.supportContext.fileId)+'"><input type="hidden" name="reviewedFileSha256" value="'+e(t.supportContext.filedFileSha256)+'"><label class="field"><input type="checkbox" name="artifactReviewed" required> I reviewed the exact disputed released document and recorded digest.</label>':''),'Conclude independent review'):''):
     '<div class="action-row">'+b('Resolve support case','support-close',t.id)+'</div>'):
    t.status==='closed'?'<p>This case was closed. Reopen it if something remains unresolved.</p>':'<p>The case awaits its authorized reviewer.</p>'))+
-   reopen+assignment+escalation+'</div>';
+   linked+reopen+assignment+escalation+'</div>';
 }
 
 function render(){
@@ -1826,6 +1880,14 @@ async function submit(name,formNode){
   await api('/operations/'+encodeURIComponent(data.commissionId)+'/handoff',{method:'POST',body:{department:data.department,assigneeId:data.assigneeId,reason:data.reason}});
   state.opened='';return 'Department responsibility transferred without changing the agreed academic work.';
  }
+ if(name==='contact-allocate-complaint'){
+  await api('/administration/public-contacts/'+encodeURIComponent(data.contactId)+'/allocate-complaint',{method:'POST',body:{assigneeId:data.assigneeId,reason:data.reason,implicatedActorId:data.implicatedActorId||'',conflictChecked:data.conflictChecked==='on'}});
+  return 'Independent complaint reviewer allocated. No allegation has been determined.';
+ }
+ if(name==='contact-serious-review'){
+  await api('/administration/public-contacts/'+encodeURIComponent(data.contactId)+'/serious-review',{method:'POST',body:{reviewVersion:Number(data.reviewVersion),summary:data.summary}});
+  return 'Complaint outcome recorded; written delivery remains a separate action.';
+ }
  if(name==='contact-handoff'){
   await api('/administration/public-contacts/'+encodeURIComponent(data.contactId)+'/handoff',{method:'POST',body:{assigneeId:data.assigneeId,reason:data.reason}});
   return 'Written correspondence responsibility transferred.';
@@ -2008,9 +2070,11 @@ async function submit(name,formNode){
  if(name==='quality'){await api('/academic/commissions/'+encodeURIComponent(id)+'/quality',{method:'POST',operator:state.account?.role==='root',body:data});return 'Academic QA decision recorded and responsible parties notified.'}
  if(name==='student-decision'){await api('/academic/commissions/'+encodeURIComponent(id)+'/student-decision',{method:'POST',body:data});return 'Your academic delivery decision is saved.'}
  if(name==='commission-message'){await api('/academic/commissions/'+encodeURIComponent(id)+'/messages',{method:'POST',body:data});return 'Message sent and attached to this academic job.'}
- if(name==='support'){const r=await api('/support',{method:'POST',body:data});return r.ticket.independentReview?'Your confidential complaint was received for independent review.':'Your written academic support case is in the IPS Client Relations queue.'}
+ if(name==='support'){const r=await api('/support',{method:'POST',body:data});state.supportDraft=null;
+  if(r.ticket.supportContext){state.tab='support';state.opened=r.ticket.id;return 'Your support case is linked to the original academic record.'}
+  return r.ticket.independentReview?'Your confidential complaint was received for independent review.':'Your written academic support case is in the IPS Client Relations queue.'}
  if(name==='support-escalate'){await api('/support/'+encodeURIComponent(data.ticketId)+'/escalate',{method:'POST',body:{category:data.category,reason:data.reason}});return 'Original support case transferred to confidential independent review.'}
- if(name==='support-review-resolve'){await api('/support/'+encodeURIComponent(data.ticketId)+'/resolve',{method:'POST',body:{outcome:data.outcome}});return 'Independent investigation outcome recorded and shared with the complainant.'}
+ if(name==='support-review-resolve'){await api('/support/'+encodeURIComponent(data.ticketId)+'/resolve',{method:'POST',body:{outcome:data.outcome,reviewedFileId:data.reviewedFileId||'',reviewedFileSha256:data.reviewedFileSha256||'',artifactReviewed:data.artifactReviewed==='on'}});return 'Independent investigation outcome recorded and shared with the complainant.'}
  if(name==='support-reply'){
   const result=await api('/support/'+encodeURIComponent(data.ticketId)+'/reply',
    {method:'POST',body:{message:data.message}});
@@ -2099,6 +2163,7 @@ function filterDirectory(){
 }
 document.addEventListener('input',ev=>{if(ev.target.matches('[data-directory-search]'))filterDirectory();if(ev.target.matches('[data-work-search]'))filterWorklist(true)});
 document.addEventListener('change',async ev=>{
+ if(ev.target.matches('form[data-form=support] select[name=category]')){updateSupportContextFields(ev.target.closest('form'));return}
  if(ev.target.matches('select[name=availabilityStatus]')){
   const unavailable=ev.target.value==='unavailable';
   for(const key of ['maxConcurrentCases','turnaroundDays']){
@@ -2126,7 +2191,7 @@ document.addEventListener('click',async ev=>{
   remember();const dest=route.dataset.nav;state.error='';state.message='';state.opened='';state.linkedCommission='';
   if(state.account&&['home','services','quote','how','privacy','contact'].includes(dest)){if(state.rootLens&&dest==='quote'&&!state.isEvaluation){state.error='Real client quote authorization must come from the account holder.';render();return}state.page=dest==='home'?'services':dest;render();return}
   state.page=dest;state.registerRole=dest==='specialist'?'specialist':dest==='register'?'student':state.registerRole;render();return}
- if(tab){remember();state.workPage=0;state.tab=tab.dataset.tab;state.opened='';state.message='';state.error='';render();return}
+ if(tab){remember();state.workPage=0;state.tab=tab.dataset.tab;state.opened='';state.supportDraft=null;state.message='';state.error='';render();return}
  if(!action||state.busy)return;const act=action.dataset.action,id=action.dataset.id;
  if(act==='linked-engagement'){remember();state.linkedCommission=id;state.page='quote';state.opened='';state.message='';state.error='';render();return}
  if(act==='tour-fictional-commission'){
@@ -2276,6 +2341,14 @@ document.addEventListener('click',async ev=>{
 if(act==='service'){remember();state.service=id;state.page='service';serviceDetail();return}
  if(act==='request-service'){remember();state.service=id;state.page='quote';quote();return}
  if(['tab-commissions','tab-queues','tab-root-students','tab-root-specialists'].includes(act)){remember();state.tab=act.slice(4);state.opened='';state.message='';state.error='';render();return}
+ if(act==='support-context'){
+  const [kind,reference,category,fileId]=id.split('::');remember();
+  state.supportDraft={ownerId:state.account?.id,kind,reference,category,fileId,subject:category==='document_download'?'Document download problem':category==='assignment_access'?'Assigned job access problem':category==='quality_dispute'?'Academic delivery quality dispute':'Quotation assistance'};
+  state.tab='support';state.opened='';state.message='';state.error='';render();return;
+ }
+ if(act==='support-record'){
+  const [kind,reference]=id.split('::');remember();state.supportDraft=null;state.tab=kind==='quote'?'quotes':'commissions';state.opened=reference;state.message='';state.error='';render();return;
+ }
  if(act==='queue-support'){remember();state.tab='support';state.opened=id;state.message='';state.error='';render();return}
  if(['quote-detail','commission-open','support-open','worklog-review','finance-dispute-open'].includes(act)){remember();state.opened=state.opened===id?'':id;render();return}
  if(act==='scope-form'||act==='offer-form'){
@@ -2338,6 +2411,10 @@ if(act==='service'){remember();state.service=id;state.page='service';serviceDeta
    if(act==='person-reinvite'){const r=await api('/administration/people/'+encodeURIComponent(id)+'/resend-invitation',{method:'POST'});state.message=r.invitationDispatched?'IPS issued a replacement invitation.':'Replacement invitation recorded for delivery.'}
    else if(act==='person-recover'){const r=await api('/administration/people/'+encodeURIComponent(id)+'/send-recovery',{method:'POST'});state.message=r.message}
    else{const decision=act==='person-reactivate'?'reactivate':'suspend';await api('/administration/people/'+encodeURIComponent(id)+'/decision',{method:'POST',body:{decision}});state.message='Governed account decision recorded.'}
+  }
+  else if(act==='support-diagnose'){
+   const r=await api('/support/'+encodeURIComponent(id)+'/diagnose',{method:'POST'});
+   state.message='Linked academic record checked. No access permissions or contract terms were changed.';
   }
   else if(act==='support-claim'){await api('/support/'+encodeURIComponent(id)+'/claim',{method:'POST'});state.message='You are now responsible for this support request.'}
   else if(act==='support-close'){await api('/support/'+encodeURIComponent(id)+'/resolve',{method:'POST'});state.message='Written support case resolved.'}

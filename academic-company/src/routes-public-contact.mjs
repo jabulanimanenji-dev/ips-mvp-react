@@ -7,24 +7,28 @@ import {PRIVACY_NOTICE_VERSION,email,validEmail,strongToken,validToken,publicDoc
 import {exactField} from './case-lifecycle.mjs';
 import {SERVICE_MAP} from './catalogue.mjs';
 import {replacementFilter} from './department-handoff.mjs';
+import {seriousCategory,seriousExcluded,sameReporter,seriousReviewer,seriousVisibility} from './public-complaint.mjs';
 import {ensureDeliveryProjection,publicReplyJob,projectDeliveryOutcome} from './communication-recovery.mjs';
 
 export function registerPublicContactRoutes(ctx){
  const {app,db,config,security,throttle,sendEmail,notify,audit,authorize,
   wrap,now,uid,rootEmail}=ctx;
  const kinds={general:'client_relations',specialist_appeal:'specialist_network',
-  privacy_request:'governance'};
+  privacy_request:'governance',[seriousCategory]:'governance'};
  const nameFor={general:'General written enquiry',specialist_appeal:'Specialist application appeal',
-  privacy_request:'Privacy and data rights request'};
- const permitted=(a,kind)=>!!a&&(a.role==='root'||
-  ['manager','staff'].includes(a.role)&&kinds[kind]===a.department);
- const canRead=(a,item)=>permitted(a,item.category)&&
+  privacy_request:'Privacy and data rights request',[seriousCategory]:'Serious confidential public complaint'};
+ const permitted=(a,kind)=>!!a&&(a.role==='root'||(kind===seriousCategory?
+  a.role==='manager'&&a.department==='governance':
+  ['manager','staff'].includes(a.role)&&kinds[kind]===a.department));
+ const canRead=(a,item)=>item.category===seriousCategory?
+  a.role==='root'||seriousReviewer(a,item):permitted(a,item.category)&&
   (a.role!=='staff'||!item.assignedTo||item.assignedTo===a.id);
  const publicView=d=>({id:d.id,category:d.category,subject:d.subject,
   message:d.message,email:d.email,status:d.status,assignedTo:d.assignedTo||'',
   receivedAt:d.receivedAt||null,createdAt:d.createdAt,updatedAt:d.updatedAt,replyPending:!!d.activeReplyId,
   ...(d.category==='general'?{classification:d.classification||null,classificationHistory:d.classificationHistory||[]}:{}),
   ...(d.category==='privacy_request'?{rightType:d.rightType||'',accountRequest:!!d.sourceAccountId,privacyReview:d.privacyReview||null}:{}),
+  ...(d.category===seriousCategory?{seriousReview:d.seriousReview}:{}),
   replyNeedsResolution:!!d.replies?.length&&!d.replies.at(-1).resolvedAt&&unresolvedReplyStates.includes(d.replies.at(-1).status),
   ...(d.replies?.length?{replies:d.replies}: {})});
 
@@ -41,6 +45,7 @@ export function registerPublicContactRoutes(ctx){
   const at=now();
   const d={id:uid('IPS-CONT'),category,email:mail,subject,message,
    status:'awaiting_verification',contactVerified:false,assignedTo:'',
+   ...(category===seriousCategory?{seriousReview:{reviewStatus:'pending',excludedActorIds:[]}}:{}),
    privacyConsentAt:at,
    privacyNoticeVersion:PRIVACY_NOTICE_VERSION,
    createdAt:at,updatedAt:at,replies:[]};
@@ -82,10 +87,13 @@ export function registerPublicContactRoutes(ctx){
   if(!item)return res.status(400).json({error:'This IPS contact link was already used or is no longer valid.'});
   const alert='Verified '+nameFor[item.category]+' '+item.id+' requires written IPS review.';
   await notify(rootEmail,alert,item.category==='privacy_request'?'privacy_request':'intake');
-  const staff=await db.accounts.find({role:{$in:['manager','staff']},
-   department:kinds[item.category],status:'active',verified:true},
-   {projection:{id:1}}).toArray();
-  for(const person of staff)await notify(person.id,alert,'written_contact');
+  // No broadcast to the ordinary intake or even the wider Governance team.
+  if(item.category!==seriousCategory){
+   const staff=await db.accounts.find({role:{$in:['manager','staff']},
+    department:kinds[item.category],status:'active',verified:true},
+    {projection:{id:1}}).toArray();
+   for(const person of staff)await notify(person.id,alert,'written_contact');
+  }
   await audit({id:'verified_guest',role:'guest'},'academic_public_contact_verified',item.id,
    {category:item.category});
   res.json({verified:true,reference:item.id,
@@ -103,11 +111,12 @@ export function registerPublicContactRoutes(ctx){
   if(!Number.isSafeInteger(page)||page<1||page>100000)
    return res.status(400).json({error:'Choose an existing page.'});
   const allowed=a.role==='root'?Object.keys(kinds):
-   Object.keys(kinds).filter(k=>kinds[k]===a.department);
+   Object.keys(kinds).filter(k=>permitted(a,k));
   if(category&&!allowed.includes(category))
    return res.status(403).json({error:'The requested written case belongs to another IPS department.'});
   const filter={category:{$in:category?[category]:allowed},contactVerified:true,
-   ...(a.role==='staff'?{$or:[{assignedTo:a.id},{assignedTo:''},{assignedTo:null},{assignedTo:{$exists:false}}]}:{})};
+   ...(a.role==='staff'?{$or:[{assignedTo:a.id},{assignedTo:''},{assignedTo:null},{assignedTo:{$exists:false}}]}:
+    a.role==='root'?{}:{$or:[{category:{$ne:seriousCategory}},{category:seriousCategory,...seriousVisibility(a)}]})};
   const [rows,total]=await Promise.all([
    db.publicContacts.find(filter).sort({receivedAt:-1,id:1})
     .skip((page-1)*50).limit(50).toArray(),
@@ -126,7 +135,14 @@ export function registerPublicContactRoutes(ctx){
  app.get('/api/administration/public-contacts/:id/coverage',wrap(async(req,res)=>{
   if(!authorize(req,res,['root','manager']))return;
   const item=await db.publicContacts.findOne({id:req.params.id,contactVerified:true});
-  if(!item||!permitted(req.actor,item.category))return res.status(403).json({error:'Written contact is outside your departmental authority.'});
+  if(!item||!canRead(req.actor,item))return res.status(403).json({error:'Written contact is outside your departmental authority.'});
+  if(item.category===seriousCategory){
+   if(req.actor.role!=='root')return res.json({employees:[]});
+   const people=await db.accounts.find({role:'manager',department:'governance',status:'active',verified:true},{projection:{id:1,name:1,role:1,email:1,_id:0}}).sort({name:1,id:1}).toArray();
+   const employees=[{id:rootEmail,name:'Nyoro Root Admin',role:'root',email:rootEmail},...people]
+    .filter(x=>!seriousExcluded(item,x.id)&&!sameReporter(x,item)).map(({email,...x})=>x);
+   return res.json({employees:item.activeReplyId?[]:employees});
+  }
   const employees=item.status==='open'&&!item.activeReplyId?await db.accounts.find(replacementFilter(req.actor,kinds[item.category]),
    {projection:{id:1,name:1,role:1,_id:0}}).sort({name:1,id:1}).toArray():[];
   res.json({employees:employees.filter(x=>x.id!==item.assignedTo)});
@@ -134,7 +150,7 @@ export function registerPublicContactRoutes(ctx){
  app.post('/api/administration/public-contacts/:id/handoff',wrap(async(req,res)=>{
   if(!authorize(req,res,['root','manager']))return;
   const a=req.actor,item=await db.publicContacts.findOne({id:req.params.id,contactVerified:true});
-  if(!item||!permitted(a,item.category))return res.status(403).json({error:'Written contact is outside your departmental authority.'});
+  if(!item||item.category===seriousCategory||!permitted(a,item.category))return res.status(403).json({error:'Written contact is outside your ordinary departmental handoff authority.'});
   const reason=String(req.body?.reason||'').trim();
   if(reason.length<15||reason.length>900)return res.status(400).json({error:'Document the responsibility transfer.'});
   if(item.status!=='open'||item.activeReplyId)return res.status(409).json({error:'Only open verified written contacts without a pending reply may be transferred.'});
@@ -152,8 +168,8 @@ export function registerPublicContactRoutes(ctx){
   if(!authorize(req,res,['root','manager','staff']))return;
   const item=await db.publicContacts.findOne({id:req.params.id,contactVerified:true,status:'open'});
   if(!item)return res.status(404).json({error:'Open verified written contact not found.'});
-  if(!permitted(req.actor,item.category))
-   return res.status(403).json({error:'You cannot claim another IPS department’s correspondence.'});
+  if(item.category===seriousCategory||!permitted(req.actor,item.category))
+   return res.status(403).json({error:'Confidential public complaints require conflict-checked Root allocation; ordinary claim is not permitted.'});
   const at=now();
   const claimed=await db.publicContacts.findOneAndUpdate({id:item.id,status:'open',
    $or:[{assignedTo:''},{assignedTo:null},{assignedTo:{$exists:false}}]},
@@ -162,6 +178,46 @@ export function registerPublicContactRoutes(ctx){
   if(!claimed)return res.status(409).json({error:'Another IPS employee already claimed this request.'});
   await audit(req.actor,'academic_public_contact_claimed',item.id,{category:item.category});
   res.json({case:publicView(claimed)});
+ }));
+ // Verified serious complaints cannot be self-claimed by an implicated person.
+ app.post('/api/administration/public-contacts/:id/allocate-complaint',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root']))return;
+  const item=await db.publicContacts.findOne({id:req.params.id,category:seriousCategory,contactVerified:true});
+  if(!item)return res.status(404).json({error:'No verified serious public complaint matches this reference.'});
+  if(item.activeReplyId)return res.status(409).json({error:'Reconcile the pending written response before transferring complaint responsibility.'});
+  const targetId=String(req.body?.assigneeId||''),reason=String(req.body?.reason||'').trim(),implicated=String(req.body?.implicatedActorId||'').trim();
+  if(req.body?.conflictChecked!==true||reason.length<20||reason.length>900)return res.status(400).json({error:'Record an actual conflict assessment and confirm independent reviewer selection.'});
+  if(implicated&&implicated!==rootEmail&&!await db.accounts.findOne({id:implicated},{projection:{id:1}}))return res.status(400).json({error:'The named implicated account reference is not recognized.'});
+  const target=targetId===rootEmail?{id:rootEmail,email:rootEmail,role:'root'}:await db.accounts.findOne({id:targetId,role:'manager',department:'governance',verified:true,status:'active'});
+  if(!target)return res.status(400).json({error:'Choose an active independent Governance manager or unimplicated Root.'});
+  if(seriousExcluded(item,targetId)||targetId===implicated||sameReporter(target,item))return res.status(403).json({error:'The complainant or an implicated participant cannot investigate.'});
+  const at=now(),changed=await db.publicContacts.findOneAndUpdate({id:item.id,category:seriousCategory,contactVerified:true,
+   status:item.status,updatedAt:item.updatedAt,assignedTo:exactField(item,'assignedTo'),activeReplyId:{$exists:false},
+   'seriousReview.excludedActorIds':{$ne:target.id}},
+   {$set:{assignedTo:target.id,assignedAt:at,updatedAt:at,'seriousReview.assignmentReason':reason},
+    ...(implicated?{$addToSet:{'seriousReview.excludedActorIds':implicated}}:{}),
+    $push:{history:{action:'independent_complaint_allocation',from:item.assignedTo||'',to:target.id,by:req.actor.id,reason,at}}},
+   {returnDocument:'after'});
+  if(!changed)return res.status(409).json({error:'Complaint ownership changed. Refresh before allocating.'});
+  await audit(req.actor,'academic_serious_public_complaint_allocated',item.id,{to:target.id,reason});
+  await notify(target.id,'A verified confidential public complaint requires independent review: '+item.id,'written_contact');
+  res.json({success:true,case:publicView(changed)});
+ }));
+ app.post('/api/administration/public-contacts/:id/serious-review',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root','manager']))return;
+  const item=await db.publicContacts.findOne({id:req.params.id,category:seriousCategory,contactVerified:true}),a=req.actor;
+  if(!item||!seriousReviewer(a,item))return res.status(403).json({error:'Only the assigned unimplicated independent reviewer may record a complaint outcome.'});
+  const version=req.body?.reviewVersion,summary=String(req.body?.summary||'').trim();
+  if(!Number.isSafeInteger(version)||version<0||summary.length<25||summary.length>2500)return res.status(400).json({error:'Record the reviewed facts and reasoned written outcome; do not presume allegations proven.'});
+  if(item.activeReplyId||version!==(item.seriousReview?.outcome?.version??0))return res.status(409).json({error:'The complaint or outgoing correspondence changed. Review the current record.'});
+  const at=now(),outcome={version:version+1,summary,at,by:a.id};
+  const changed=await db.publicContacts.findOneAndUpdate({id:item.id,category:seriousCategory,contactVerified:true,status:item.status,
+   assignedTo:a.id,'seriousReview.excludedActorIds':{$ne:a.id},activeReplyId:{$exists:false},'seriousReview.outcome.version':version===0?{$exists:false}:version},
+   {$set:{status:'open',updatedAt:at,'seriousReview.outcome':outcome,'seriousReview.reviewStatus':'reviewed'},$push:{'seriousReview.outcomeHistory':outcome}},
+   {returnDocument:'after'});
+  if(!changed)return res.status(409).json({error:'Complaint changed during review. Refresh before recording another outcome.'});
+  await audit(a,'academic_serious_public_complaint_reviewed',item.id,{version:outcome.version});
+  res.json({success:true,case:publicView(changed),replyDispatched:false,recipientRead:false});
  }));
  // A classification is an accountable recommendation, never an approved scope,
  // quote, commission or consent. The original verified request remains intact.
@@ -219,8 +275,8 @@ export function registerPublicContactRoutes(ctx){
   const item=await db.publicContacts.findOne({id:req.params.id,
    contactVerified:true,status:{$in:['open','replied']}});
   if(!item)return res.status(404).json({error:'Verified public correspondence is not available for reply.'});
-  if(!permitted(req.actor,item.category))
-   return res.status(403).json({error:'This written request belongs to another IPS department.'});
+  if(item.category===seriousCategory?!seriousReviewer(req.actor,item):!permitted(req.actor,item.category))
+   return res.status(403).json({error:'Only the authorized accountable independent reviewer may reply to this complaint.'});
   if(req.actor.role!=='root'&&item.assignedTo!==req.actor.id)
    return res.status(409).json({error:'Claim this correspondence before replying in the name of IPS.'});
   const answer=String(req.body?.message||'').trim();

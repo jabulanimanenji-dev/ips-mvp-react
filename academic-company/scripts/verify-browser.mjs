@@ -130,6 +130,34 @@ try{
   await publicPage.locator('a.mark[data-nav=home]').click();
   await publicPage.locator('img.hero-photo').waitFor();
  });
+ let seriousComplaintId='';
+ const seriousComplaintMail='serious-complaint-browser-evaluation@example.org',seriousComplaintSubject='Fictional serious public complaint independent review';
+ const seriousComplaintText='Please preserve my written concern and arrange an independent review of the fictional public complaint.';
+ await pass('Guest submits serious public complaint, verifies actual email and creates one private record without registration',async()=>{
+  await publicPage.locator('.topnav').getByRole('button',{name:'Contact IPS'}).click();
+  const report=publicPage.locator('form[data-form=public-contact]');
+  await report.locator('select[name=category]').selectOption('serious_complaint');
+  await report.locator('input[name=email]').fill(seriousComplaintMail);
+  await report.locator('input[name=subject]').fill(seriousComplaintSubject);
+  await report.locator('textarea[name=message]').fill(seriousComplaintText);
+  await report.locator('input[name=privacyConsent]').check();
+  await report.getByRole('button',{name:'Send private request'}).click();
+  await publicPage.getByText('IPS issued a one-use email verification link',{exact:false}).waitFor();
+  const contacts=mongo.db.collection('academic_public_contacts');
+  const pending=await contacts.findOne({email:seriousComplaintMail,category:'serious_complaint'});
+  assert.equal(pending.contactVerified,false);assert.equal(pending.status,'awaiting_verification');
+  seriousComplaintId=pending.id;
+  let mail;for(let i=0;i<30;i++){mail=await mongo.db.collection('academic_evaluation_mail').findOne({to:seriousComplaintMail,subject:'Confirm your written IPS Academic Services request'});if(mail)break;await sleep(300)}
+  const link=mail?.text.match(/https?:\/\/[^\s]+\/#contactverify=[^\s]+/)?.[0];assert.ok(link);
+  await publicPage.goto(link,{waitUntil:'domcontentloaded'});
+  await publicPage.getByRole('button',{name:'Verify my written request'}).click();
+  await publicPage.getByText('Your email is verified.',{exact:false}).waitFor();
+  const verified=await contacts.findOne({id:seriousComplaintId});
+  assert.equal(verified.contactVerified,true);assert.equal(verified.seriousReview.reviewStatus,'pending');assert.equal(verified.assignedTo,'');
+  assert.equal(verified.message,seriousComplaintText);assert.equal(await contacts.countDocuments({id:seriousComplaintId}),1);
+  assert.equal(await mongo.db.collection('academic_notifications').countDocuments({kind:'written_contact',message:{$regex:seriousComplaintId}}),0);
+  await overflow(publicPage);await screen(publicPage,'55-verified-serious-public-complaint');
+ });
  await pass('Academic website uses verified real photography and signup confirms passwords',async()=>{
   await publicPage.locator('img.hero-photo').waitFor();
   const photo=publicPage.locator('img.hero-photo');
@@ -505,6 +533,45 @@ try{
   await studentPage.getByText('Centralized company relay prevents uncontrolled student–Specialist messaging').count().catch(()=>0);
   await screen(studentPage,'06-student-academic-delivery');
  });
+ await pass('Student reports an actual private document download issue from its own file row',async()=>{
+  const file=await mongo.db.collection('academic_private_files').findOne({filename:'student-large-project-reference.txt',blobId:{$exists:true}});
+  assert.ok(file?.id);
+  await studentPage.locator('[data-action="support-context"][data-id="commission::'+file.commissionId+'::document_download::'+file.id+'"]').click();
+  const report=studentPage.locator('form[data-form=support]');
+  assert.equal(await report.locator('select[name=category]').inputValue(),'document_download');
+  assert.equal(await report.locator('input[name=recordReference]').inputValue(),file.commissionId);
+  assert.equal(await report.locator('input[name=documentReference]').inputValue(),file.id);
+  await report.locator('textarea[name=message]').fill('Please check the exact private reference file associated with my verified account.');
+  await report.getByRole('button',{name:'Send message'}).click();
+  await studentPage.getByText('Your support case is linked to the original academic record.').waitFor();
+  await studentPage.getByRole('button',{name:'Check linked record'}).click();
+  await studentPage.getByText('stored bytes match the recorded SHA-256',{exact:false}).waitFor();
+  const stored=await mongo.db.collection('academic_support_cases').findOne({'supportContext.fileId':file.id,ownerId:student.id});
+  assert.equal(stored.latestDiagnosis.code,'document_download_ready');
+  await overflow(studentPage);await screen(studentPage,'52-linked-document-diagnostic');
+  await studentPage.getByRole('button',{name:'Return to linked record'}).click();
+  await studentPage.getByRole('heading',{name:'Work, messages & delivery'}).waitFor();
+  await studentPage.locator('a[download][href="/api/academic/files/'+file.id+'"]').waitFor();
+  console.log('SCENARIO WITNESS U03: browser links actual file, verifies original storage integrity, and returns to authorized download');
+ });
+ await pass('Student disputes a previously released academic artifact and sees original evidence preserved for independent review',async()=>{
+  const button=studentPage.getByRole('button',{name:'Dispute quality'}).first();await button.waitFor();await button.click();
+  const report=studentPage.locator('form[data-form=support]');
+  assert.equal(await report.locator('select[name=category]').inputValue(),'quality_dispute');
+  const reference=await report.locator('input[name=recordReference]').inputValue(),fileId=await report.locator('input[name=documentReference]').inputValue();
+  const artifact=await mongo.db.collection('academic_private_files').findOne({id:fileId,commissionId:reference});assert.ok(artifact);
+  await report.locator('textarea[name=message]').fill('Please independently review this exact previously released academic document.');
+  await report.getByRole('button',{name:'Send message'}).click();
+  await studentPage.getByText('Your support case is linked to the original academic record.').waitFor();
+  await studentPage.getByRole('button',{name:'Check linked record'}).click();
+  await studentPage.getByText('retained for independent Quality Assurance review',{exact:false}).waitFor();
+  const stored=await mongo.db.collection('academic_support_cases').findOne({'supportContext.fileId':fileId,category:'quality_dispute',ownerId:student.id});
+  assert.equal(stored.supportContext.filedFileSha256,artifact.sha256);assert.equal(stored.independentReview.category,'quality_dispute');
+  await overflow(studentPage);await screen(studentPage,'54-independent-quality-dispute');
+  await studentPage.getByRole('button',{name:'Return to linked record'}).click();
+  await studentPage.getByRole('heading',{name:'Work, messages & delivery'}).waitFor();
+  console.log('SCENARIO WITNESS U11: browser links the exact released artifact to independent QA without opening a new commission');
+ });
  await pass('Student has visible academic job inbox, supporting files, replies and functional Back navigation',async()=>{
   await studentPage.getByRole('heading',{name:'Work, messages & delivery'}).waitFor();
   assert.equal(await studentPage.locator('.record').count(),0,'Opened academic job must be one focused workroom, not a stacked list');
@@ -535,6 +602,21 @@ try{
   await specialistPage.getByRole('button',{name:'Open job'}).first().click();
   await specialistPage.getByText('Job messages').waitFor();
   await overflow(specialistPage);await screen(specialistPage,'07-approved-specialist-academic-work');
+ });
+ await pass('Specialist reports the linked assignment and checks existing access without a new grant',async()=>{
+  await specialistPage.getByRole('button',{name:'Report job access issue'}).click();
+  const report=specialistPage.locator('form[data-form=support]');
+  assert.equal(await report.locator('select[name=category]').inputValue(),'assignment_access');
+  const reference=await report.locator('input[name=recordReference]').inputValue();assert.match(reference,/^IPS-A-/);
+  await report.locator('textarea[name=message]').fill('Please check the current assignment access for my verified Specialist account.');
+  await report.getByRole('button',{name:'Send message'}).click();
+  await specialistPage.getByText('Your support case is linked to the original academic record.').waitFor();
+  await specialistPage.getByRole('button',{name:'Check linked record'}).click();
+  await specialistPage.getByText('remains the assigned account',{exact:false}).waitFor();
+  await overflow(specialistPage);await screen(specialistPage,'53-linked-specialist-assignment-support');
+  await specialistPage.getByRole('button',{name:'Return to linked record'}).click();
+  await specialistPage.getByRole('heading',{name:'Work, messages & delivery'}).waitFor();
+  console.log('SCENARIO WITNESS U02: Specialist browser reports and checks actual current assignment, returning to the authorized workroom');
  });
  await pass('Specialist updates availability, capacity and turnaround from the real workspace',async()=>{
   await specialistPage.locator('.sidebar').getByRole('button',{name:'Profile',exact:true}).click();
@@ -1131,6 +1213,52 @@ try{
   await screen(reviewerPage,'51-independent-review-outcome');
   await overflow(reviewerPage);
   console.log('SCENARIO WITNESS U06 U17: same confidential complaint, prior employee excluded, root allocated independent governance reviewer, written conclusion');
+ });
+ await pass('Verified serious public complaint receives conflict-checked independent allocation, reviewed outcome and one real evaluation email',async()=>{
+  assert.ok(seriousComplaintId);
+  const reviewer=await mongo.db.collection('academic_accounts').findOne({role:'manager',department:'governance',name:'Evaluation Independent Governance Reviewer'});
+  assert.ok(reviewer?.id);
+  const rp=await pageOpen(false);await signIn(rp,reviewer.email,'GovernanceAcademic2026!');
+  const endpoint='/api/administration/public-contacts/'+seriousComplaintId;
+  const post=async(page,suffix,data)=>page.evaluate(async({endpoint,suffix,data})=>(await fetch(endpoint+suffix,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})).status,{endpoint,suffix,data});
+  assert.equal((await staffPage.request.get(origin+endpoint)).status(),403);
+  assert.equal((await managerPage.request.get(origin+endpoint)).status(),403);
+  assert.equal((await rp.request.get(origin+endpoint)).status(),403);
+  assert.equal(await post(rp,'/claim',{}),403);
+  assert.equal(await post(rootPage,'/reply',{requestId:'blocked-root-before-allocation',message:'An unassigned reviewer must not send a reply.'}),403);
+  assert.equal(await post(rootPage,'/allocate-complaint',{assigneeId:reviewer.id,reason:'The candidate is named as implicated and cannot investigate.',conflictChecked:true,implicatedActorId:reviewer.id}),403);
+  await rootPage.locator('.sidebar').getByRole('button',{name:'Public contacts'}).click();
+  await rootPage.locator('.record').filter({hasText:seriousComplaintSubject}).getByRole('button',{name:'Open request'}).click();
+  const assign=rootPage.locator('form[data-form=contact-allocate-complaint]');
+  await assign.locator('select[name=assigneeId]').selectOption(reviewer.id);
+  await assign.locator('input[name=implicatedActorId]').fill(staff.id);
+  await assign.locator('textarea[name=reason]').fill('The selected Governance reviewer had no prior involvement in the fictional public complaint.');
+  await assign.locator('input[name=conflictChecked]').check();
+  await assign.getByRole('button',{name:'Allocate independent complaint reviewer'}).click();
+  await rootPage.getByText('Independent complaint reviewer allocated. No allegation has been determined.').waitFor();
+  assert.equal((await staffPage.request.get(origin+endpoint)).status(),403);
+  assert.equal(await post(rootPage,'/serious-review',{reviewVersion:0,summary:'Root is not the allocated reviewer and must not record a finding.'}),403);
+  await rp.locator('.sidebar').getByRole('button',{name:'Public contacts'}).click();
+  await rp.locator('.record').filter({hasText:seriousComplaintSubject}).getByRole('button',{name:'Open request'}).click();
+  const review=rp.locator('form[data-form=contact-serious-review]');
+  await review.locator('textarea[name=summary]').fill('Reviewed the fictional public report and original correspondence. Preserve the written facts, provide an explanation, and do not presume misconduct.');
+  await review.getByRole('button',{name:'Record complaint outcome'}).click();
+  await rp.getByText('Complaint outcome recorded; written delivery remains a separate action.').waitFor();
+  assert.equal(await post(rp,'/serious-review',{reviewVersion:0,summary:'A stale second outcome must not replace the first independently reviewed outcome.'}),409);
+  const store=mongo.db.collection('academic_public_contacts');
+  const reviewed=await store.findOne({id:seriousComplaintId});
+  assert.equal(reviewed.seriousReview.outcome.by,reviewer.id);assert.equal(reviewed.seriousReview.outcome.version,1);assert.equal(reviewed.message,seriousComplaintText);
+  assert.equal(reviewed.status,'open');assert.equal(reviewed.replies.length,0);
+  const reply=rp.locator('form[data-form=contact-reply]');
+  await reply.locator('textarea[name=message]').fill('IPS independently reviewed your written concern and retained the original report. We will explain the documented follow-up in writing.');
+  await reply.getByRole('button',{name:'Queue reply to verified sender'}).click();
+  await rp.getByText('Your written response is recorded for delivery to the verified sender.',{exact:false}).waitFor();
+  let final;for(let i=0;i<35;i++){final=await store.findOne({id:seriousComplaintId});if(final.status==='replied')break;await sleep(300)}
+  assert.equal(final.status,'replied');assert.equal(final.replies.length,1);assert.equal(final.seriousReview.outcomeHistory.length,1);
+  const messages=await mongo.db.collection('academic_evaluation_mail').find({to:seriousComplaintMail,subject:'IPS Academic Services — written response '+seriousComplaintId}).toArray();
+  assert.equal(messages.length,1);assert.ok(messages[0].text.includes('independently reviewed your written concern'));
+  await overflow(rp);await screen(rp,'56-independent-serious-public-complaint-outcome');await rp.close();
+  console.log('SCENARIO WITNESS U18: actual verified guest complaint, confidential allocation, original report and versioned independent outcome, one real isolated email; unauthorized and stale operations denied');
  });
  await pass('Client Relations staff claims academic enquiry and opens private ownership workroom',async()=>{
   const created=await studentPage.evaluate(async()=>{

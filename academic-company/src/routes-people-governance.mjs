@@ -1,6 +1,7 @@
 // Governance of live IPS people without deleting Root or historical obligations.
 import {activeAssignmentFilter,pendingOfferFilter,withdrawSpecialistOffers} from './specialist-continuity.mjs';
 import {ordinarySupport,independentSupport} from './support-review.mjs';
+import {seriousCategory,seriousPending} from './public-complaint.mjs';
 const employee=a=>a&&['manager','staff'].includes(a.role);
 const canRead=(actor,target)=>actor?.role==='root'||
  actor?.role==='manager'&&(
@@ -26,12 +27,14 @@ function duties(db,target){
  if(target.department==='client_relations')list.push(
   {key:'quotations',collection:db.quotes,field:'assignedTo',filter:openQuote,history:'ownershipHistory'},
   {key:'support',collection:db.support,field:'assignedTo',filter:{...openSupport,...ordinarySupport},history:'ownershipHistory'});
- if(target.department==='governance')list.push({key:'independentSupport',collection:db.support,field:'assignedTo',filter:{...openSupport,...independentSupport},history:'ownershipHistory',returnToRoot:true});
+ if(['governance','quality_assurance'].includes(target.department))list.push({key:'independentSupport',collection:db.support,field:'assignedTo',
+  filter:{...openSupport,...independentSupport,'independentReview.category':target.department==='quality_assurance'?'quality_dispute':{$ne:'quality_dispute'}},history:'ownershipHistory',returnToRoot:true});
  if(target.department==='finance')list.push({key:'billingDisputes',collection:db.billingDisputes,
   field:'assignedTo',filter:{status:{$in:['open','reviewing']}},history:'ownershipHistory'});
  const fields=ownerFields[target.department];
  if(fields)list.push({key:'commissions',collection:db.projects,field:fields[0],managerField:fields[1],
   filter:openCommission,history:'caseOwnershipHistory'});
+ if(target.department==='governance')list.push({key:'publicComplaints',collection:db.publicContacts,field:'assignedTo',filter:{category:seriousCategory,contactVerified:true,...seriousPending},history:'history',returnToRoot:true});
  const category=contactKinds[target.department];
  if(category)list.push({key:'writtenContacts',collection:db.publicContacts,field:'assignedTo',
   filter:{category,contactVerified:true,status:'open'},history:'history'});

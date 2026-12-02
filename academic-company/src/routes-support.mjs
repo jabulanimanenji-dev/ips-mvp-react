@@ -3,9 +3,12 @@ import {currentDeliveryAuthority} from './communication-consent.mjs';
 import {recoverChallengeDeliveries} from './challenge-delivery.mjs';
 // Central IPS communications, support ownership, academic queues and safe automation.
 import {publicDocument} from './security.mjs';
-import {reviewCategories,ordinarySupport,independentSupport,excluded,reviewActor,supportFilter,canSeeSupport,reviewFence,priorParticipants,supportView} from './support-review.mjs';
+import crypto from 'node:crypto';
+import {contextCategories,establishSupportContext,diagnoseSupport,checkStoredDocument} from './support-context.mjs';
+import {reviewCategories,ordinarySupport,independentSupport,excluded,reviewActor,reviewDepartment,supportFilter,canSeeSupport,reviewFence,priorParticipants,supportView} from './support-review.mjs';
 import {reconcileResendDelivery} from './routes-resend-webhook.mjs';
 import {caseFilter} from './case-access.mjs';
+import {seriousCategory,seriousPending,seriousVisibility} from './public-complaint.mjs';
 import {recoverIneligiblePendingOffers,ensureCoverageNotice} from './specialist-continuity.mjs';
 import {ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commission.mjs';
 import {ensureAcceptedFee,recoverSpecialistCapacityBatch} from './assignment-recovery.mjs';
@@ -52,23 +55,43 @@ const governanceAlertKinds=['communication_failure','communication_projection_er
  'withdrawal_projection_error','document_persistence_uncertain','academic_hold_aging',
  'academic_work_aging','academic_clarification_aging','academic_delivery_aging','academic_deadline_missed','allocation_unavailable','specialist_coverage'];
 export function registerSupportRoutes(ctx){
- const {app,db,rootEmail,notify,audit,authorize,department,wrap,now,uid}=ctx;
+ const {app,db,rootEmail,notify,audit,authorize,department,throttle,wrap,now,uid}=ctx;
  const canSee=canSeeSupport;
  const view=(t,a)=>supportView(publicDocument(t),a);
+ // Preserve actual written allegation and existing conversation with a digest
+ // of the captured payload, not a finding of fraud or unlimited retention.
+ const fraudPreservation=(id,report,at)=>{
+  const transcript=report.replies.map(r=>({actorId:r.actorId,role:r.role,message:r.message,at:r.at}));
+  // Original transcript remains on the same append-only case. Bind its
+  // captured prefix by digest, retaining the original and escalation texts
+  // without duplicating an arbitrarily large historical conversation.
+  const payload={supportId:id,subject:report.subject,originalReport:transcript[0],lastCapturedReport:transcript.at(-1),capturedReplyCount:transcript.length,
+   transcriptSha256:crypto.createHash('sha256').update(JSON.stringify(transcript)).digest('hex'),...(report.supportContext?{linkedRecord:report.supportContext}:{})};
+  return {id:uid('IPS-EVID'),at,payload,sha256:crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex'),finding:'not_determined'};};
+ const qualityExclusions=async context=>{
+  const record=await db.projects.findOne({id:context.reference});
+  const auditRows=await db.audit.find({ref:context.reference,action:{$in:['academic_qa_approve','academic_qa_return_for_correction']},'details.reviewedFileId':context.fileId},{projection:{actorId:1,_id:0}}).toArray();
+  return [...new Set([context.filedQaReviewer,record?.specialistId,...auditRows.map(r=>r.actorId)].filter(Boolean))];
+ };
  app.post('/api/support',wrap(async(req,res)=>{
   if(!authorize(req,res,['student','specialist','staff','manager']))return;
   const category=String(req.body?.category||'academic_service');
-  if(!['academic_service',...reviewCategories].includes(category))return res.status(400).json({error:'Choose a supported academic support or complaint category.'});
+  if(!['academic_service',...contextCategories,...reviewCategories].includes(category))return res.status(400).json({error:'Choose a supported academic support or complaint category.'});
   const restricted=reviewCategories.includes(category);
   if(!restricted&&['staff','manager'].includes(req.actor.role))return res.status(403).json({error:'Employee reports require the confidential complaint route.'});
   const subject=String(req.body?.subject||'').trim(),message=String(req.body?.message||'').trim();
   if(subject.length<5||subject.length>180||message.length<15||message.length>5000)
    return res.status(400).json({error:'Explain the academic-service issue with a clear subject and written message.'});
+  const supportContext=await establishSupportContext(db,category,req.body,req.actor);
+  if(supportContext===false)return res.status(403).json({error:'Use a valid reference belonging to your verified academic account. For download assistance include the exact document reference.'});
+  const initialExclusions=category==='quality_dispute'?await qualityExclusions(supportContext):[];
   const item={id:uid('IPS-S'),ownerId:req.actor.id,ownerRole:req.actor.role,
+   ...(supportContext?{supportContext}:{}),
    subject,category,
-   ...(restricted?{independentReview:{category,requestedBy:req.actor.id,requestedAt:now(),excludedActorIds:[]}}:{}),
+   ...(restricted?{independentReview:{category,requestedBy:req.actor.id,requestedAt:now(),excludedActorIds:initialExclusions}}:{}),
    status:'open',priority:restricted?'high':'normal',assignedTo:'',createdAt:now(),updatedAt:now(),
    replies:[{actorId:req.actor.id,role:req.actor.role,message,at:now()}]};
+  if(category==='suspected_fraud')item.fraudPreservation=fraudPreservation(item.id,item,now());
   await db.support.insertOne(item);
   await notify(rootEmail,(restricted?'Confidential complaint requires independent allocation: ':'New IPS Academic Services support request ')+item.id,'support');
   await audit(req.actor,'academic_support_opened',item.id);
@@ -78,6 +101,62 @@ export function registerSupportRoutes(ctx){
   if(!authorize(req,res,['student','specialist','root','manager','staff']))return;
   const a=req.actor;
   res.json({tickets:(await db.support.find(supportFilter(a)).sort({updatedAt:-1}).limit(100).toArray()).map(t=>view(t,a))});
+ }));
+ // Inbox and departmental queues can reference an older case outside the
+ // bounded recent list. Use exactly the same private visibility predicate.
+ app.get('/api/support/:id',wrap(async(req,res)=>{
+  if(!authorize(req,res,['student','specialist','root','manager','staff']))return;
+  const a=req.actor,t=await db.support.findOne({$and:[{id:req.params.id},supportFilter(a)]});
+  if(!t)return res.status(404).json({error:'This support conversation is not available in your authorized records.'});
+  res.json({ticket:view(t,a)});
+ }));
+ // Independent QA must inspect the exact disputed release even when the
+ // original commission is completed. This narrow grant does not reopen a
+ // commission or authorize access to any other academic documents.
+ app.get('/api/support/:id/review-document',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root','manager']))return;
+  const t=await db.support.findOne({id:req.params.id}),a=req.actor;
+  if(!t||t.status!=='open'||t.independentReview?.category!=='quality_dispute'||!reviewActor(a,t))
+   return res.status(403).json({error:'Only the assigned independent QA reviewer may inspect this disputed release.'});
+  const c=t.supportContext;
+  const record=await db.projects.findOne({id:c.reference,studentId:t.ownerId});
+  if(!record||![record.releasedFileId,...(record.releasedFileHistory||[])].includes(c.fileId))
+   return res.status(409).json({error:'The original released artifact is not currently verifiable.'});
+  const file=await db.files.findOne({id:c.fileId,commissionId:record.id,sha256:c.filedFileSha256});
+  if(!file||await checkStoredDocument(ctx.documentBucket,file)!=='verified')
+   return res.status(503).json({error:'The exact disputed document failed private integrity or storage verification. Escalate recovery before determining the dispute.'});
+  const current=await db.support.findOne({id:t.id,status:'open',assignedTo:a.id,'independentReview.category':'quality_dispute','independentReview.excludedActorIds':{$ne:a.id}});
+  if(!current)return res.status(403).json({error:'Your independent review responsibility changed.'});
+  await audit(a,'academic_disputed_release_download_authorized',t.id,{commissionId:record.id,fileId:file.id,sha256:file.sha256});
+  res.setHeader('Cache-Control','private,no-store');res.setHeader('Content-Type',file.mime);
+  res.setHeader('Content-Disposition','attachment; filename="'+file.filename.replace(/[^A-Za-z0-9_.-]/g,'_')+'"');
+  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Content-SHA256',file.sha256);
+  if(file.blobId){
+   if(Number.isSafeInteger(file.byteLength))res.setHeader('Content-Length',file.byteLength);
+   const stream=ctx.documentBucket.openDownloadStream(file.blobId);
+   stream.on('error',()=>{if(!res.headersSent)res.status(503).json({error:'Private disputed release storage is unavailable.'});else res.destroy()});
+   stream.pipe(res);
+  }else res.send(Buffer.isBuffer(file.fileData)?file.fileData:Buffer.from(file.fileData?.buffer||file.fileData));
+ }));
+ // A linked support diagnosis is performed against the real reporting account,
+ // its current case permissions and the actual private storage, never the
+ // broader permissions of an employee acting as support.
+ app.post('/api/support/:id/diagnose',wrap(async(req,res)=>{
+  if(!authorize(req,res,['student','specialist','root','manager','staff']))return;
+  const t=await db.support.findOne({id:req.params.id}),a=req.actor;
+  if(!t||!canSee(a,t))return res.status(403).json({error:'This support case is not available to you.'});
+  const allowed=a.id===t.ownerId||(t.independentReview?reviewActor(a,t):a.role==='root'||t.assignedTo===a.id&&['staff','manager'].includes(a.role)&&a.department==='client_relations');
+  if(!allowed)return res.status(403).json({error:'Only the reporting account or accountable support reviewer may diagnose the linked record.'});
+  if(t.status!=='open'||!t.supportContext)return res.status(409).json({error:'Open a linked support case before checking its current condition.'});
+  if(await throttle.limited(req,'academic-support-diagnosis',20))return res.status(429).json({error:'Please wait before repeating the private diagnostic check.'});
+  const diagnosis=await diagnoseSupport(ctx,t),at=now(),entry={...diagnosis,at,by:a.id};
+  const changed=await db.support.findOneAndUpdate({id:t.id,status:'open',updatedAt:t.updatedAt,...reviewFence(t)},
+   {$set:{latestDiagnosis:entry,updatedAt:at},$push:{diagnosisHistory:entry}},{returnDocument:'after'});
+  if(!changed)return res.status(409).json({error:'The support case changed during checking. Refresh before continuing.'});
+  await audit(a,'academic_support_record_diagnosed',t.id,{reference:t.supportContext.reference,code:entry.code});
+  if(['document_integrity_mismatch','document_storage_unavailable','document_integrity_unconfirmed','quotation_review_overdue','assignment_no_longer_current'].includes(entry.code)&&t.latestDiagnosis?.code!==entry.code)
+   await notify(rootEmail,'Linked academic support requires accountable follow-up: '+t.id,'support');
+  res.json({ticket:view(changed,a),diagnosis:entry,accessChanged:false,contractChanged:false});
  }));
  // A support reply never silently changes accountable ownership. Explicitly claim,
  // hand off or revoke responsibility with a traceable assignment history.
@@ -119,9 +198,9 @@ export function registerSupportRoutes(ctx){
     return res.status(403).json({error:'The complainant or an implicated participant cannot investigate this complaint.'});
   }
   const target=restricted&&targetId===rootEmail?{id:rootEmail}:await db.accounts.findOne({id:targetId,
-   verified:true,status:'active',department:restricted?'governance':'client_relations',
+   verified:true,status:'active',department:restricted?reviewDepartment(current):'client_relations',
    role:restricted?'manager':{$in:['manager','staff']}});
-  if(!target)return res.status(400).json({error:restricted?'Choose an independent active Governance manager or unimplicated Root.':'Choose an active Client Relations employee.'});
+  if(!target)return res.status(400).json({error:restricted?'Choose an active independent manager in the responsible review department or unimplicated Root.':'Choose an active Client Relations employee.'});
   if(current.assignedTo===target.id&&!extraExclusions.length)return res.json({ticket:view(current,req.actor),alreadyAssigned:true});
   const reason=optionalReason||(current.assignedTo?
    'Manager transferred responsibility to the selected Client Relations employee.':
@@ -150,16 +229,18 @@ export function registerSupportRoutes(ctx){
    return res.status(403).json({error:'Only the case owner or accountable management can request an independent review.'});
   if(t.independentReview)return res.status(409).json({error:'This case already has confidential independent review.'});
   const category=String(req.body?.category||'higher_level_review'),reason=String(req.body?.reason||'').trim();
-  if(!reviewCategories.includes(category)||reason.length<20||reason.length>2000)
+  if(!reviewCategories.includes(category)||category==='quality_dispute'||reason.length<20||reason.length>2000)
    return res.status(400).json({error:'Choose a complaint category and explain the need for independent review.'});
   const at=now(),previous=t.assignedTo||'',participants=priorParticipants(t);
+  const escalationReply={actorId:req.actor.id,role:req.actor.role,message:'Independent review requested: '+reason,at};
+  const preservation=category==='suspected_fraud'?fraudPreservation(t.id,{...t,replies:[...t.replies,escalationReply]},at):null;
   const updated=await db.support.findOneAndUpdate({id:t.id,...ordinarySupport,status:t.status,updatedAt:t.updatedAt},
    {$set:{status:'open',priority:'high',assignedTo:'',assignedAt:null,updatedAt:at,
-    independentReview:{category,requestedBy:req.actor.id,requestedAt:at,excludedActorIds:participants}},
+    independentReview:{category,requestedBy:req.actor.id,requestedAt:at,excludedActorIds:participants},...(preservation?{fraudPreservation:preservation}:{})},
     $unset:{closedBy:'',closedAt:''},
     $push:{ownershipHistory:{from:previous,to:'',by:req.actor.id,reason:'Confidential independent review',at},
      escalationHistory:{category,by:req.actor.id,reason,at,priorStatus:t.status,priorClosedAt:t.closedAt||null,priorClosedBy:t.closedBy||''},
-     replies:{actorId:req.actor.id,role:req.actor.role,message:'Independent review requested: '+reason,at}}},
+     replies:escalationReply}},
    {returnDocument:'after'});
   if(!updated)return res.status(409).json({error:'The support case changed during escalation. Refresh before retrying.'});
   await audit(req.actor,'academic_support_independent_review_requested',t.id,{category});
@@ -214,11 +295,16 @@ export function registerSupportRoutes(ctx){
   if(!canSee(req.actor,t))return res.status(403).json({error:'You cannot resolve this case.'});
   const restricted=!!t.independentReview,outcome=String(req.body?.outcome||'').trim();
   if(restricted&&!reviewActor(req.actor,t))return res.status(403).json({error:'Only the unimplicated assigned investigator may conclude this review.'});
+  if(restricted&&t.independentReview.category==='quality_dispute'&&(
+   req.body?.artifactReviewed!==true||req.body?.reviewedFileId!==t.supportContext.fileId||
+   req.body?.reviewedFileSha256!==t.supportContext.filedFileSha256||
+   !await db.audit.findOne({actorId:req.actor.id,action:'academic_disputed_release_download_authorized',ref:t.id,'details.fileId':t.supportContext.fileId})))
+   return res.status(409).json({error:'Retrieve the exact disputed release and explicitly confirm your review of that recorded artifact before determining the independent QA outcome.'});
   if(restricted&&(outcome.length<20||outcome.length>3500))return res.status(400).json({error:'Record a reasoned investigation outcome and next steps before closure.'});
   if(['manager','staff'].includes(req.actor.role)&&t.assignedTo!==req.actor.id)
    return res.status(403).json({error:'Only the responsible employee may resolve this support case.'});
   const at=now(),update={$set:{status:'closed',closedBy:req.actor.id,closedAt:at,updatedAt:at}};
-  if(restricted)update.$push={reviewOutcomes:{by:req.actor.id,at,outcome},replies:{actorId:req.actor.id,role:req.actor.role,message:'Independent review outcome: '+outcome,at}};
+  if(restricted)update.$push={reviewOutcomes:{by:req.actor.id,at,outcome,...(t.independentReview.category==='quality_dispute'?{reviewedFileId:t.supportContext.fileId,reviewedFileSha256:t.supportContext.filedFileSha256,reviewerConfirmed:true}:{})},replies:{actorId:req.actor.id,role:req.actor.role,message:'Independent review outcome: '+outcome,at}};
   const p=await db.support.findOneAndUpdate({id:t.id,status:'open',...reviewFence(t),
    ...(['manager','staff'].includes(req.actor.role)?{assignedTo:req.actor.id}:{})},
    update,{returnDocument:'after'});
@@ -244,7 +330,7 @@ export function registerSupportRoutes(ctx){
   const at=now();
   const restricted=!!t.independentReview;
   const stillActive=t.assignedTo&&!excluded(t,t.assignedTo)?(restricted&&t.assignedTo===rootEmail?{id:rootEmail}:await db.accounts.findOne({
-   id:t.assignedTo,role:restricted?'manager':{$in:['manager','staff']},department:restricted?'governance':'client_relations',
+   id:t.assignedTo,role:restricted?'manager':{$in:['manager','staff']},department:restricted?reviewDepartment(t):'client_relations',
    verified:true,status:'active'},{projection:{id:1}})):null;
   const nextOwner=stillActive?t.assignedTo:'';
   const prevClosed=t.closedAt;
@@ -366,7 +452,7 @@ export function registerSupportRoutes(ctx){
      subject:d.kind||'Provider notice',stage:d.status,createdAt:d.createdAt}))});
   }
   if(root||dept==='governance'){
-   const reviewFilter={...independentSupport,status:'open',...(root?{}:{assignedTo:a.id,'independentReview.excludedActorIds':{$ne:a.id}})};
+   const reviewFilter={...independentSupport,status:'open','independentReview.category':{$ne:'quality_dispute'},...(root?{}:{assignedTo:a.id,'independentReview.excludedActorIds':{$ne:a.id}})};
    const reviews=await db.support.find(reviewFilter).sort({updatedAt:1}).limit(50).toArray();
    queues.push({department:'governance',name:'Confidential independent support reviews',count:await db.support.countDocuments(reviewFilter),items:reviews.map(t=>({id:t.id,type:'support',service:'Independent review',subject:t.subject,stage:t.status,createdAt:t.createdAt,ownerId:t.assignedTo||''}))});
    const overdue=await db.notifications.find({accountId:rootEmail,
@@ -379,6 +465,17 @@ export function registerSupportRoutes(ctx){
      subject:n.message,stage:'unread',createdAt:n.createdAt}))});
   }
 
+  if(root||dept==='quality_assurance'&&a.role==='manager'){
+   const filter={...independentSupport,status:'open','independentReview.category':'quality_dispute',...(root?{}:{assignedTo:a.id,'independentReview.excludedActorIds':{$ne:a.id}})};
+   const reviews=await db.support.find(filter).sort({updatedAt:1}).limit(50).toArray();
+   queues.push({department:'quality_assurance',name:'Independent disputes of released academic work',count:await db.support.countDocuments(filter),items:reviews.map(t=>({id:t.id,type:'support',service:'Quality dispute',subject:t.subject,stage:t.status,createdAt:t.createdAt,ownerId:t.assignedTo||''}))});
+  }
+  if(root||dept==='governance'&&a.role==='manager'){
+   const filter={category:seriousCategory,contactVerified:true,...seriousPending,...seriousVisibility(a)};
+   const cases=await db.publicContacts.find(filter).sort({receivedAt:1}).limit(50).toArray();
+   queues.push({department:'governance',name:'Confidential verified public complaints',count:await db.publicContacts.countDocuments(filter),
+    items:cases.map(c=>({id:c.id,type:'contact',service:'Serious public complaint',subject:c.subject,stage:c.seriousReview?.reviewStatus==='reviewed'?'Reviewed; written response pending':c.assignedTo?'Independent review pending':'Independent allocation pending',ownerId:c.assignedTo||'',createdAt:c.receivedAt||c.createdAt}))});
+  }
   for(const [category,owner,name] of [
    ['general','client_relations','Verified guest enquiries requiring a written reply'],
    ['specialist_appeal','specialist_network','Specialist application appeals and reviews'],

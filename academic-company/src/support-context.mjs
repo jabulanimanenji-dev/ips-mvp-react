@@ -1,0 +1,126 @@
+// Support may establish what is wrong without granting access to a private
+// academic record, changing the accepted contract, or copying document bytes.
+import crypto from 'node:crypto';
+import {studentDocumentVisible,specialistDocumentVisible} from './case-lifecycle.mjs';
+import {guestReferenceVisible} from './guest-reference.mjs';
+export const contextCategories=['assignment_access','document_download','quotation_delay','quotation_dispute','quality_dispute'];
+const referencePattern={quote:/^IPS-Q-[A-F0-9]{18}$/,commission:/^IPS-A-[A-F0-9]{18}$/};
+export function supportReferenceInput(category,input,role){
+ const kind=String(input?.recordKind||''),reference=String(input?.recordReference||'').trim(),fileId=String(input?.documentReference||'').trim();
+ const fraud=category==='suspected_fraud';
+ if(fraud&&!kind&&!reference&&!fileId)return null;
+ if(!fraud&&!contextCategories.includes(category))return null;
+ if(!Object.hasOwn(referencePattern,kind)||!referencePattern[kind].test(reference)||!['student','specialist'].includes(role))return false;
+ if(category==='assignment_access'&&(kind!=='commission'||role!=='specialist'))return false;
+ if(['quotation_delay','quotation_dispute'].includes(category)&&(kind!=='quote'||role!=='student'))return false;
+ if(kind==='quote'&&role!=='student')return false;
+ if(category==='quality_dispute'&&(kind!=='commission'||role!=='student'))return false;
+ if((['document_download','quality_dispute'].includes(category)||fraud&&fileId)&&!/^[A-Z][A-Z0-9-]{0,20}-[A-F0-9]{18}$/.test(fileId))return false;
+ return {kind,reference,...(['document_download','quality_dispute'].includes(category)||fraud&&fileId?{fileId}:{})};
+}
+export async function linkedRecord(db,context,owner){
+ if(context.kind==='quote')return owner.role==='student'?db.quotes.findOne({id:context.reference,studentId:owner.id,status:{$ne:'awaiting_contact_verification'}}):null;
+ if(owner.role==='student')return db.projects.findOne({id:context.reference,studentId:owner.id});
+ if(owner.role==='specialist')return db.projects.findOne({id:context.reference,$or:[{specialistId:owner.id},
+  {assignmentHistory:{$elemMatch:{specialistId:owner.id,decision:'accepted'}}},
+  {'assignmentReplacementHistory.fromSpecialistId':owner.id}]});
+ return null;
+}
+export async function establishSupportContext(db,category,input,owner){
+ const context=supportReferenceInput(category,input,owner.role);
+ if(!context)return context;
+ const record=await linkedRecord(db,context,owner);
+ if(!record)return false;
+ if(category==='suspected_fraud'){
+  if(owner.role==='specialist'&&record.specialistId!==owner.id)return false;
+  // Capture the actual accountable record at filing, not an arbitrary supplied
+  // assertion. Only the reporting account's own record and accessible document
+  // may enter this limited confidential evidence snapshot.
+  const snapshot=context.kind==='quote'?{status:record.status,offerVersion:record.offerVersion??0,scopeRevision:record.scopeRevision??0,
+   ...(record.priceMinor!==undefined?{priceMinor:record.priceMinor,currency:record.currency||'PLN',deliverables:record.deliverables||'',terms:record.terms||''}:{})}:
+   {status:record.status,assignmentVersion:record.assignmentVersion??0,revisionCount:record.revisionCount??0,releasedFileId:record.releasedFileId||''};
+  let evidenceFile;
+  if(context.fileId){
+   const f=context.kind==='quote'?await db.quoteFiles.findOne({id:context.fileId,quoteId:record.id,audience:'student'}):
+    await db.files.findOne({id:context.fileId,commissionId:record.id});
+   if(!f||!(context.kind==='quote'?guestReferenceVisible(record,f):owner.role==='student'?studentDocumentVisible(record,f):specialistDocumentVisible(record,f,owner.id)))return false;
+   evidenceFile={id:f.id,sha256:f.sha256||'',byteLength:f.byteLength??null,createdAt:f.createdAt};
+  }
+  return {...context,filedRecord:snapshot,...(evidenceFile?{evidenceFile}:{})};
+ }
+ if(category==='quality_dispute'){
+  if(![record.releasedFileId,...(record.releasedFileHistory||[])].filter(Boolean).includes(context.fileId))return false;
+  const file=await db.files.findOne({id:context.fileId,commissionId:record.id});
+  if(!file||!studentDocumentVisible(record,file)||!file.sha256)return false;
+  return {...context,filedFileSha256:file.sha256,filedRevision:file.revision??0,filedQaReviewer:record.qaReviewer||''};
+ }
+ return {...context,...(context.kind==='quote'?{filedOfferVersion:record.offerVersion??0,filedScopeRevision:record.scopeRevision??0}:{})};
+}
+const result=(code,summary,extra={})=>({code,summary,...extra});
+export async function checkStoredDocument(bucket,file){
+ if(!/^[a-f0-9]{64}$/i.test(file.sha256||''))return 'integrity_not_recorded';
+ let bytes=0;
+ const hash=crypto.createHash('sha256');
+ try{
+  if(file.blobId){
+   const reader=bucket.openDownloadStream(file.blobId);
+   const timer=setTimeout(()=>reader.destroy(Error('Private document verification timed out')),15000);
+   try{for await(const chunk of reader){bytes+=chunk.length;if(bytes>20*1024*1024){reader.destroy();return 'integrity_mismatch'}hash.update(chunk)}}
+   finally{clearTimeout(timer)}
+  }else if(file.fileData){
+   const data=Buffer.isBuffer(file.fileData)?file.fileData:Buffer.from(file.fileData.buffer||file.fileData);
+   bytes=data.length;if(bytes>20*1024*1024)return 'integrity_mismatch';hash.update(data);
+  }else return 'storage_unavailable';
+  if(bytes<12||(Number.isSafeInteger(file.byteLength)&&bytes!==file.byteLength)||hash.digest('hex')!==file.sha256.toLowerCase())return 'integrity_mismatch';
+  return 'verified';
+ }catch{return 'storage_unavailable'}
+}
+export async function diagnoseSupport(ctx,t){
+ const c=t.supportContext;
+ if(!c)return result('no_linked_record','This is a general support conversation. No private academic record is linked.');
+ const owner=await ctx.db.accounts.findOne({id:t.ownerId},{projection:{id:1,role:1,verified:1,status:1}});
+ if(!owner||owner.verified!==true||owner.status!=='active')return result('account_access_unavailable','The account is not currently eligible for ordinary workspace access. Authorized identity support must review the account; no access has been granted.');
+ const record=await linkedRecord(ctx.db,c,owner);
+ if(!record)return result('record_access_unavailable','The linked record is not available to the reporting account. Verify the reference with IPS without disclosing another account’s information.');
+ if(t.category==='assignment_access'){
+  return record.specialistId===owner.id?result('assignment_access_confirmed','The reporting Specialist remains the assigned account and may open the academic job. Sign in with that verified account and reopen Assignments & files; if the issue persists IPS must investigate the actual session.'):
+   result('assignment_no_longer_current','The recorded historical participation does not confer current assignment access. IPS Academic Delivery must review the recorded assignment history; no access was restored.');
+ }
+ if(t.category==='suspected_fraud')return result('fraud_record_preserved','The authorized original record snapshot and any accessible document reference were preserved with the written allegation. Governance must independently determine the facts; no misconduct is presumed.');
+ if(t.category==='quality_dispute'){
+  const file=await ctx.db.files.findOne({id:c.fileId,commissionId:record.id});
+  if(!file||!studentDocumentVisible(record,file)||file.sha256!==c.filedFileSha256)
+   return result('quality_evidence_unavailable','The exact disputed release cannot currently be verified. Independent QA must recover the original evidence before deciding.');
+  return result('quality_dispute_routed','The exact previously released artifact and its recorded digest are retained for independent Quality Assurance review. No academic verdict, release, revision entitlement or contractual change is implied.',{fileId:c.fileId,revision:c.filedRevision});
+ }
+ if(t.category==='document_download'){
+  let file=null;
+  if(c.kind==='quote'){
+   const candidate=await ctx.db.quoteFiles.findOne({id:c.fileId,quoteId:record.id,audience:'student'});
+   if(candidate&&guestReferenceVisible(record,candidate))file=candidate;
+  }else{
+   const candidate=await ctx.db.files.findOne({id:c.fileId,commissionId:record.id});
+   if(candidate&&(owner.role==='student'?studentDocumentVisible(record,candidate):specialistDocumentVisible(record,candidate,owner.id)))file=candidate;
+  }
+  if(!file)return result('document_access_unavailable','This document reference is not available to the reporting account. IPS will not disclose or release unauthorized files.');
+  const storage=await checkStoredDocument(ctx.documentBucket,file);
+  if(storage==='verified')return result('document_download_ready','The reporting account has document access and the stored bytes match the recorded SHA-256. Retry the original private download after signing in; if it still fails, report the actual browser error.');
+  if(storage==='integrity_mismatch')return result('document_integrity_mismatch','The private document bytes do not match the recorded integrity information. IPS must investigate or recover the authorized original; no replacement was invented or released.');
+  if(storage==='storage_unavailable')return result('document_storage_unavailable','The private storage read could not be completed. IPS must reconcile or recover the authorized document before claiming the download is fixed.');
+  return result('document_integrity_unconfirmed','The historic document has no usable integrity record. IPS must verify the authorized original before declaring it recovered.');
+ }
+ const version=record.offerVersion??0,scopeRevision=record.scopeRevision??0;
+ if(t.category==='quotation_delay'){
+  if(record.status==='received'){
+   const since=record.scopeReviewRequestedAt||record.createdAt,age=ctx.now().getTime()-new Date(since).getTime();
+   return result(age>=600000?'quotation_review_overdue':'quotation_awaiting_review',
+    age>=600000?'The linked enquiry remains in the academic review queue beyond the existing ten-minute escalation threshold. Client Relations must follow up.':'The linked enquiry awaits academic scope review. No automatic approval or written offer has been created.',
+    {quoteStatus:record.status,offerVersion:version,scopeRevision});
+  }
+  if(record.status==='clarify')return result('quotation_awaiting_clarification','IPS requested clarification on the original academic scope. Open the linked quotation and review the written request.',{quoteStatus:record.status,offerVersion:version,scopeRevision});
+  return result('quotation_progressed','The original enquiry has moved beyond initial review. Inspect the current written quotation or correspondence.',{quoteStatus:record.status,offerVersion:version,scopeRevision});
+ }
+ return result(version!==c.filedOfferVersion||scopeRevision!==c.filedScopeRevision?'quotation_version_changed':'quotation_version_confirmed',
+  version!==c.filedOfferVersion||scopeRevision!==c.filedScopeRevision?'The linked quotation changed since this dispute was opened. Review both the filed and current versions through authorized quotation controls.':'The linked written quotation version is unchanged. The accountable quotation reviewer must examine the disputed terms; the support process does not alter them.',
+  {quoteStatus:record.status,offerVersion:version,scopeRevision});
+}

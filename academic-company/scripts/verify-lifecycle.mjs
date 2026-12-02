@@ -1389,6 +1389,11 @@ try{
   await call('/support/'+id+'/assign',withAuth(rootCookie,{assigneeId:reviewerId,reason:'The named implicated employee must not investigate.',conflictChecked:true,implicatedActorId:reviewerId}),403);
   await call('/support/'+id+'/assign',withAuth(rootCookie,{assigneeId:reviewerId,reason:'Independent Governance manager not involved in the original interaction; conflict checked.',conflictChecked:true,implicatedActorId:staff.id}));
   assert.ok((await call('/support',{cookie:reviewerCookie})).data.tickets.some(t=>t.id===id));
+  const ownerProjection=(await call('/support/'+id,{cookie:studentCookie})).data.ticket;
+  assert.ok(!JSON.stringify(ownerProjection).includes('Independent Governance manager not involved in the original interaction; conflict checked.'));
+  assert.equal(ownerProjection.independentReview.excludedActorIds,undefined);
+  assert.ok((await call('/support/'+id,{cookie:reviewerCookie})).data.ticket.independentReview.assignmentReason.includes('conflict checked'));
+  await call('/support/'+id,{cookie:staffCookie},404);
   await call('/support/'+id+'/resolve',withAuth(studentCookie,{outcome:'Complainant cannot determine the investigation.'}),403);
   await call('/support/'+id+'/resolve',withAuth(reviewerCookie,{}),400);
   await call('/support/'+id+'/reply',withAuth(reviewerCookie,{message:'The original written exchange is under independent review.'}));
@@ -1403,6 +1408,106 @@ try{
   const employee=await call('/support',withAuth(staffCookie,{category:'specialist_conduct',subject:'Confidential employee concern',message:'Fictional employee reports a Specialist conduct concern for independent assessment.'}),201);
   assert.ok(employee.data.ticket.independentReview);await call('/support/'+employee.data.ticket.id+'/resolve',withAuth(staffCookie,{}),403);
   console.log('SCENARIO WITNESS U06 U07 U08 U17: confidential complaint route, independent allocation, conflict exclusion, prior evidence and outcome preserved across escalation/reopen; separate Specialist and employee reports');
+ });
+ await assertCheck('Independent QA dispute routes the exact completed release and excludes the original reviewer; suspected fraud preserves the actual written evidence',async()=>{
+  const job=await db.collection('academic_commissions').findOne({id:commissionId});
+  assert.equal(job.status,'completed');assert.ok(job.releasedFileId);
+  const artifact=await db.collection('academic_private_files').findOne({id:job.releasedFileId,commissionId:job.id});
+  const input={category:'quality_dispute',recordKind:'commission',recordReference:job.id,documentReference:artifact.id,subject:'Disputed academic delivery quality',message:'Please independently review the exact released academic feedback for this completed case.'};
+  await call('/support',withAuth(otherCookie,input),403);
+  await call('/support',withAuth(studentCookie,{...input,documentReference:academicFileId}),403);
+  const dispute=(await call('/support',withAuth(studentCookie,input),201)).data.ticket;
+  const path='/support/'+dispute.id;
+  assert.equal(dispute.supportContext.filedFileSha256,artifact.sha256);assert.ok(dispute.independentReview);
+  assert.equal((await call(path+'/diagnose',withAuth(studentCookie,{}))).data.diagnosis.code,'quality_dispute_routed');
+  await call(path+'/assign',withAuth(rootCookie,{assigneeId:vars.ROOT_EMAIL,reason:'The original reviewer must not decide the disputed release.',conflictChecked:true}),403);
+  const qaMail=emailFor('independent-qa-dispute-manager'),password='QualityAcademic2026!';
+  const invite=await call('/administration/invite',withAuth(rootCookie,{name:'Evaluation Independent Quality Dispute Reviewer',email:qaMail,department:'quality_assurance'}),201);
+  const qaId=invite.data.employee.id;
+  const qaCookie=(await call('/auth/invitation/accept',{method:'POST',body:{email:qaMail,token:token(await inbox(qaMail,'Your IPS Academic Services department invitation'),'invite'),password,confirmPassword:password}})).cookie;
+  await call(path+'/review-document',{cookie:qaCookie},403);
+  await call(path+'/assign',withAuth(rootCookie,{assigneeId:qaId,reason:'This independent QA manager had no involvement in the original reviewed artifact.',conflictChecked:true}));
+  const reviewer=(await call(path,{cookie:qaCookie})).data.ticket;assert.equal(reviewer.assignedTo,qaId);
+  await call('/academic/commissions/'+job.id,{cookie:qaCookie},403);
+  await call('/academic/files/'+artifact.id,{cookie:qaCookie},403);
+  await call(path+'/resolve',withAuth(qaCookie,{outcome:'Independent reviewer must inspect the exact released artifact first.'}),409);
+  const download=await fetch(url+'/api'+path+'/review-document',{headers:{Cookie:qaCookie}});
+  assert.equal(download.status,200);assert.equal(crypto.createHash('sha256').update(Buffer.from(await download.arrayBuffer())).digest('hex'),artifact.sha256);
+  await call(path+'/review-document',{cookie:otherCookie},403);
+  await call(path+'/resolve',withAuth(qaCookie,{outcome:'Reviewer must confirm the exact document instead of relying on a download authorization.'}),409);
+  await call(path+'/resolve',withAuth(qaCookie,{outcome:'The actual disputed academic feedback was examined independently; any further work requires the existing authorized review of the agreed scope.',reviewedFileId:artifact.id,reviewedFileSha256:'0'.repeat(64),artifactReviewed:true}),409);
+  await call(path+'/resolve',withAuth(qaCookie,{outcome:'The actual disputed academic feedback was examined independently; any further work requires the existing authorized review of the agreed scope.',reviewedFileId:artifact.id,reviewedFileSha256:artifact.sha256,artifactReviewed:true}));
+  await call(path+'/review-document',{cookie:qaCookie},403);
+  const unchanged=await db.collection('academic_commissions').findOne({id:job.id});
+  assert.equal(unchanged.status,job.status);assert.equal(unchanged.revisionCount,job.revisionCount);assert.equal(unchanged.releasedFileId,job.releasedFileId);assert.equal(unchanged.paymentStatus,job.paymentStatus);
+  console.log('SCENARIO WITNESS U11: exact historical release routed to unimplicated QA, original reviewer and unrelated users denied, narrow document read, reasoned outcome, commission unchanged');
+  const allegation='Fictional reporter requests preservation of a suspected misrepresentation in written correspondence.';
+  const fraudInput={category:'suspected_fraud',recordKind:'commission',recordReference:job.id,documentReference:artifact.id,subject:'Suspected conduct evidence',message:allegation};
+  await call('/support',withAuth(otherCookie,fraudInput),403);
+  await call('/support',withAuth(studentCookie,{...fraudInput,documentReference:academicFileId}),403);
+  const made=(await call('/support',withAuth(studentCookie,fraudInput),201)).data.ticket;
+  assert.ok(made.evidencePreserved?.sha256);assert.equal(made.fraudPreservation,undefined);
+  const support=db.collection('academic_support_cases'),original=await support.findOne({id:made.id});
+  assert.equal(original.fraudPreservation.finding,'not_determined');assert.equal(original.fraudPreservation.payload.originalReport.message,allegation);
+  assert.equal(original.fraudPreservation.payload.linkedRecord.filedRecord.status,job.status);
+  assert.equal(original.fraudPreservation.payload.linkedRecord.evidenceFile.sha256,artifact.sha256);
+  assert.equal(crypto.createHash('sha256').update(JSON.stringify(original.fraudPreservation.payload)).digest('hex'),original.fraudPreservation.sha256);
+  await call('/support/'+made.id+'/reply',withAuth(studentCookie,{message:'Fictional supplemental information for the investigator.'}));
+  const later=await support.findOne({id:made.id});assert.deepEqual(later.fraudPreservation,original.fraudPreservation);assert.equal(later.replies.length,2);
+  await call('/support/'+made.id,{cookie:staffCookie},404);
+  await call('/support/'+made.id+'/resolve',withAuth(studentCookie,{outcome:'Complainant cannot determine the allegation.'}),403);
+  console.log('SCENARIO WITNESS U12: original suspected-fraud report and captured transcript digest retained privately across later information; no allegation finding or unauthorized closure');
+ });
+ await assertCheck('Record-linked support checks real assignment access and the exact quotation lifecycle without granting new permissions or altering terms',async()=>{
+  const make=(cookie,category,kind,reference)=>call('/support',withAuth(cookie,{category,recordKind:kind,recordReference:reference,
+   subject:'Linked academic support '+category,message:'Please check the real academic record associated with this verified account.'}),201);
+  const job=(await db.collection('academic_commissions').findOne({id:commissionId}));
+  assert.ok(job?.specialistId);
+  const assignment=(await make(specialistCookie,'assignment_access','commission',job.id)).data.ticket;
+  const endpoint=t=>'/support/'+t.id+'/diagnose';
+  await call(endpoint(assignment),withAuth(otherCookie,{}),403);
+  await call(endpoint(assignment),withAuth(staffCookie,{}),403);
+  assert.equal((await call('/support/'+assignment.id,{cookie:specialistCookie})).data.ticket.id,assignment.id);
+  await call('/support/'+assignment.id,{cookie:otherCookie},404);
+  const oldSupportDate=new Date(Date.now()-365*86400000);
+  await db.collection('academic_support_cases').updateOne({id:assignment.id},{$set:{updatedAt:oldSupportDate}});
+  assert.equal((await call('/support/'+assignment.id,{cookie:specialistCookie})).data.ticket.id,assignment.id);
+  const confirmed=await call(endpoint(assignment),withAuth(specialistCookie,{}));
+  assert.equal(confirmed.data.diagnosis.code,'assignment_access_confirmed');assert.equal(confirmed.data.accessChanged,false);
+  await call('/academic/commissions/'+job.id,{cookie:specialistCookie});
+  await call('/support/'+assignment.id+'/claim',withAuth(staffCookie,{}));
+  assert.equal((await call(endpoint(assignment),withAuth(staffCookie,{}))).data.diagnosis.code,'assignment_access_confirmed');
+  // Simulate a real ownership withdrawal on a disposable case; do not grant the
+  // former Specialist access merely because a historical support ticket exists.
+  const projects=db.collection('academic_commissions');
+  const currentSpecialist=job.specialistId;
+  try{
+   await projects.updateOne({id:job.id},{$set:{specialistId:''},$push:{assignmentHistory:{specialistId:currentSpecialist,decision:'accepted',version:99999,at:new Date()}}});
+   assert.equal((await call(endpoint(assignment),withAuth(specialistCookie,{}))).data.diagnosis.code,'assignment_no_longer_current');
+   await call('/academic/commissions/'+job.id,{cookie:specialistCookie},403);
+  }finally{await projects.updateOne({id:job.id},{$set:{specialistId:currentSpecialist},$pull:{assignmentHistory:{version:99999}}})}
+  await call('/academic/commissions/'+job.id,{cookie:specialistCookie});
+  console.log('SCENARIO WITNESS U02: accepted Specialist record and actual access verified; revoked assignment remains denied despite historical support; authorized restoration fixture readback');
+  const quote=(await call('/academic/quotes',withAuth(studentCookie,brief('academic-editing')),201)).data.quote;
+  const qrows=db.collection('academic_quotations');
+  await call('/support',withAuth(otherCookie,{category:'quotation_delay',recordKind:'quote',recordReference:quote.id,subject:'Unauthorized academic enquiry support',message:'An unrelated account must not establish a reference to this enquiry.'}),403);
+  await call('/support',withAuth(studentCookie,{category:'quotation_delay',recordKind:'constructor',recordReference:quote.id,subject:'Malformed academic enquiry support',message:'Prototype-shaped input must not crash or grant access.'}),403);
+  await qrows.updateOne({id:quote.id},{$set:{scopeReviewRequestedAt:new Date(Date.now()-11*60000)}});
+  const delay=(await make(studentCookie,'quotation_delay','quote',quote.id)).data.ticket;
+  assert.equal((await call(endpoint(delay),withAuth(studentCookie,{}))).data.diagnosis.code,'quotation_review_overdue');
+  assert.equal((await qrows.findOne({id:quote.id})).status,'received');
+  await call('/academic/quotes/'+quote.id+'/scope',withAuth(rootCookie,{decision:'approved',note:'Reviewed permitted academic editing of independently authored student content.'}));
+  assert.equal((await call(endpoint(delay),withAuth(studentCookie,{}))).data.diagnosis.code,'quotation_progressed');
+  await call('/academic/quotes/'+quote.id+'/offer',withAuth(rootCookie,{priceMinor:42000,deliverables:'Permitted academic editing and reference-format guidance.',terms:'The Student remains the author and may review the written scope and price.'}));
+  const dispute=(await make(studentCookie,'quotation_dispute','quote',quote.id)).data.ticket;
+  assert.equal(dispute.supportContext.filedOfferVersion,1);
+  assert.equal((await call(endpoint(dispute),withAuth(studentCookie,{}))).data.diagnosis.code,'quotation_version_confirmed');
+  await call('/academic/quotes/'+quote.id+'/revise-offer',withAuth(rootCookie,{offerVersion:1,priceMinor:43000,deliverables:'Revised academic editing and reference-format guidance.',terms:'Permitted editing of independent academic work with written scope and price.',reason:'The original academic quotation requires a documented correction.'}));
+  const latest=await call(endpoint(dispute),withAuth(studentCookie,{}));
+  assert.equal(latest.data.diagnosis.code,'quotation_version_changed');assert.equal(latest.data.diagnosis.offerVersion,2);
+  assert.equal(latest.data.ticket.supportContext.filedOfferVersion,1);assert.equal(latest.data.contractChanged,false);
+  assert.equal((await qrows.findOne({id:quote.id})).priceMinor,43000);
+  console.log('SCENARIO WITNESS U05 U10: slow quotation diagnosed against actual intake age; original disputed offer version retained through authorized revised quotation without unauthorized changes');
  });
  await assertCheck('Routine support handoffs need no narrative and do not silently reassign the same owner',async()=>{
   const created=await call('/support',withAuth(studentCookie,{
@@ -1963,6 +2068,10 @@ try{
   const record=await db.collection('academic_private_files').findOne({id:response.submissionId});
   assert.ok(record.blobId,'GridFS document reference not persisted');
   assert.equal(record.fileData,undefined,'Large academic bytes must not be embedded in BSON');
+  const downloadSupport=(await call('/support',withAuth(studentCookie,{category:'document_download',recordKind:'commission',recordReference:secondCommissionId,documentReference:record.id,subject:'Private academic document download problem',message:'Please verify whether the exact private academic document may be downloaded from this account.'}),201)).data.ticket;
+  const diagnose='/support/'+downloadSupport.id+'/diagnose';
+  assert.equal((await call(diagnose,withAuth(studentCookie,{}))).data.diagnosis.code,'document_access_unavailable');
+  await call(diagnose,withAuth(otherCookie,{}),403);
   const denied=await fetch(url+'/api/academic/files/'+record.id,{headers:{Cookie:studentCookie}});
   assert.equal(denied.status,403,'Student cannot read a pending QA document');
   const rootDoc=await fetch(url+'/api/academic/files/'+record.id,{headers:{Cookie:rootCookie}});
@@ -1981,6 +2090,22 @@ try{
   assert.equal(outsider.status,403);
   const chunks=await db.collection('academic_document_blobs.chunks').countDocuments({files_id:record.blobId});
   assert.ok(chunks>2,'Multi-megabyte academic document did not use multiple GridFS chunks');
+  const ready=await call(diagnose,withAuth(studentCookie,{}));
+  assert.equal(ready.data.diagnosis.code,'document_download_ready');assert.equal(ready.data.accessChanged,false);
+  assert.ok(!JSON.stringify(ready.data).includes('blobId')&&!JSON.stringify(ready.data).includes('fileData'));
+  const privateFiles=db.collection('academic_private_files');
+  try{
+   await privateFiles.updateOne({id:record.id},{$set:{sha256:'0'.repeat(64)}});
+   assert.equal((await call(diagnose,withAuth(studentCookie,{}))).data.diagnosis.code,'document_integrity_mismatch');
+   await privateFiles.updateOne({id:record.id},{$set:{sha256:record.sha256,blobId:new mongoose.Types.ObjectId()}});
+   assert.equal((await call(diagnose,withAuth(studentCookie,{}))).data.diagnosis.code,'document_storage_unavailable');
+  }finally{await privateFiles.updateOne({id:record.id},{$set:{sha256:record.sha256,blobId:record.blobId}})}
+  assert.equal((await call(diagnose,withAuth(studentCookie,{}))).data.diagnosis.code,'document_download_ready');
+  const restored=await fetch(url+'/api/academic/files/'+record.id,{headers:{Cookie:studentCookie}});
+  assert.equal(restored.status,200);assert.equal(crypto.createHash('sha256').update(Buffer.from(await restored.arrayBuffer())).digest('hex'),checksum);
+  const history=await db.collection('academic_support_cases').findOne({id:downloadSupport.id});
+  assert.deepEqual(history.diagnosisHistory.map(x=>x.code),['document_access_unavailable','document_download_ready','document_integrity_mismatch','document_storage_unavailable','document_download_ready']);
+  console.log('SCENARIO WITNESS U03: exact authorized GridFS download checked before and after QA, corruption and missing storage fail honestly, original bytes verified after restoration; unrelated account denied');
  });
  await assertCheck('Nyoro Root receives one-use recovery email, revokes old sessions and remains non-deletable',async()=>{
   const rootMail=vars.ROOT_EMAIL,firstSession=rootCookie;
