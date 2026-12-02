@@ -1,5 +1,5 @@
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
-import {hasRequiredExpertise} from './catalogue.mjs';
+import {hasRequiredExpertise,requiredServiceIds} from './catalogue.mjs';
 // A pending offer is not an accepted obligation. Pausing allocations or
 // losing eligibility may withdraw ONLY the still-unaccepted version.
 export const activeAssignmentFilter=id=>({specialistId:id,status:{$nin:['completed','cancelled','closed']}});
@@ -13,7 +13,61 @@ export const allocationEligibleForService=(account,serviceId)=>allocationEligibl
 export const allocationEligibleForJob=(account,job)=>allocationEligible(account)&&
  account.specialistAgreementVersion===SPECIALIST_AGREEMENT_VERSION&&hasRequiredExpertise(account,job);
 
-// $filter scoped account alias: $$s, not $s. Pending offers reserve no capacity.
+// Shared authoritative availability query. Filter occupied capacity before
+// applying the directory limit. Feasibility counts the entire eligible set.
+export const availableSpecialistStages=services=>[
+   {$match:{role:'specialist',verified:true,approved:true,status:'active',
+    availabilityStatus:{$in:['available','limited']},
+    specialistAgreementVersion:SPECIALIST_AGREEMENT_VERSION,
+    maxConcurrentCases:{$type:'number',$gt:0,$lte:Number.MAX_SAFE_INTEGER},
+    ...(services.length?{expertise:{$all:services}}:{})}},
+   {$match:{$expr:{$eq:['$maxConcurrentCases',{$trunc:'$maxConcurrentCases'}]}}},
+   {$set:{reservedCount:{$ifNull:['$activeAssignments',0]}}},
+   {$match:{reservedCount:{$type:'number',$gte:0}}},
+   {$lookup:{from:'academic_commissions',localField:'id',foreignField:'specialistId',
+    pipeline:[{$match:{status:{$nin:['completed','cancelled','closed']}}},{$count:'count'}],
+    as:'activeCases'}},
+   {$set:{occupied:{$max:['$reservedCount',{$ifNull:[{$arrayElemAt:['$activeCases.count',0]},0]}]}}},
+   {$match:{$expr:{$gt:['$maxConcurrentCases','$occupied']}}},
+];
+export async function availableSpecialists(db,services){
+ return db.accounts.aggregate([...availableSpecialistStages(services),
+   {$sort:{name:1,id:1}},{$limit:100},
+   {$project:{_id:0,id:1,name:1,expertise:{$ifNull:['$expertise',[]]},availabilityStatus:1,
+    maxConcurrentCases:1,activeAssignments:'$occupied',
+    availableSlots:{$subtract:['$maxConcurrentCases','$occupied']},
+    turnaroundDays:{$ifNull:['$turnaroundDays',0]}}}
+ ]);
+
+}
+export async function scopeFeasibility(ctx,record,deadline,at=ctx.now()){
+ const services=requiredServiceIds(record);
+ if(!services)return null;
+ const today=at.toISOString().slice(0,10);
+ const date=deadline||'';
+ const due=date?new Date(date+'T00:00:00.000Z'):null;
+ if(date&&(typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||
+  !Number.isFinite(due.getTime())||due.toISOString().slice(0,10)!==date))return null;
+ const days=due?Math.round((due.getTime()-Date.parse(today+'T00:00:00.000Z'))/86400000):null;
+ const validDays={$and:[{$isNumber:'$turnaroundDays'},{$gte:['$turnaroundDays',1]},
+  {$lte:['$turnaroundDays',60]}]};
+ const rows=await ctx.db.accounts.aggregate([...availableSpecialistStages(services),
+  {$group:{_id:null,availableCount:{$sum:1},
+   declaredTurnaroundCount:{$sum:{$cond:[validDays,1,0]}},
+   normalTurnaroundFits:{$sum:{$cond:[{$and:[validDays,
+    {$lte:['$turnaroundDays',days??0]}]},1,0]}},
+   earliestNormalDays:{$min:{$cond:[validDays,'$turnaroundDays',61]}}}}
+ ]).toArray();
+ const row=rows[0]||{};
+ return {serviceIds:services,deadline:date,calendarDaysRemaining:days,
+  availableCount:row.availableCount||0,
+  normalTurnaroundFits:date?(row.normalTurnaroundFits||0):null,
+  unknownTurnaroundCount:(row.availableCount||0)-(row.declaredTurnaroundCount||0),
+  earliestNormalDays:row.earliestNormalDays&&row.earliestNormalDays<=60?row.earliestNormalDays:null,
+  checkedAt:at};
+}
+
+// $filter scoped account alias: $s, not $s. Pending offers reserve no capacity.
 export const ineligiblePendingOffersPipeline=(limit=100)=>[
  {$match:{status:'awaiting_specialist_acceptance'}},
  {$lookup:{from:'academic_accounts',localField:'assignmentOffer.specialistId',foreignField:'id',as:'candidate'}},

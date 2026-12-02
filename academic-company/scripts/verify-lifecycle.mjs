@@ -2138,6 +2138,24 @@ try{
    .data.specialists.some(x=>x.id===specialist.id));
   await call('/operations/available-specialists?commissionId='+combinedId,{cookie:studentCookie},403);
   assert.equal((await db.collection('academic_commissions').findOne({id:combinedId})).status,'ready_for_assignment');
+  const escalation='/operations/'+combinedId+'/allocation-escalate';
+  const recovery={reason:'No available professional covers the complete fictional scope. Root review of alternative coverage is required.'};
+  await call(escalation,withAuth(studentCookie,recovery),403);
+  await call(escalation,withAuth(managerCookie,recovery),403);
+  const first=(await call(escalation,withAuth(rootCookie,recovery))).data;
+  assert.equal(first.alreadyEscalated,false);
+  assert.equal((await call(escalation,withAuth(rootCookie,recovery))).data.alreadyEscalated,true);
+  const exception=await db.collection('academic_notifications').findOne({accountId:vars.ROOT_EMAIL,kind:'allocation_unavailable',ref:combinedId});
+  assert.ok(exception?.allocationReview);
+  assert.equal(exception.allocationReview.feasibility.availableCount,0);
+  assert.equal(await db.collection('academic_audit_events').countDocuments({ref:combinedId,action:'academic_allocation_escalated'}),1);
+  assert.equal(await db.collection('academic_notification_deliveries').countDocuments({notificationId:exception.id}),1);
+  assert.equal((await db.collection('academic_commissions').findOne({id:combinedId})).status,'ready_for_assignment');
+  const queues=(await call('/administration/queues',{cookie:rootCookie})).data.queues;
+  assert.ok(queues.some(q=>q.department==='governance'&&q.items.some(x=>x.id===exception.id)));
+  console.log('SCENARIO WITNESS A03: no fully qualified capacity creates one durable Root exception and no assignment or payment');
+  await db.collection('academic_notification_deliveries').deleteMany({notificationId:exception.id});
+  await db.collection('academic_notifications').deleteOne({id:exception.id});
   await db.collection('academic_commissions').updateOne({id:combinedId},{$set:{serviceIds:['academic-editing','thesis-dissertation']}});
   assert.ok((await call('/operations/available-specialists?commissionId='+combinedId,{cookie:rootCookie}))
    .data.specialists.some(x=>x.id===specialist.id));
@@ -2825,11 +2843,34 @@ try{
    await call('/academic/quotes',withAuth(studentCookie,{...payload,additionalServiceIds:['translation']}),409);
    await call('/academic/quotes',withAuth(studentCookie,{...payload,additionalServiceIds:['unsupported-service']}),400);
    const endpoint='/academic/quotes/'+q.id;
-   await call(endpoint+'/scope',withAuth(rootCookie,{decision:'approved',note:'Reviewed both author-owned editorial support and thesis-structure guidance.'}));
+   const today=new Date().toISOString().slice(0,10);
+   const capacityId='SPC-FEASIBILITY-'+random();
+   await db.collection('academic_accounts').insertOne({id:capacityId,email:emailFor('capacity-review'),name:'Fictional combined capacity witness',
+    role:'specialist',status:'active',verified:true,approved:true,
+    specialistAgreementVersion:SPECIALIST_AGREEMENT.version,expertise:q.serviceIds,
+    availabilityStatus:'available',maxConcurrentCases:1,activeAssignments:0,turnaroundDays:7});
+   try{
+    // Fault-inject urgent deadline only, keeping the real authenticated review and directory.
+    await db.collection('academic_quotations').updateOne({id:q.id},{$set:{deadline:today}});
+    await call(endpoint+'/feasibility',{cookie:studentCookie},403);
+    const urgent=(await call(endpoint+'/feasibility',{cookie:managerCookie})).data.feasibility;
+    assert.ok(urgent.availableCount>=1);
+    assert.equal(urgent.normalTurnaroundFits,0);
+    assert.equal(urgent.calendarDaysRemaining,0);
+    assert.equal(urgent.deadline,today);
+    assert.ok(!JSON.stringify(urgent).includes(capacityId),'Client Relations capacity summary must not disclose Specialist identities');
+    await call(endpoint+'/scope',withAuth(rootCookie,{decision:'approved',note:'Reviewed both permitted services. Today is outside normal turnaround; negotiate the new written date before client consent.'}));
+    const checked=await db.collection('academic_quotations').findOne({id:q.id});
+    assert.equal(checked.scopeFeasibility.normalTurnaroundFits,0);
+    assert.ok(!('scopeFeasibility' in (await call('/academic/quotes',{cookie:studentCookie})).data.quotes.find(x=>x.id===q.id)));
+    console.log('SCENARIO WITNESS Q07: urgent same-day request checked against actual declared capacity; no automatic deadline promise');
+   }finally{await db.collection('academic_accounts').deleteOne({id:capacityId})}
    const offer=(await call(endpoint+'/offer',withAuth(rootCookie,{priceMinor:25000,
     deliverables:'Editorial annotations plus independent thesis-structure coaching notes.',
-    terms:'Both selected services are permitted, with one review round and original student authorship.'}))).data.quote;
+    deliveryDeadline:payload.deadline,
+    terms:'Both selected services are permitted, with one review round and original student authorship. The written delivery date replaces the requested same-day date.'}))).data.quote;
    assert.deepEqual(offer.serviceIds,q.serviceIds);
+   assert.equal((await db.collection('academic_quotations').findOne({id:q.id})).offerFeasibility.deadline,payload.deadline);
    const accepted=(await call(endpoint+'/decision',withAuth(studentCookie,{decision:'accept',offerVersion:1}))).data.commission;
    assert.deepEqual(accepted.serviceIds,q.serviceIds);assert.equal(accepted.status,'awaiting_payment_integration');
    assert.equal(accepted.paymentStatus,'not_collected');

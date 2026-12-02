@@ -6,6 +6,7 @@ import express from 'express';
 import {publicDocument,normalizeFilename,validEmail,email} from './security.mjs';
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {SERVICE_MAP,requiredServiceIds} from './catalogue.mjs';
+import {availableSpecialists,scopeFeasibility} from './specialist-continuity.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
 import {studentDocumentVisible,exactField,updatedMilestones} from './case-lifecycle.mjs';
 import {syncSpecialistCapacity,acceptedAgreement,ensureAcceptedFee} from './assignment-recovery.mjs';
@@ -14,6 +15,7 @@ import {deliveryRetryFilter,mayRetryDelivery,deliveryExceptionStates} from './co
 import {canInspectDelivery,canRetryDelivery,currentDeliveryAuthority} from './communication-consent.mjs';
 import {holdAuthority,holdTransition} from './commission-hold.mjs';
 import {persistNewDocument,uncertainDocumentIncident} from './document-persistence.mjs';
+import {ensureDeliveryProjection,escalationJob} from './communication-recovery.mjs';
 
 export function registerOperationsRoutes(ctx){
  const {app,db,documentBucket,inspectAcademicUpload,config,rootEmail,notify,notifyQuotation,audit,authorize,throttle,wrap,now,uid}=ctx;
@@ -141,9 +143,9 @@ export function registerOperationsRoutes(ctx){
   if(req.actor.role!=='root'&&req.actor.department!=='academic_delivery')
    return res.status(403).json({error:'Academic Delivery authority is required.'});
   const service=String(req.query.service||'');
-  let services=service?[service]:[];
+  let services=service?[service]:[],job=null;
   if(req.query.commissionId){
-   const job=await db.projects.findOne({id:String(req.query.commissionId)});
+   job=await db.projects.findOne({id:String(req.query.commissionId)});
    if(!job||!caseAccess(req.actor,job))return deny(res);
    services=requiredServiceIds(job);
    if(!services)return res.status(409).json({error:'The commission service scope requires review.'});
@@ -152,27 +154,45 @@ export function registerOperationsRoutes(ctx){
   // already-full Specialists must not conceal later eligible candidates.
   // The actual active-case count and the reservation-aware account counter
   // are both respected; the atomic offer acceptance remains authoritative.
-  const specialists=await db.accounts.aggregate([
-   {$match:{role:'specialist',verified:true,approved:true,status:'active',
-    availabilityStatus:{$in:['available','limited']},
-    specialistAgreementVersion:SPECIALIST_AGREEMENT_VERSION,
-    maxConcurrentCases:{$type:'number',$gt:0,$lte:Number.MAX_SAFE_INTEGER},
-    ...(services.length?{expertise:{$all:services}}:{})}},
-   {$match:{$expr:{$eq:['$maxConcurrentCases',{$trunc:'$maxConcurrentCases'}]}}},
-   {$set:{reservedCount:{$ifNull:['$activeAssignments',0]}}},
-   {$match:{reservedCount:{$type:'number',$gte:0}}},
-   {$lookup:{from:'academic_commissions',localField:'id',foreignField:'specialistId',
-    pipeline:[{$match:{status:{$nin:['completed','cancelled','closed']}}},{$count:'count'}],
-    as:'activeCases'}},
-   {$set:{occupied:{$max:['$reservedCount',{$ifNull:[{$arrayElemAt:['$activeCases.count',0]},0]}]}}},
-   {$match:{$expr:{$gt:['$maxConcurrentCases','$occupied']}}},
-   {$sort:{name:1,id:1}},{$limit:100},
-   {$project:{_id:0,id:1,name:1,expertise:{$ifNull:['$expertise',[]]},availabilityStatus:1,
-    maxConcurrentCases:1,activeAssignments:'$occupied',
-    availableSlots:{$subtract:['$maxConcurrentCases','$occupied']},
-    turnaroundDays:{$ifNull:['$turnaroundDays',0]}}}
-  ]).toArray();
-  res.json({specialists});
+  const specialists=await availableSpecialists(db,services);
+  const feasibility=job?await scopeFeasibility(ctx,job,job.deadline||''):null;
+  res.json({specialists,...(job?{feasibility}:{})});
+ }));
+ // A deliberate allocation exception is a durable Root responsibility,
+ // not consent to an unqualified assignment or an automatic change of terms.
+ app.post('/api/operations/:id/allocation-escalate',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root','manager']))return;
+  const actor=req.actor;
+  if(actor.role!=='root'&&actor.department!=='academic_delivery')return deny(res);
+  const reason=String(req.body?.reason||'').trim();
+  if(reason.length<15||reason.length>1200)return res.status(400).json({error:'Document the capacity or deadline issue and proposed recovery.'});
+  const filter={id:req.params.id,status:'ready_for_assignment',
+   paymentStatus:{$exists:true,$nin:['not_collected',null]},...caseFilter(actor)};
+  const job=await db.projects.findOne(filter);
+  if(!job)return res.status(409).json({error:'An accountable commissioned job awaiting allocation is required.'});
+  const feasibility=await scopeFeasibility(ctx,job,job.deadline||'');
+  if(!feasibility)return res.status(409).json({error:'The approved service scope needs governance review.'});
+  if(feasibility.availableCount>0&&(!feasibility.deadline||feasibility.normalTurnaroundFits>0))
+   return res.status(409).json({error:'Qualified capacity currently exists. Review the available candidates before escalating this capacity exception.'});
+  if(!await db.projects.findOne({...filter,assignmentVersion:exactField(job,'assignmentVersion')}))
+   return res.status(409).json({error:'The allocation changed. Refresh the case before escalating.'});
+  const kind='allocation_unavailable',ref=job.id,at=now();
+  const notice={id:uid('NT'),accountId:rootEmail,kind,ref,
+   message:'Academic allocation requires Root review for '+ref+'. '+reason,
+   read:false,createdAt:at,deliveryProjectionPending:true,
+   allocationReview:{by:actor.id,reason,feasibility}};
+  let created=false;
+  try{const result=await db.notifications.updateOne({accountId:rootEmail,kind,ref},
+   {$setOnInsert:notice},{upsert:true});created=result.upsertedCount===1}
+  catch(err){if(err?.code!==11000)throw err}
+  const saved=await db.notifications.findOne({accountId:rootEmail,kind,ref});
+  if(!saved)throw Error('Durable allocation escalation missing');
+  if(created)await audit(actor,'academic_allocation_escalated',ref,{reason,feasibility});
+  if(saved.deliveryProjectionPending){
+   await ensureDeliveryProjection(db,escalationJob(ctx,saved));
+   await db.notifications.updateOne({id:saved.id},{$set:{deliveryProjectionPending:false}});
+  }
+  res.json({success:true,alreadyEscalated:!created,reference:ref,status:'ready_for_assignment'});
  }));
  // Explicit department claim precedes private case access. Root remains an
  // override supervisor; staff never get blanket read access by department title.

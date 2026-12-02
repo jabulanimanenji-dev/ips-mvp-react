@@ -1152,6 +1152,19 @@ async function quoteDetail(q,a){
    'Upload document'));
  const authorizedQuoteManager=!state.rootLens&&
   (a.role==='root'||a.role==='manager'&&a.department==='client_relations');
+ let capacityPanel='';
+ if(authorizedQuoteManager&&['received','scoped','offered','expired'].includes(q.status)){
+  const {feasibility:f}=await api('/academic/quotes/'+encodeURIComponent(q.id)+'/feasibility',{operator:true});
+  capacityPanel=panel('Academic feasibility review','Current declared capacity is advisory. Verify discipline, specific software competence, scope and timing before issuing written terms.',
+   '<div data-feasibility-summary><p><strong>Eligible with open capacity:</strong> '+e(f.availableCount)+'</p>'+
+   (f.deadline?'<p><strong>Requested or agreed date:</strong> '+e(f.deadline)+
+    ' · '+e(f.calendarDaysRemaining)+' calendar day(s) remaining</p>'+
+    '<p><strong>Normal turnaround fits:</strong> '+e(f.normalTurnaroundFits)+'</p>':'<p>No fixed date requested.</p>')+
+   (f.earliestNormalDays!==null?'<p>Earliest declared normal turnaround: '+e(f.earliestNormalDays)+' day(s).</p>':'')+
+   (!f.availableCount||f.deadline&&f.normalTurnaroundFits===0?
+    '<p class="next-action">Confirm a viable alternative or negotiate scope and timing. Do not promise unavailable capacity.</p>':'')+
+   '<p class="subtle">Estimates are not reserved slots or Specialist consent. The review note and written terms must reflect actual feasibility.</p></div>');
+ }
  const briefVersion='<input type="hidden" name="scopeRevision" value="'+e(q.scopeRevision??0)+'">';
  const today=new Date().toISOString().slice(0,10);
  const quoteDateField=(label,name,value)=>'<label class="field">'+e(label)+
@@ -1237,7 +1250,7 @@ async function quoteDetail(q,a){
    (q.terms?'<p><strong>Terms:</strong> '+e(q.terms)+'</p>':'')+
    decisionActions+'<div class="case-actions">'+b('← Back to quotations','close-case')+'</div></div>';
  return '<section class="mt"><div class="section-head"><h2>Enquiry & written conversation</h2></div>'+
- '<div class="case-layout"><div>'+summary+clarificationActions+adminActions+
+ '<div class="case-layout"><div>'+summary+capacityPanel+clarificationActions+adminActions+
  (q.status==='received'&&authorizedQuoteManager?
   '<p class="subtle next-step-hint">Review the scope above. IPS will assign you responsibility automatically.</p>':'')+
  docsPanel+revisionActions+ownershipPanel+
@@ -1287,13 +1300,19 @@ async function commissionDetail(p,a){
    '<div class="case-actions">'+b('Advance fictional tour only','tour-fictional-commission',p.id,'primary')+'</div>');
  if(canAllocate&&p.status==='ready_for_assignment'){
   const avail=await api('/operations/available-specialists?commissionId='+encodeURIComponent(p.id));
+  const f=avail.feasibility;
   actions+=panel('Assign an academic Specialist','',
    avail.specialists.length?form('assignment-offer',
     '<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
     options('Approved Specialist','specialistId',avail.specialists.map(s=>[s.id,s.name+' · '+s.availableSlots+' open slot(s) · '+s.turnaroundDays+'d turnaround']))+
     field('Proposed Specialist fee (PLN)','feePLN','number','e.g. 150')+
     textarea('Assignment scope and commercial terms','terms','Define permitted work, deadline, revision terms and fee'),
-    'Send assignment offer'):empty('No approved Specialist currently covers the entire scope with available capacity. Escalate to Root for a feasible written recovery plan or direct responsibility.'))}
+    'Send assignment offer'):empty('No approved Specialist currently covers the entire scope with available capacity.'));
+  if(f&&(!f.availableCount||f.deadline&&f.normalTurnaroundFits===0))
+   actions+=panel('Allocation exception','Current capacity or normal turnaround does not fit the scope. Escalate a documented recovery plan; no accepted terms change automatically.',
+    form('allocation-escalate','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
+     textarea('Capacity concern and proposed recovery','reason','Record the problem, alternative coverage or written deadline discussion'),'Escalate allocation to Root'));
+ }
  if(canAllocate&&p.status==='awaiting_specialist_acceptance')
   actions+=panel('Pending Specialist offer','Withdrawal leaves the commission available for a new allocation and does not change accepted fees.',
    p.assignmentOffer&&Number.isSafeInteger(p.assignmentOffer.version)?
@@ -1859,6 +1878,10 @@ async function submit(name,formNode){
  if(name==='offer'){data.priceMinor=Math.round(Number(data.pricePLN)*100);delete data.pricePLN;
   data.scopeRevision=Number(data.scopeRevision);data.revisionAllowance=Number(data.revisionAllowance);
   await api('/academic/quotes/'+encodeURIComponent(id)+'/offer',{method:'POST',operator:state.account?.role==='root',body:data});return 'Reviewed academic quotation issued in writing.'}
+ if(name==='allocation-escalate'){
+  const result=await api('/operations/'+encodeURIComponent(data.commissionId)+'/allocation-escalate',{method:'POST',body:{reason:data.reason}});
+  return result.alreadyEscalated?'The allocation exception is already recorded for Root review.':'The allocation exception has been recorded for Root review without changing the commission.';
+ }
  if(name==='assignment-offer'){
   await api('/academic/commissions/'+encodeURIComponent(data.commissionId)+'/assignment-offer',
    {method:'POST',body:{specialistId:data.specialistId,

@@ -1053,6 +1053,8 @@ try{
    'Secondary case management must remain available when eligible employees exist');
   assert.equal(await delegate.getAttribute('open'),null,'Routine handoff must stay collapsed');
   assert.equal(await rootPage.locator('form[data-form=scope]').count(),1);
+  await rootPage.getByRole('heading',{name:'Academic feasibility review'}).waitFor();
+  assert.match(await rootPage.locator('[data-feasibility-summary]').innerText(),/Eligible with open capacity:/);
   await rootPage.locator('form[data-form=scope] textarea[name=note]')
    .fill('Permitted editorial guidance on a verified student-owned manuscript.');
   await rootPage.locator('form[data-form=scope]').getByRole('button',{name:'Record review'}).click();

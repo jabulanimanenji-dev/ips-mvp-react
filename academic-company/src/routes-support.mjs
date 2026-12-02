@@ -49,7 +49,7 @@ const governanceAlertKinds=['communication_failure','communication_projection_er
  'workforce_coverage_recovered','workforce_reporting_gap','workforce_recovery_error',
  'capacity_recovery_error','assignment_fee_projection_error','commission_projection_error',
  'withdrawal_projection_error','document_persistence_uncertain','academic_hold_aging',
- 'academic_work_aging','academic_clarification_aging','academic_delivery_aging','academic_deadline_missed'];
+ 'academic_work_aging','academic_clarification_aging','academic_delivery_aging','academic_deadline_missed','allocation_unavailable'];
 export function registerSupportRoutes(ctx){
  const {app,db,rootEmail,notify,audit,authorize,department,wrap,now,uid}=ctx;
  const canSee=(a,t)=>a&&(a.role==='root'||a.id===t.ownerId||

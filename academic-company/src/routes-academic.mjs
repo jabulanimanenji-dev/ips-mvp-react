@@ -10,6 +10,7 @@ import {caseStaffScope,caseFilter} from './case-access.mjs';
 import {persistNewDocument,uncertainDocumentIncident} from './document-persistence.mjs';
 import {qualityTransition,clientDecisionTransition,studentDocumentVisible,exactField,reviewedArtifactMatches,updatedMilestones} from './case-lifecycle.mjs';
 import {reserveSpecialistCapacity,releaseReservation,reservationFilter,syncSpecialistCapacity} from './assignment-recovery.mjs';
+import {scopeFeasibility} from './specialist-continuity.mjs';
 
 export function registerAcademicRoutes(ctx){
  const {app,db,documentBucket,inspectAcademicUpload,config,env,security,throttle,rootEmail,notify,notifyQuotation,audit,authorize,department,wrap,now,uid}=ctx;
@@ -20,6 +21,7 @@ export function registerAcademicRoutes(ctx){
   delete x.intakeRetryKey;delete x.intakeRetryPayload;delete x.intakeEmailAccepted;
   delete x.intakeEmailLease;delete x.intakeEmailLeaseUntil;
   delete x.guestVerificationDelivery;delete x.guestVerificationResentAt;
+  delete x.scopeFeasibility;delete x.offerFeasibility;
   if(['offered','expired'].includes(x.status))x.offerVersion=reviewedVersion(q);
   x.scopeRevision=q.scopeRevision??0;
   return x;
@@ -447,6 +449,17 @@ export function registerAcademicRoutes(ctx){
   const rows=await db.quotes.find(filter).sort({createdAt:-1}).limit(100).toArray();
   res.json({quotes:rows.map(quoteView)});
  }));
+ // Client Relations sees aggregate qualified capacity, not private Specialist
+ // identities, academic cases or unrelated professional records.
+ app.get('/api/academic/quotes/:id/feasibility',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root','manager']))return;
+  if(req.actor.role!=='root'&&req.actor.department!=='client_relations')return denial(res);
+  const q=await db.quotes.findOne({id:req.params.id,status:{$in:['received','scoped','offered','expired']}});
+  if(!q)return res.status(404).json({error:'An eligible verified academic enquiry is required.'});
+  const feasibility=await scopeFeasibility(ctx,q,q.deliveryDeadline??q.deadline??'');
+  if(!feasibility)return res.status(409).json({error:'The academic scope or date requires review.'});
+  res.json({feasibility,scopeRevision:q.scopeRevision??0,offerVersion:q.offerVersion||0});
+ }));
  app.post('/api/academic/quotes/:id/scope',wrap(async(req,res)=>{
   if(!department(req,res,['client_relations']))return;
   if(req.actor.role==='staff')return res.status(403).json({error:'A manager must approve academic scope.'});
@@ -457,6 +470,8 @@ export function registerAcademicRoutes(ctx){
   if(version===null)return res.status(400).json({error:'Review the exact academic brief version.'});
   const current=await db.quotes.findOne({id:req.params.id,status:'received'});
   if(!sameScope(current,version))return res.status(409).json({error:'The academic brief changed or is no longer waiting for review. Reload before reviewing.'});
+  const feasibility=await scopeFeasibility(ctx,current,current.deadline||'');
+  if(!feasibility)return res.status(409).json({error:'The academic scope or date requires review.'});
   const scopeFence={scopeRevision:exactField(current,'scopeRevision')};
   // No human-reviewed scope or binding offer may remain an ownerless company task.
   const claimed=await db.quotes.findOneAndUpdate({id:req.params.id,status:'received',...scopeFence,
@@ -468,7 +483,7 @@ export function registerAcademicRoutes(ctx){
   const q=await db.quotes.findOneAndUpdate({id:req.params.id,status:'received',
    ...scopeFence,assignedTo:{$nin:['',null]}},
    {$set:{status:decision==='approved'?'scoped':decision,scopeDecision:decision,
-     scopeNote:note,reviewedBy:req.actor.id,scopeReviewedAt:now(),updatedAt:now()}},{returnDocument:'after'});
+     scopeNote:note,scopeFeasibility:feasibility,reviewedBy:req.actor.id,scopeReviewedAt:now(),updatedAt:now()}},{returnDocument:'after'});
   if(!q)return res.status(409).json({error:'This academic enquiry is not waiting for initial review.'});
   await audit(req.actor,'academic_scope_'+decision,q.id);
   await notifyQuotation(q,'IPS reviewed the academic scope of '+q.id,'quotation_scope');
@@ -484,6 +499,8 @@ export function registerAcademicRoutes(ctx){
   if(!sameScope(current,version))return res.status(409).json({error:'Academic scope approval of the current brief is required before a final quotation.'});
   const offer=reviewedOffer(req.body,current);
   if(offer.error)return res.status(400).json({error:offer.error});
+  const feasibility=await scopeFeasibility(ctx,current,offer.deliveryDeadline);
+  if(!feasibility)return res.status(409).json({error:'The academic scope or proposed delivery date requires review.'});
   const scopeFence={scopeRevision:exactField(current,'scopeRevision')};
   const at=now();
   const adopted=await db.quotes.findOneAndUpdate({id:req.params.id,status:'scoped',
@@ -494,7 +511,7 @@ export function registerAcademicRoutes(ctx){
   if(adopted)await audit(req.actor,'academic_enquiry_offer_owner_adopted',adopted.id);
   const q=await db.quotes.findOneAndUpdate({id:req.params.id,status:'scoped',scopeDecision:'approved',
    ...scopeFence,assignedTo:{$nin:['',null]}},{
-   $set:{status:'offered',...offer,offeredBy:req.actor.id,offeredAt:at,updatedAt:at},
+   $set:{status:'offered',...offer,offerFeasibility:feasibility,offeredBy:req.actor.id,offeredAt:at,updatedAt:at},
    $inc:{offerVersion:1},
    $push:{offerHistory:{version:1,...offer,issuedAt:at,issuedBy:req.actor.id,
      note:'Initial reviewed academic quotation'}}
@@ -548,6 +565,8 @@ export function registerAcademicRoutes(ctx){
    return res.status(409).json({error:'The quotation changed or is no longer eligible for revision. Review the current written terms.'});
   const offer=reviewedOffer(req.body,current);
   if(offer.error)return res.status(400).json({error:offer.error});
+  const feasibility=await scopeFeasibility(ctx,current,offer.deliveryDeadline);
+  if(!feasibility)return res.status(409).json({error:'The academic scope or proposed delivery date requires review.'});
   const next=version+1,at=now();
   const initial=current.offerHistory?.length?[]:[{version,priceMinor:current.priceMinor,
    currency:current.currency||'PLN',terms:current.terms||'',deliverables:current.deliverables||'',
@@ -558,7 +577,7 @@ export function registerAcademicRoutes(ctx){
    scopeDecision:'approved',scopeRevision:exactField(current,'scopeRevision'),
    offerVersion:exactField(current,'offerVersion')
   },{
-   $set:{status:'offered',...offer,offerVersion:next,offeredBy:req.actor.id,
+   $set:{status:'offered',...offer,offerFeasibility:feasibility,offerVersion:next,offeredBy:req.actor.id,
     offeredAt:at,updatedAt:at},
    $unset:{reminderSentAt:''},
    $push:{offerHistory:{$each:[...initial,{version:next,...offer,issuedAt:at,
