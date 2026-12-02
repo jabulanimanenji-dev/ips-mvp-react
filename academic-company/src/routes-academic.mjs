@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import {PRIVACY_NOTICE_VERSION,ACADEMIC_INTEGRITY_VERSION,email,validEmail,validUsername,publicDocument,normalizeFilename,validToken} from './security.mjs';
-import {SERVICES,SERVICE_MAP,ACADEMIC_LEVELS,requestedServices,serviceScopeName,hasRequiredExpertise} from './catalogue.mjs';
+import {SERVICES,SERVICE_MAP,ACADEMIC_LEVELS,requestedServices,serviceScopeName,hasRequiredExpertise,normalizeTools} from './catalogue.mjs';
 import {prepareChallenge,dispatchChallenge,eligibilityFilter} from './challenge-delivery.mjs';
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {reviewedVersion,quoteDecisionPlan,sameQuoteDecision,ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commission.mjs';
@@ -68,7 +68,8 @@ export function registerAcademicRoutes(ctx){
   const level=String(input?.academicLevel||''),subject=String(input?.subject||'').trim();
   const brief=String(input?.requirements||'').trim(),deadline=String(input?.deadline||'').trim();
   const instructions=String(input?.institutionGuidance||'').trim();
-  const serviceIds=requestedServices(serviceId,input?.additionalServiceIds);
+  const serviceIds=requestedServices(serviceId,input?.additionalServiceIds),requiredTools=normalizeTools(input?.requiredTools);
+  if(!requiredTools)return {error:'Enter up to 16 required software or tool names, separated by commas.'};
   if(!service||!serviceIds)return {error:'Select only supported IPS academic services for this request.'};
   if(!ACADEMIC_LEVELS.includes(level))return {error:'Choose the correct academic level.'};
   if(subject.length<3||subject.length>140)return {error:'Enter an academic subject or research discipline.'};
@@ -83,7 +84,7 @@ export function registerAcademicRoutes(ctx){
     return {error:'The requested academic deadline cannot be in the past.'};
   }
   if(input?.integrityAcknowledged!==true)return {error:'Confirm that your request complies with academic integrity requirements.'};
-  return {service,serviceId,serviceIds,level,subject,brief,deadline,instructions};
+  return {service,serviceId,serviceIds,requiredTools,level,subject,brief,deadline,instructions};
  };
  const utcDate=()=>new Date().toISOString().slice(0,10);
  const guestOffer=async input=>{
@@ -145,7 +146,7 @@ export function registerAcademicRoutes(ctx){
   id:uid('IPS-Q'),studentId:owner?.id||'',username:owner?.username||String(input?.username||''),
   contactEmail:owner?.email||email(input?.email),
   serviceId:valid.serviceId,serviceName:serviceScopeName(valid.serviceIds),academicLevel:valid.level,
-  ...(valid.serviceIds.length>1?{serviceIds:valid.serviceIds}:{}),
+  ...(valid.serviceIds.length>1?{serviceIds:valid.serviceIds}:{}),...(valid.requiredTools.length?{requiredTools:valid.requiredTools}:{}),
   subject:valid.subject,requirements:valid.brief,institutionGuidance:valid.instructions,deadline:valid.deadline,
   contactChannel:String(input?.contactChannel||'email'),telegramUsername:String(input?.telegramUsername||'').replace(/^@/,'').slice(0,40),
   integrityAcknowledged:true,academicIntegrityVersion:ACADEMIC_INTEGRITY_VERSION,
@@ -168,7 +169,7 @@ export function registerAcademicRoutes(ctx){
   const payload=security.digest('academic-intake-payload:'+JSON.stringify([
    q.username,q.contactEmail,q.serviceId,q.academicLevel,q.subject,q.requirements,
    q.institutionGuidance,q.deadline,q.contactChannel,q.telegramUsername,...(q.priorCommissionId?[q.priorCommissionId]:[]),
-   ...(q.serviceIds?[q.serviceIds]:[])]));
+   ...(q.serviceIds?[q.serviceIds]:[]),...(q.requiredTools?.length?[{requiredTools:q.requiredTools}]:[])]));
   return {key,payload};
  };
  const insertIntake=async(q,retry)=>{
@@ -275,7 +276,7 @@ export function registerAcademicRoutes(ctx){
   if(!q)return res.status(404).json({error:'This private quotation link is invalid or expired. Request a new link from IPS.'});
   res.set('Cache-Control','no-store');
   res.json({offer:{reference:q.id,serviceName:q.serviceName,subject:q.subject,
-   ...(q.serviceIds?{serviceIds:q.serviceIds}:{}),
+   ...(q.serviceIds?{serviceIds:q.serviceIds}:{}),...(q.requiredTools?.length?{requiredTools:q.requiredTools}:{}),
    deliverables:q.deliverables,terms:q.terms,priceMinor:q.priceMinor,
    currency:q.currency,expires:q.expires,revisionAllowance:q.revisionAllowance??1,
    deliveryDeadline:q.deliveryDeadline??q.deadline??'',
@@ -539,12 +540,14 @@ export function registerAcademicRoutes(ctx){
   if(version===null)return res.status(400).json({error:'Review the exact clarification version.'});
   const current=await db.quotes.findOne({id:req.params.id,studentId:req.actor.id,status:'clarify'});
   if(!sameScope(current,version))return res.status(409).json({error:'This academic clarification has changed. Reload before responding.'});
+  const tools=normalizeTools(req.body?.requiredTools===undefined?current.requiredTools:req.body.requiredTools);
+  if(!tools)return res.status(400).json({error:'Enter valid required software or tool names.'});
   const at=now();
   const q=await db.quotes.findOneAndUpdate({
    id:req.params.id,studentId:req.actor.id,status:'clarify',scopeRevision:exactField(current,'scopeRevision')},{
    $set:{status:'received',scopeDecision:'pending',scopeNote:'',
-    reviewedBy:'',scopeReviewRequestedAt:at,updatedAt:at,scopeRevision:version+1,...(requirements?{requirements}:{})},
-   $push:{clarificationHistory:{message:note,at,by:req.actor.id}}
+    reviewedBy:'',scopeReviewRequestedAt:at,updatedAt:at,scopeRevision:version+1,...(requirements?{requirements}:{}),requiredTools:tools},
+   $push:{clarificationHistory:{message:note,at,by:req.actor.id,priorRequiredTools:current.requiredTools||[],requiredTools:tools}}
   },{returnDocument:'after'});
   if(!q)return res.status(409).json({error:'This academic enquiry is not awaiting your clarification.'});
   await db.quoteMessages.insertOne({id:uid('QM'),quoteId:q.id,actorId:req.actor.id,

@@ -240,6 +240,7 @@ function quoteFields(guest){
  '<section class="service-scoping" data-service-guidance aria-live="polite"></section>'+
  options('Your academic level','academicLevel',chooseLevel())+
  field('Academic subject / discipline','subject','text','e.g. Nursing, Economics, Psychology')+
+ field('Required software or tools (optional)','requiredTools','text','e.g. SPSS, R, Python',false)+
  field('Preferred deadline','deadline','date','',false)+
  textarea('Describe the academic help you need','requirements','Share the topic, current progress, challenges and expected result')+
  textarea('University guidance or special instructions (optional)','institutionGuidance','Brief, style guide, supervisor comments or permitted support',false)+
@@ -285,6 +286,7 @@ function guestOfferPage(){
    '<p><strong>Reference:</strong> '+e(offer.reference)+'</p>'+
    '<p><strong>Academic service:</strong> '+e(offer.serviceName)+'</p>'+
    '<p><strong>Subject:</strong> '+e(offer.subject)+'</p>'+
+   (offer.requiredTools?.length?'<p><strong>Required software:</strong> '+e(offer.requiredTools.join(', '))+'</p>':'')+
    '<p><strong>Reviewed price:</strong> '+e(price(offer.priceMinor))+'</p>'+
    '<p><strong>Offer valid until:</strong> '+e(offer.expires)+'</p>'+
    '<p><strong>Included revisions:</strong> '+e(offer.revisionAllowance)+'</p>'+
@@ -346,13 +348,14 @@ function applicantAccess(){
    '<input type="hidden" name="version" value="'+e(a.version)+'">'+
    field('Professional qualification','qualification','text','Degree or professional training')+
    textarea('Relevant experience','experience','Describe your work',false)+
-   field('Disciplines','disciplines','text','Academic fields',false)+field('Working languages','languages','text','Languages',false)+
+   field('Disciplines','disciplines','text','Academic fields',false)+field('Working languages','languages','text','Languages',false)+field('Software competencies (optional)','declaredTools','text','Exact tool names, comma-separated',false)+
    '<fieldset class="field full"><legend>Professional service expertise</legend>'+selectService().map(x=>'<label class="check"><input type="checkbox" name="expertise" value="'+e(x[0])+'" '+(a.expertise.includes(x[0])?'checked':'')+'> '+e(x[1])+'</label>').join('')+'</fieldset>','Save application information'))+
   panel('Private credential documents','Upload only relevant evidence you are authorized to share. Documents are available only to you and authorized IPS credential reviewers.',
    a.files.map(f=>'<p><a download href="/api/specialist/application/credentials/'+e(f.id)+'">'+e(f.filename)+'</a> · '+e(f.scanStatus)+'</p>').join('')+
    form('applicant-evidence','<input type="hidden" name="version" value="'+e(a.version)+'">'+field('Credential document (PDF, DOCX, TXT; 5 MB maximum)','upload','file','','true'),'Submit screened document'))+
   '<div class="case-actions">'+form('applicant-session-end','','End private application session')+'</div></main>');
  for(const name of ['qualification','experience','disciplines','languages']){const f=root.querySelector('[name='+name+']');if(f)f.value=a[name]||''}
+ const toolField=root.querySelector('[name=declaredTools]');if(toolField)toolField.value=(a.declaredTools||[]).join(', ');
  }
  function rootLogin(){
  state.page='root-login';
@@ -389,6 +392,7 @@ function register(role='student'){
  field('Professional experience','experience','text','Relevant research or editing experience',false)+
  field('Academic disciplines (optional)','disciplines','text','Research or teaching fields',false)+
  field('Professional working languages (optional)','languages','text','Languages you can work in',false)+
+ field('Software competencies (optional)','declaredTools','text','Exact tool names, comma-separated',false)+
  '<fieldset class="field full expertise-choices"><legend>Academic services you can professionally provide</legend>'+
  '<div class="expertise-grid">'+selectService().map(x=>'<label class="check"><input type="checkbox" name="expertise" value="'+e(x[0])+'"> '+e(x[1])+'</label>').join('')+
  '</div><small>Select all services that match your qualifications.</small></fieldset>':'')+
@@ -709,6 +713,7 @@ async function loadTab(activeEpoch){
    await api('/academic/assignment-offers')).offers.map(o=>
     panel('New Specialist assignment offer','Review the permitted scope, your fee and delivery time before committing your capacity.',
      '<p><strong>'+e(o.serviceName)+'</strong> · '+e(o.subject)+'</p>'+
+     (o.requiredTools?.length?'<p><strong>Required software:</strong> '+e(o.requiredTools.join(', '))+'</p>':'')+
      '<p><strong>Agreed fee if accepted:</strong> '+price(o.feeMinor)+
      ' · <strong>Deadline:</strong> '+e(o.deadline||'To be agreed')+'</p>'+
      '<p>'+e(o.deliverables)+'</p><p><strong>Terms:</strong> '+e(o.terms)+'</p>'+
@@ -848,9 +853,11 @@ async function loadTab(activeEpoch){
    const eligibility=await api('/specialist/expertise-change');
    html+=panel('Approved professional expertise','New services require professional credential review. Accepted assignments remain unchanged.',
     '<p>Approved: '+e(eligibility.expertise.map(id=>state.catalogue.services.find(s=>s.id===id)?.title||id).join(', '))+'</p>'+
+    '<p>Approved software: '+e((eligibility.approvedTools||[]).join(', ')||'None recorded')+'</p>'+
     (eligibility.proposal?'<p>'+e(eligibility.proposal.status)+' · '+e(eligibility.proposal.reviewNote||eligibility.proposal.reason)+'</p>':'')+
     (eligibility.proposal?.status==='pending'?'':form('expertise-change',
      '<fieldset class="field full"><legend>Requested services</legend>'+selectService().map(x=>'<label class="check"><input type="checkbox" name="expertise" value="'+e(x[0])+'" '+(eligibility.expertise.includes(x[0])?'checked':'')+'> '+e(x[1])+'</label>').join('')+'</fieldset>'+
+     '<label class="field full">Requested software competencies (comma-separated)<input name="tools" value="'+e((eligibility.approvedTools||[]).join(', '))+'"></label>'+
      textarea('Qualification evidence and reason','reason','Explain the professional evidence supporting your requested change'),'Request professional review')));
    const availability=await api('/specialist/availability');
    html+=panel('Availability & assignments',
@@ -1069,11 +1076,12 @@ async function peopleManagementDetail(p,a,people){
    '<p><strong>Disciplines:</strong> '+e(dossier.disciplines)+' · <strong>Languages:</strong> '+e(dossier.languages)+'</p>'+
    '<p><strong>Agreement:</strong> '+e(dossier.agreementVersion)+'</p>'+
    '<p><strong>Expertise:</strong> '+e(dossier.expertise.join(', '))+'</p>'+
+   '<p><strong>Declared software:</strong> '+e((dossier.declaredTools||[]).join(', ')||'None')+'</p><p><strong>Approved software:</strong> '+e((dossier.approvedTools||[]).join(', ')||'None')+'</p>'+
    dossier.files.map(f=>'<p><a download href="/api/administration/people/'+e(p.id)+'/application/credentials/'+e(f.id)+'">'+e(f.filename)+'</a> · '+e(f.scanStatus)+'</p>').join('')+
    dossier.requests.map(r=>'<p>Requested evidence: '+e(r.message)+' · '+date(r.at)+'</p>').join('')+
    (reviewer?form('specialist-request-credentials',id+'<input type="hidden" name="version" value="'+e(dossier.version)+'">'+textarea('Required evidence','message','Specify the credential or clarification needed'),'Request additional evidence'):'')):'')+
   (dossier?.expertiseProposal?.status==='pending'&&p.status==='active'?panel('Review proposed professional expertise','New eligibility must be reviewed before allocation. Accepted work remains intact.',
-   '<p>'+e(dossier.expertiseProposal.expertise.join(', '))+'</p><p>'+e(dossier.expertiseProposal.reason)+'</p>'+
+   '<p>'+e(dossier.expertiseProposal.expertise.join(', '))+'</p><p>'+e(dossier.expertiseProposal.reason)+'</p><p>Proposed software: '+e((dossier.expertiseProposal.tools||[]).join(', ')||'None')+'</p>'+
    form('expertise-review',id+'<input type="hidden" name="proposalId" value="'+e(dossier.expertiseProposal.id)+'">'+
     options('Decision','decision',[['approve','Approve verified expertise'],['decline','Decline proposed change']])+
     textarea('Credential review explanation','reviewNote','Record the evidence checked and reason')+
@@ -1157,6 +1165,7 @@ async function quoteDetail(q,a){
   const {feasibility:f}=await api('/academic/quotes/'+encodeURIComponent(q.id)+'/feasibility',{operator:true});
   capacityPanel=panel('Academic feasibility review','Current declared capacity is advisory. Verify discipline, specific software competence, scope and timing before issuing written terms.',
    '<div data-feasibility-summary><p><strong>Eligible with open capacity:</strong> '+e(f.availableCount)+'</p>'+
+   (f.requiredTools?.length?'<p>Required reviewed software: '+e(f.requiredTools.join(', '))+'</p>':'')+
    (f.deadline?'<p><strong>Requested or agreed date:</strong> '+e(f.deadline)+
     ' · '+e(f.calendarDaysRemaining)+' calendar day(s) remaining</p>'+
     '<p><strong>Normal turnaround fits:</strong> '+e(f.normalTurnaroundFits)+'</p>':'<p>No fixed date requested.</p>')+
@@ -1177,7 +1186,8 @@ async function quoteDetail(q,a){
    form('quote-resubmit',
     '<input type="hidden" name="quoteId" value="'+e(q.id)+'">'+briefVersion+
     textarea('Your academic clarification','clarification','Explain exactly what IPS requested and what you need')+
-    textarea('Revised requirements (optional)','requirements','Replace the original brief if its scope changed',false),
+    textarea('Revised requirements (optional)','requirements','Replace the original brief if its scope changed',false)+
+    '<label class="field full">Required software (comma-separated)<input name="requiredTools" value="'+e((q.requiredTools||[]).join(', '))+'"></label>',
     'Resubmit for academic scope review')):'';
  const decisionActions=a.role==='student'&&q.status==='offered'&&(!state.rootLens||state.isEvaluation)?
   '<div class="case-actions">'+quoteDecisionButton('Accept quotation','quote-accept',q,'primary')+
@@ -1238,7 +1248,7 @@ async function quoteDetail(q,a){
  const summary='<div class="case-summary"><div class="kicker">ENQUIRY / '+e(q.id)+'</div><h3>'+
    e(q.subject)+'</h3><p>'+e(q.requirements)+'</p><div class="separator"></div>'+
    '<div class="case-flow"><span>'+e(q.academicLevel)+'</span><span>'+e(q.serviceName)+'</span>'+
-   stat(q.status)+'</div><p><strong>Requested deadline:</strong> '+e(q.deadline||'To be agreed')+'</p>'+
+   stat(q.status)+'</div>'+(q.requiredTools?.length?'<p><strong>Required software:</strong> '+e(q.requiredTools.join(', '))+'</p>':'')+'<p><strong>Requested deadline:</strong> '+e(q.deadline||'To be agreed')+'</p>'+
    (q.offerVersion?'<p><strong>Quotation version:</strong> '+e(q.offerVersion)+'</p>'+
     '<p><strong>Agreed delivery date:</strong> '+e((q.deliveryDeadline??q.deadline)||'As specified in the written terms')+'</p>'+
     '<p><strong>Included revision rounds:</strong> '+e(q.revisionAllowance??1)+'</p>':'')+
@@ -1462,6 +1472,7 @@ async function commissionDetail(p,a){
   '<h3>'+e(p.subject)+'</h3><p>'+e(p.requirements)+'</p>'+
   '<div class="case-actions">'+stat(p.status)+
    '<span class="pill">'+e(p.serviceName)+'</span></div>'+
+  (p.requiredTools?.length?'<p><strong>Required software:</strong> '+e(p.requiredTools.join(', '))+'</p>':'')+
   '<p class="next-action"><strong>What happens next:</strong> '+e(nextStage[p.status]||'IPS will confirm the next permitted action in writing.')+'</p>'+flow+
   '<p><strong>Last updated:</strong> '+date(p.updatedAt)+'</p>'+
   '<p><strong>Included revision rounds:</strong> '+e(p.revisionAllowance??1)+
@@ -1844,7 +1855,7 @@ async function submit(name,formNode){
   return 'The staff reporting manager was changed with old sessions revoked.';
  }
  if(name==='expertise-change'){
-  await api('/specialist/expertise-change',{method:'POST',body:{expertise:data.expertise||[],reason:data.reason}});return 'Professional eligibility request recorded for Specialist Network review.';
+  await api('/specialist/expertise-change',{method:'POST',body:{expertise:data.expertise||[],tools:data.tools,reason:data.reason}});return 'Professional eligibility request recorded for Specialist Network review.';
  }
  if(name==='expertise-review'){
   await api('/administration/people/'+encodeURIComponent(data.personId)+'/expertise-review',{method:'POST',body:{proposalId:data.proposalId,decision:data.decision,reviewNote:data.reviewNote,credentialEvidenceReviewed:!!formNode.querySelector('[name=credentialEvidenceReviewed]:checked')}});return 'Professional eligibility decision recorded.';
@@ -1873,7 +1884,7 @@ async function submit(name,formNode){
  }
  if(name==='quote-resubmit'){
   await api('/academic/quotes/'+encodeURIComponent(data.quoteId)+'/resubmit',
-   {method:'POST',body:{clarification:data.clarification,requirements:data.requirements,scopeRevision:Number(data.scopeRevision)}});
+   {method:'POST',body:{clarification:data.clarification,requirements:data.requirements,requiredTools:data.requiredTools,scopeRevision:Number(data.scopeRevision)}});
   return 'Your clarification was received; the academic scope is back in Client Relations review.';
  }
  if(name==='quote-revise'){

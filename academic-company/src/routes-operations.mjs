@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import {publicDocument,normalizeFilename,validEmail,email} from './security.mjs';
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
-import {SERVICE_MAP,requiredServiceIds} from './catalogue.mjs';
+import {SERVICE_MAP,requiredServiceIds,requiredToolIds} from './catalogue.mjs';
 import {availableSpecialists,scopeFeasibility,ensureCoverageNotice,coverageStages,coverageResolution} from './specialist-continuity.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
 import {studentDocumentVisible,specialistDocumentVisible,exactField,updatedMilestones,assignmentWorkFence,documentAssignment} from './case-lifecycle.mjs';
@@ -143,18 +143,18 @@ export function registerOperationsRoutes(ctx){
   if(req.actor.role!=='root'&&req.actor.department!=='academic_delivery')
    return res.status(403).json({error:'Academic Delivery authority is required.'});
   const service=String(req.query.service||'');
-  let services=service?[service]:[],job=null;
+  let services=service?[service]:[],tools=[],job=null;
   if(req.query.commissionId){
    job=await db.projects.findOne({id:String(req.query.commissionId)});
    if(!job||!caseAccess(req.actor,job))return deny(res);
-   services=requiredServiceIds(job);
-   if(!services)return res.status(409).json({error:'The commission service scope requires review.'});
+   services=requiredServiceIds(job);tools=requiredToolIds(job);
+   if(!services||!tools)return res.status(409).json({error:'The commission service scope requires review.'});
   }else if(service&&!SERVICE_MAP.has(service))return res.status(400).json({error:'Unknown academic service.'});
   // Filter occupied capacity before the bounded result. A directory of
   // already-full Specialists must not conceal later eligible candidates.
   // The actual active-case count and the reservation-aware account counter
   // are both respected; the atomic offer acceptance remains authoritative.
-  const specialists=await availableSpecialists(db,services);
+  const specialists=await availableSpecialists(db,services,tools);
   const feasibility=job?await scopeFeasibility(ctx,job,job.deadline||''):null;
   res.json({specialists,...(job?{feasibility}:{})});
  }));

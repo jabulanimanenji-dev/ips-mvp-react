@@ -106,13 +106,35 @@ export function requiredServiceIds(record){
   new Set(record.serviceIds).size!==record.serviceIds.length)return null;
  return requestedServices(record.serviceId,record.serviceIds);
 }
+// Optional named software: exact normalized names, never inferred qualifications.
+export function normalizeTools(input){
+ if(input===undefined||input==='')return [];
+ if(typeof input==='string'&&input.length<=1024)input=input.trim()?input.split(','):[];
+ if(!Array.isArray(input)||input.length>16)return null;
+ const names=[];
+ for(const raw of input){
+  if(typeof raw!=='string'||raw.length>128)return null;
+  const name=raw.normalize('NFKC').trim().toLowerCase().replace(/ +/g,' ');
+  if(!/^[a-z0-9][a-z0-9 .+#/_-]{0,63}$/.test(name))return null;
+  names.push(name);
+ }
+ return [...new Set(names)].sort();
+}
+export function requiredToolIds(record){
+ if(!record)return null;
+ if(record.requiredTools===undefined)return [];
+ if(!Array.isArray(record.requiredTools))return null;
+ const normalized=normalizeTools(record.requiredTools);
+ return normalized&&JSON.stringify(normalized)===JSON.stringify(record.requiredTools)?normalized:null;
+}
 export function hasRequiredExpertise(account,record){
- const ids=requiredServiceIds(record);
- return !!ids&&Array.isArray(account?.expertise)&&ids.every(id=>account.expertise.includes(id));
+ const ids=requiredServiceIds(record),tools=requiredToolIds(record);
+ return !!ids&&!!tools&&Array.isArray(account?.expertise)&&ids.every(id=>account.expertise.includes(id))&&
+  (!tools.length||Array.isArray(account?.approvedTools)&&tools.every(t=>account.approvedTools.includes(t)));
 }
 export function expertiseQuery(record){
- const ids=requiredServiceIds(record);
- return ids?{expertise:{$all:ids}}:null;
+ const ids=requiredServiceIds(record),tools=requiredToolIds(record);
+ return ids&&tools?{expertise:{$all:ids},...(tools.length?{approvedTools:{$all:tools,$type:'array'}}:{})}:null;
 }
 export function serviceScopeName(ids){
  return ids.map(id=>SERVICE_MAP.get(id).title).join(' + ');

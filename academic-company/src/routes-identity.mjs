@@ -1,6 +1,6 @@
 // Student, Specialist and IPS staff identity: new academic-services implementation.
 import {PRIVACY_NOTICE_VERSION,email,username,validEmail,validUsername,validPassword,hashPassword,checkPassword,publicAccount,publicDocument,strongToken,validToken} from './security.mjs';
-import {SERVICE_MAP,DEPARTMENTS} from './catalogue.mjs';
+import {SERVICE_MAP,DEPARTMENTS,normalizeTools} from './catalogue.mjs';
 import {SPECIALIST_AGREEMENT} from './specialist-agreement.mjs';
 import {withdrawSpecialistOffers} from './specialist-continuity.mjs';
 import {prepareChallenge,dispatchChallenge,issueChallenge} from './challenge-delivery.mjs';
@@ -52,6 +52,8 @@ export function registerIdentityRoutes(ctx){
   if(role==='specialist'&&(fullName.length<3||fullName.length>120))return res.status(400).json({error:'A Specialist must supply their real professional full name.'});
   const expertise=role==='specialist'?Array.isArray(req.body.expertise)?
    [...new Set(req.body.expertise.filter(id=>SERVICE_MAP.has(id)))].slice(0,12):[]:[];
+  const declaredTools=role==='specialist'?normalizeTools(req.body?.declaredTools):[];
+  if(!declaredTools)return res.status(400).json({error:'Enter up to 16 named professional tools, separated by commas.'});
   if(role==='specialist'&&!expertise.length)return res.status(400).json({error:'Choose the actual academic services you can professionally support.'});
   if(role==='specialist'&&(String(req.body?.qualification||'').trim().length<3||
    !signedAgreement(fullName,req.body)))
@@ -69,7 +71,7 @@ export function registerIdentityRoutes(ctx){
      activeAssignments:0,turnaroundDays:0}:{}),
    privacyConsentAt:now(),privacyNoticeVersion:PRIVACY_NOTICE_VERSION,
    createdAt:now(),lastLoginAt:null,
-   ...(role==='specialist'?{qualification:String(req.body.qualification||'').slice(0,300),
+   ...(role==='specialist'?{declaredTools,qualification:String(req.body.qualification||'').slice(0,300),
      experience:String(req.body.experience||'').slice(0,1200),disciplines:String(req.body.disciplines||'').slice(0,300),
      languages:String(req.body.languages||'').slice(0,200),applicationVersion:1}:{institution:String(req.body.institution||'').trim().slice(0,200)})};
   const prepared=prepareChallenge(ctx,'verify',item.id,item.email);
@@ -422,10 +424,11 @@ export function registerIdentityRoutes(ctx){
    const version=req.body?.applicationVersion;
    if(!Number.isSafeInteger(version)||version!==applicationVersion(target))
     return res.status(409).json({error:'Review the current Specialist application and its latest credential evidence before deciding.'});
-   const approved=decision==='approve_specialist',stamp=now();
+   const approved=decision==='approve_specialist',stamp=now(),tools=normalizeTools(target.declaredTools);
+   if(approved&&!tools)return res.status(409).json({error:'Review and correct the declared software competencies before approval.'});
    const changed=await db.accounts.updateOne({id:target.id,status:'pending_review',verified:true,
     applicationVersion:exactField(target,'applicationVersion')},
-    {$set:{approved,status:approved?'active':'rejected',reviewedBy:req.actor.id,
+    {$set:{approved,...(approved?{approvedTools:tools}:{}),status:approved?'active':'rejected',reviewedBy:req.actor.id,
      reviewedAt:stamp,credentialReviewNote:reviewNote,
      credentialEvidenceReviewed:approved,credentialReviewDecision:approved?'approved':'rejected',reviewedApplicationVersion:version},
      $inc:{sessionVersion:1}});

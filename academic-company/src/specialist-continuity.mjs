@@ -1,5 +1,5 @@
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
-import {hasRequiredExpertise,requiredServiceIds} from './catalogue.mjs';
+import {hasRequiredExpertise,requiredServiceIds,requiredToolIds} from './catalogue.mjs';
 import {ensureDeliveryProjection,escalationJob} from './communication-recovery.mjs';
 // A pending offer is not an accepted obligation. Pausing allocations or
 // losing eligibility may withdraw ONLY the still-unaccepted version.
@@ -38,12 +38,12 @@ export async function ensureCoverageNotice(ctx,job){
 }
 // Shared authoritative availability query. Filter occupied capacity before
 // applying the directory limit. Feasibility counts the entire eligible set.
-export const availableSpecialistStages=services=>[
+export const availableSpecialistStages=(services,tools=[])=>[
    {$match:{role:'specialist',verified:true,approved:true,status:'active',
     availabilityStatus:{$in:['available','limited']},
     specialistAgreementVersion:SPECIALIST_AGREEMENT_VERSION,
     maxConcurrentCases:{$type:'number',$gt:0,$lte:Number.MAX_SAFE_INTEGER},
-    ...(services.length?{expertise:{$all:services}}:{})}},
+    ...(services.length?{expertise:{$all:services}}:{}),...(tools.length?{approvedTools:{$all:tools,$type:'array'}}:{})}},
    {$match:{$expr:{$eq:['$maxConcurrentCases',{$trunc:'$maxConcurrentCases'}]}}},
    {$set:{reservedCount:{$ifNull:['$activeAssignments',0]}}},
    {$match:{reservedCount:{$type:'number',$gte:0}}},
@@ -53,18 +53,18 @@ export const availableSpecialistStages=services=>[
    {$set:{occupied:{$max:['$reservedCount',{$ifNull:[{$arrayElemAt:['$activeCases.count',0]},0]}]}}},
    {$match:{$expr:{$gt:['$maxConcurrentCases','$occupied']}}},
 ];
-export async function availableSpecialists(db,services){
- return db.accounts.aggregate([...availableSpecialistStages(services),
+export async function availableSpecialists(db,services,tools=[]){
+ return db.accounts.aggregate([...availableSpecialistStages(services,tools),
    {$sort:{name:1,id:1}},{$limit:100},
-   {$project:{_id:0,id:1,name:1,expertise:{$ifNull:['$expertise',[]]},availabilityStatus:1,
+   {$project:{_id:0,id:1,name:1,expertise:{$ifNull:['$expertise',[]]},approvedTools:{$ifNull:['$approvedTools',[]]},availabilityStatus:1,
     maxConcurrentCases:1,activeAssignments:'$occupied',
     availableSlots:{$subtract:['$maxConcurrentCases','$occupied']},
     turnaroundDays:{$ifNull:['$turnaroundDays',0]}}}
  ]).toArray();
 }
 export async function scopeFeasibility(ctx,record,deadline,at=ctx.now()){
- const services=requiredServiceIds(record);
- if(!services)return null;
+ const services=requiredServiceIds(record),tools=requiredToolIds(record);
+ if(!services||!tools)return null;
  const today=at.toISOString().slice(0,10);
  const date=deadline||'';
  const due=date?new Date(date+'T00:00:00.000Z'):null;
@@ -73,7 +73,7 @@ export async function scopeFeasibility(ctx,record,deadline,at=ctx.now()){
  const days=due?Math.round((due.getTime()-Date.parse(today+'T00:00:00.000Z'))/86400000):null;
  const validDays={$and:[{$isNumber:'$turnaroundDays'},{$gte:['$turnaroundDays',1]},
   {$lte:['$turnaroundDays',60]}]};
- const rows=await ctx.db.accounts.aggregate([...availableSpecialistStages(services),
+ const rows=await ctx.db.accounts.aggregate([...availableSpecialistStages(services,tools),
   {$group:{_id:null,availableCount:{$sum:1},
    declaredTurnaroundCount:{$sum:{$cond:[validDays,1,0]}},
    normalTurnaroundFits:{$sum:{$cond:[{$and:[validDays,
@@ -81,7 +81,7 @@ export async function scopeFeasibility(ctx,record,deadline,at=ctx.now()){
    earliestNormalDays:{$min:{$cond:[validDays,'$turnaroundDays',61]}}}}
  ]).toArray();
  const row=rows[0]||{};
- return {serviceIds:services,deadline:date,calendarDaysRemaining:days,
+ return {serviceIds:services,requiredTools:tools,deadline:date,calendarDaysRemaining:days,
   availableCount:row.availableCount||0,
   normalTurnaroundFits:date?(row.normalTurnaroundFits||0):null,
   unknownTurnaroundCount:(row.availableCount||0)-(row.declaredTurnaroundCount||0),
@@ -101,7 +101,9 @@ export const ineligiblePendingOffersPipeline=(limit=100)=>[
   {$eq:['$$s.specialistAgreementVersion',SPECIALIST_AGREEMENT_VERSION]},
   {$in:['$serviceId',{$cond:[{$isArray:'$$s.expertise'},'$$s.expertise',[]]}]},
   {$setIsSubset:[{$cond:[{$isArray:'$serviceIds'},'$serviceIds',['$serviceId']]},
-   {$cond:[{$isArray:'$$s.expertise'},'$$s.expertise',[]]}]}
+   {$cond:[{$isArray:'$$s.expertise'},'$$s.expertise',[]]}]},
+  {$or:[{$eq:[{$type:'$requiredTools'},'missing']},{$isArray:'$requiredTools'}]},
+  {$setIsSubset:[{$cond:[{$isArray:'$requiredTools'},'$requiredTools',[]]},{$cond:[{$isArray:'$$s.approvedTools'},'$$s.approvedTools',[]]}]}
  ]}}}}},
  {$match:{'eligibleCandidate.0':{$exists:false}}},
  {$project:{candidate:0,eligibleCandidate:0}},{$limit:limit}

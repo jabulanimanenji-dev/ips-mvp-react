@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import {email,validEmail,checkPassword,normalizeFilename} from './security.mjs';
 import {exactField} from './case-lifecycle.mjs';
-import {SERVICE_MAP} from './catalogue.mjs';
+import {SERVICE_MAP,normalizeTools} from './catalogue.mjs';
 import {expertiseProposalView} from './routes-expertise-review.mjs';
 export const applicationVersion=a=>Number.isSafeInteger(a?.applicationVersion)&&a.applicationVersion>0?a.applicationVersion:1;
 export const applicationReviewer=a=>a?.role==='root'||a?.role==='manager'&&a.department==='specialist_network';
@@ -12,6 +12,7 @@ export function pendingApplicationFilter(id,version){
 export function applicationView(a){
  return {id:a.id,name:a.name,qualification:a.qualification||'',experience:a.experience||'',
   disciplines:a.disciplines||'',languages:a.languages||'',expertise:a.expertise||[],
+  declaredTools:a.declaredTools||[],approvedTools:a.approvedTools||[],
   status:a.status,version:applicationVersion(a),agreementVersion:a.specialistAgreementVersion||'',
   expertiseProposal:expertiseProposalView(a.expertiseProposal),
   requests:(a.credentialRequests||[]).map(r=>({message:r.message,at:r.at,version:r.version})),
@@ -52,11 +53,13 @@ export function registerSpecialistApplicationRoutes(ctx){
    disciplines=String(req.body?.disciplines||'').trim(),languages=String(req.body?.languages||'').trim();
   const version=req.body?.version,expertise=Array.isArray(req.body?.expertise)?[...new Set(req.body.expertise)]:[];
   if(!Number.isSafeInteger(version)||version!==applicationVersion(a))return res.status(409).json({error:'Reload the current application before updating it.'});
+  const declaredTools=normalizeTools(req.body?.declaredTools===undefined?a.declaredTools:req.body.declaredTools);
+  if(!declaredTools)return res.status(400).json({error:'Enter up to 16 named professional tools, separated by commas.'});
   if(qualification.length<3||qualification.length>300||experience.length>1200||disciplines.length>300||
    languages.length>200||!expertise.length||expertise.length>12||expertise.some(x=>!SERVICE_MAP.has(x)))
    return res.status(400).json({error:'Provide relevant professional qualifications and at least one valid area of expertise.'});
   const at=now(),u=await db.accounts.findOneAndUpdate({...pendingApplicationFilter(a.id,exactField(a,'applicationVersion')),
-   sessionVersion:a.sessionVersion},{$set:{qualification,experience,disciplines,languages,expertise,
+   sessionVersion:a.sessionVersion},{$set:{qualification,experience,disciplines,languages,expertise,declaredTools,
     applicationVersion:version+1,updatedAt:at},$push:{applicationHistory:{action:'applicant_update',version,at}}},
    {returnDocument:'after'});
   if(!u)return res.status(409).json({error:'Application state changed. Reload before continuing.'});

@@ -38,7 +38,7 @@ export function registerAssignmentOfferRoutes(ctx){
    .sort({'assignmentOffer.createdAt':-1}).limit(100).toArray();
   res.json({offers:items.map(p=>({
    id:p.id,serviceName:p.serviceName,serviceId:p.serviceId,subject:p.subject,
-   ...(p.serviceIds?{serviceIds:p.serviceIds}:{}),
+   ...(p.serviceIds?{serviceIds:p.serviceIds}:{}),...(p.requiredTools?.length?{requiredTools:p.requiredTools}:{}),
    deliverables:p.deliverables,deadline:p.deadline,
    feeMinor:p.assignmentOffer.feeMinor,currency:p.currency||'PLN',
    terms:p.assignmentOffer.terms,expiresAt:p.assignmentOffer.expiresAt,
