@@ -1187,7 +1187,7 @@ try{
   assert.equal(overview.data.totals.executedPayoutMinor,0);
   assert.ok(overview.data.workLogs.some(x=>x.id===logId&&x.status==='approved'));
  });
- let secondCommissionId;
+ let secondCommissionId,qaJudgmentReviewerId,qaJudgmentReviewerCookie,qaDisputeReviewerId,qaDisputeReviewerCookie;
  await assertCheck('A fully booked Specialist cannot be assigned a second academic case',async()=>{
   const specialist=await db.collection('academic_accounts').findOne({email:specialistMail});
   const q=(await call('/academic/quotes',withAuth(studentCookie,brief('academic-editing')),201)).data.quote;
@@ -1238,6 +1238,35 @@ try{
   assert.equal(privateDraft.qaOpenFindings,undefined);assert.equal(privateDraft.qaReviewHistory,undefined);assert.equal(privateDraft.qaNote,undefined);
   const specialistReview=(await call('/academic/commissions/'+commissionId,{cookie:specialistCookie})).data.commission;
   assert.deepEqual(specialistReview.qaReviewHistory.at(-1).findings,findings);
+  const judgmentInput={category:'quality_dispute',recordKind:'commission',recordReference:commissionId,documentReference:academicFileId,
+   subject:'Contested original QA judgment',message:'The assigned Specialist requests an independent examination of the exact reviewed artifact and original correction reasons.'};
+  await call('/support',withAuth(studentCookie,judgmentInput),403);
+  const judgment=(await call('/support',withAuth(specialistCookie,judgmentInput),201)).data.ticket;
+  assert.equal(judgment.supportContext.disputeMode,'qa_judgment');assert.equal(judgment.supportContext.filedJudgment.note,reviewNote);
+  assert.deepEqual(judgment.supportContext.filedJudgment.findings,findings);
+  assert.equal(judgment.supportContext.filedFileSha256,original.sha256);
+  const disputeRoute='/support/'+judgment.id;
+  assert.equal((await call(disputeRoute+'/diagnose',withAuth(specialistCookie,{}))).data.diagnosis.code,'qa_judgment_dispute_routed');
+  const judgmentManagerMail=emailFor('qa-judgment-reviewer'),judgmentPassword='QualityJudgment2026!';
+  const invitation=await call('/administration/invite',withAuth(rootCookie,{name:'Evaluation Independent QA Judgment Reviewer',email:judgmentManagerMail,department:'quality_assurance'}),201);
+  qaJudgmentReviewerId=invitation.data.employee.id;
+  qaJudgmentReviewerCookie=(await call('/auth/invitation/accept',{method:'POST',body:{email:judgmentManagerMail,token:token(await inbox(judgmentManagerMail,'Your IPS Academic Services department invitation'),'invite'),password:judgmentPassword,confirmPassword:judgmentPassword}})).cookie;
+  await call(disputeRoute+'/review-document',{cookie:qaJudgmentReviewerCookie},403);
+  await call(disputeRoute+'/assign',withAuth(rootCookie,{assigneeId:vars.ROOT_EMAIL,reason:'Original reviewer must not determine their own disputed judgment.',conflictChecked:true}),403);
+  await call(disputeRoute+'/assign',withAuth(rootCookie,{assigneeId:qaJudgmentReviewerId,reason:'Independent QA manager not involved in the disputed original judgment.',conflictChecked:true}));
+  await call('/academic/files/'+academicFileId,{cookie:qaJudgmentReviewerCookie},403);
+  const evidence=await fetch(url+'/api'+disputeRoute+'/review-document',{headers:{Cookie:qaJudgmentReviewerCookie}});
+  assert.equal(evidence.status,200);assert.equal(crypto.createHash('sha256').update(Buffer.from(await evidence.arrayBuffer())).digest('hex'),original.sha256);
+  const judgmentOutcome={outcome:'Independent examination preserves the original review and refers the actual document for a fresh authorized QA review.',reviewedFileId:academicFileId,reviewedFileSha256:original.sha256,artifactReviewed:true};
+  await call(disputeRoute+'/resolve',withAuth(qaJudgmentReviewerCookie,judgmentOutcome),400);
+  const determined=await call(disputeRoute+'/resolve',withAuth(qaJudgmentReviewerCookie,{...judgmentOutcome,judgmentDisposition:'refer_for_fresh_review'}));
+  assert.equal(determined.data.ticket.reviewOutcomes.at(-1).judgmentDisposition,'refer_for_fresh_review');
+  await call(disputeRoute+'/review-document',{cookie:qaJudgmentReviewerCookie},403);
+  const unchangedJudgment=await db.collection('academic_commissions').findOne({id:commissionId});
+  assert.equal(unchangedJudgment.status,'correction_requested');assert.equal(unchangedJudgment.pendingFileId,academicFileId);
+  assert.deepEqual(unchangedJudgment.qaOpenFindings,flagged.qaOpenFindings);assert.equal(unchangedJudgment.paymentStatus,flagged.paymentStatus);
+  await call('/academic/files/'+academicFileId,{cookie:studentCookie},403);
+  console.log('SCENARIO WITNESS QA10: exact original contested judgment and private draft routed to independent QA manager; original reviewer denied, actual artifact read, reasoned referral recorded without release or reversal');
   let corrected=await upload('Corrected nursing academic editing notes: citations are consistent and methodological limitations are clearly marked.');
   await call('/academic/commissions/'+commissionId+'/quality',withAuth(rootCookie,{
    fileId:academicFileId,decision:'approve',note:'A stale quality form must not release a replacement document.'}),409);
@@ -1446,8 +1475,9 @@ try{
   await call(path+'/assign',withAuth(rootCookie,{assigneeId:vars.ROOT_EMAIL,reason:'The original reviewer must not decide the disputed release.',conflictChecked:true}),403);
   const qaMail=emailFor('independent-qa-dispute-manager'),password='QualityAcademic2026!';
   const invite=await call('/administration/invite',withAuth(rootCookie,{name:'Evaluation Independent Quality Dispute Reviewer',email:qaMail,department:'quality_assurance'}),201);
-  const qaId=invite.data.employee.id;
+  const qaId=invite.data.employee.id;qaDisputeReviewerId=qaId;
   const qaCookie=(await call('/auth/invitation/accept',{method:'POST',body:{email:qaMail,token:token(await inbox(qaMail,'Your IPS Academic Services department invitation'),'invite'),password,confirmPassword:password}})).cookie;
+  qaDisputeReviewerCookie=qaCookie;
   await call(path+'/review-document',{cookie:qaCookie},403);
   await call(path+'/assign',withAuth(rootCookie,{assigneeId:qaId,reason:'This independent QA manager had no involvement in the original reviewed artifact.',conflictChecked:true}));
   const reviewer=(await call(path,{cookie:qaCookie})).data.ticket;assert.equal(reviewer.assignedTo,qaId);
@@ -2121,9 +2151,26 @@ try{
   const rootDoc=await fetch(url+'/api/academic/files/'+record.id,{headers:{Cookie:rootCookie}});
   assert.equal(rootDoc.status,200);
   assert.equal(crypto.createHash('sha256').update(Buffer.from(await rootDoc.arrayBuffer())).digest('hex'),checksum);
-  const qa=await call('/academic/commissions/'+secondCommissionId+'/quality',
-   withAuth(rootCookie,{decision:'approve',
-    fileId:record.id,note:'Verified confidential academic guidance content and reviewed the full uploaded file.'}));
+  // Reviewer absence is handled by the existing accountable department handoff,
+  // not a new account or an automatic release of the pending document.
+  const ownership='/operations/'+secondCommissionId+'/handoff',quality='/academic/commissions/'+secondCommissionId+'/quality';
+  const reviewPayload={decision:'approve',fileId:record.id,note:'Verified confidential academic guidance content and reviewed the full uploaded file.'};
+  await call(ownership,withAuth(rootCookie,{department:'quality_assurance',assigneeId:qaJudgmentReviewerId,reason:'Assign the original available Quality Assurance manager to this pending artifact.'}));
+  await call('/academic/files/'+record.id,{cookie:qaJudgmentReviewerCookie});
+  await call('/academic/files/'+record.id,{cookie:qaDisputeReviewerCookie},403);
+  const beforeHandoff=await db.collection('academic_commissions').findOne({id:secondCommissionId});
+  await call(ownership,withAuth(qaJudgmentReviewerCookie,{department:'quality_assurance',assigneeId:qaDisputeReviewerId,reason:'Peer manager cannot independently widen the reporting relationship.'}),409);
+  await call(ownership,withAuth(rootCookie,{department:'quality_assurance',assigneeId:qaDisputeReviewerId,reason:'Original reviewer is unavailable; Root transfers this exact pending QA responsibility to the available manager.'}));
+  const handed=await db.collection('academic_commissions').findOne({id:secondCommissionId});
+  assert.equal(handed.qaOwnerId,qaDisputeReviewerId);assert.equal(handed.pendingFileId,record.id);assert.equal(handed.status,'qa_pending');assert.equal(handed.paymentStatus,beforeHandoff.paymentStatus);
+  await call('/academic/files/'+record.id,{cookie:qaJudgmentReviewerCookie},403);
+  await call(quality,withAuth(qaJudgmentReviewerCookie,reviewPayload),403);
+  const replacementRead=await fetch(url+'/api/academic/files/'+record.id,{headers:{Cookie:qaDisputeReviewerCookie}});
+  assert.equal(replacementRead.status,200);assert.equal(crypto.createHash('sha256').update(Buffer.from(await replacementRead.arrayBuffer())).digest('hex'),checksum);
+  const qa=await call(quality,withAuth(qaDisputeReviewerCookie,reviewPayload));
+  assert.equal(qa.data.commission.qaReviewer,qaDisputeReviewerId);
+  assert.ok(qa.data.commission.caseOwnershipHistory.some(h=>h.department==='quality_assurance'&&h.from===qaJudgmentReviewerId&&h.to===qaDisputeReviewerId));
+  console.log('SCENARIO WITNESS QA11: actual pending artifact reassigned for reviewer absence; former reviewer loses file and decision authority, replacement reads exact bytes and authorizes release');
   assert.equal(qa.data.commission.status,'client_delivery');
   const studentDoc=await fetch(url+'/api/academic/files/'+record.id,{headers:{Cookie:studentCookie}});
   assert.equal(studentDoc.status,200);

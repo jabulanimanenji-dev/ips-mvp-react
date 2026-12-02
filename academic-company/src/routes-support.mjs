@@ -4,7 +4,7 @@ import {recoverChallengeDeliveries} from './challenge-delivery.mjs';
 // Central IPS communications, support ownership, academic queues and safe automation.
 import {publicDocument} from './security.mjs';
 import crypto from 'node:crypto';
-import {contextCategories,establishSupportContext,diagnoseSupport,checkStoredDocument} from './support-context.mjs';
+import {contextCategories,establishSupportContext,diagnoseSupport,checkStoredDocument,disputedQualityArtifact} from './support-context.mjs';
 import {reviewCategories,ordinarySupport,independentSupport,excluded,reviewActor,reviewDepartment,supportFilter,canSeeSupport,reviewFence,priorParticipants,supportView} from './support-review.mjs';
 import {reconcileResendDelivery} from './routes-resend-webhook.mjs';
 import {caseFilter} from './case-access.mjs';
@@ -119,10 +119,8 @@ export function registerSupportRoutes(ctx){
   if(!t||t.status!=='open'||t.independentReview?.category!=='quality_dispute'||!reviewActor(a,t))
    return res.status(403).json({error:'Only the assigned independent QA reviewer may inspect this disputed release.'});
   const c=t.supportContext;
-  const record=await db.projects.findOne({id:c.reference,studentId:t.ownerId});
-  if(!record||![record.releasedFileId,...(record.releasedFileHistory||[])].includes(c.fileId))
-   return res.status(409).json({error:'The original released artifact is not currently verifiable.'});
-  const file=await db.files.findOne({id:c.fileId,commissionId:record.id,sha256:c.filedFileSha256});
+  const record=await db.projects.findOne({id:c.reference});
+  const file=await disputedQualityArtifact(db,t,record);
   if(!file||await checkStoredDocument(ctx.documentBucket,file)!=='verified')
    return res.status(503).json({error:'The exact disputed document failed private integrity or storage verification. Escalate recovery before determining the dispute.'});
   const current=await db.support.findOne({id:t.id,status:'open',assignedTo:a.id,'independentReview.category':'quality_dispute','independentReview.excludedActorIds':{$ne:a.id}});
@@ -300,17 +298,21 @@ export function registerSupportRoutes(ctx){
    req.body?.reviewedFileSha256!==t.supportContext.filedFileSha256||
    !await db.audit.findOne({actorId:req.actor.id,action:'academic_disputed_release_download_authorized',ref:t.id,'details.fileId':t.supportContext.fileId})))
    return res.status(409).json({error:'Retrieve the exact disputed release and explicitly confirm your review of that recorded artifact before determining the independent QA outcome.'});
+  const judgmentDisposition=String(req.body?.judgmentDisposition||'');
+  if(t.supportContext?.disputeMode==='qa_judgment'&&!['uphold','refer_for_fresh_review','insufficient_evidence'].includes(judgmentDisposition))
+   return res.status(400).json({error:'Record whether the original QA judgment is upheld, needs fresh QA, or lacks sufficient evidence. This does not release or amend academic work.'});
   if(restricted&&(outcome.length<20||outcome.length>3500))return res.status(400).json({error:'Record a reasoned investigation outcome and next steps before closure.'});
   if(['manager','staff'].includes(req.actor.role)&&t.assignedTo!==req.actor.id)
    return res.status(403).json({error:'Only the responsible employee may resolve this support case.'});
   const at=now(),update={$set:{status:'closed',closedBy:req.actor.id,closedAt:at,updatedAt:at}};
-  if(restricted)update.$push={reviewOutcomes:{by:req.actor.id,at,outcome,...(t.independentReview.category==='quality_dispute'?{reviewedFileId:t.supportContext.fileId,reviewedFileSha256:t.supportContext.filedFileSha256,reviewerConfirmed:true}:{})},replies:{actorId:req.actor.id,role:req.actor.role,message:'Independent review outcome: '+outcome,at}};
+  if(restricted)update.$push={reviewOutcomes:{by:req.actor.id,at,outcome,...(t.independentReview.category==='quality_dispute'?{reviewedFileId:t.supportContext.fileId,reviewedFileSha256:t.supportContext.filedFileSha256,reviewerConfirmed:true,...(t.supportContext.disputeMode==='qa_judgment'?{judgmentDisposition}:{})}:{})},replies:{actorId:req.actor.id,role:req.actor.role,message:'Independent review outcome: '+outcome,at}};
   const p=await db.support.findOneAndUpdate({id:t.id,status:'open',...reviewFence(t),
    ...(['manager','staff'].includes(req.actor.role)?{assignedTo:req.actor.id}:{})},
    update,{returnDocument:'after'});
   if(!p)return res.status(409).json({error:'Support case already closed.'});
   await audit(req.actor,'academic_support_resolved',t.id);
   if(restricted)await notify(t.ownerId,'Independent review outcome recorded for '+t.id,'support');
+  if(t.supportContext?.disputeMode==='qa_judgment'&&judgmentDisposition==='refer_for_fresh_review')await notify(rootEmail,'Independent QA recommended fresh authorized review of case '+t.id+'. Original judgment and release restrictions remain intact.','quality');
   res.json({success:true,ticket:view(p,req.actor)});
  }));
  // Reopening is a continuation of the original case, not a disconnected new
@@ -468,7 +470,7 @@ export function registerSupportRoutes(ctx){
   if(root||dept==='quality_assurance'&&a.role==='manager'){
    const filter={...independentSupport,status:'open','independentReview.category':'quality_dispute',...(root?{}:{assignedTo:a.id,'independentReview.excludedActorIds':{$ne:a.id}})};
    const reviews=await db.support.find(filter).sort({updatedAt:1}).limit(50).toArray();
-   queues.push({department:'quality_assurance',name:'Independent disputes of released academic work',count:await db.support.countDocuments(filter),items:reviews.map(t=>({id:t.id,type:'support',service:'Quality dispute',subject:t.subject,stage:t.status,createdAt:t.createdAt,ownerId:t.assignedTo||''}))});
+   queues.push({department:'quality_assurance',name:'Independent academic quality disputes',count:await db.support.countDocuments(filter),items:reviews.map(t=>({id:t.id,type:'support',service:'Quality dispute',subject:t.subject,stage:t.status,createdAt:t.createdAt,ownerId:t.assignedTo||''}))});
   }
   if(root||dept==='governance'&&a.role==='manager'){
    const filter={category:seriousCategory,contactVerified:true,...seriousPending,...seriousVisibility(a)};

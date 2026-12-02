@@ -21,7 +21,7 @@ export function supportReferenceInput(category,input,role){
  if(category==='assignment_access'&&(kind!=='commission'||role!=='specialist'))return false;
  if(['quotation_delay','quotation_dispute'].includes(category)&&(kind!=='quote'||role!=='student'))return false;
  if(kind==='quote'&&role!=='student')return false;
- if(category==='quality_dispute'&&(kind!=='commission'||role!=='student'))return false;
+ if(category==='quality_dispute'&&kind!=='commission')return false;
  if((['document_download','quality_dispute'].includes(category)||fraud&&fileId)&&!validDocumentReference(fileId))return false;
  return {kind,reference,...(['document_download','quality_dispute'].includes(category)||fraud&&fileId?{fileId}:{})};
 }
@@ -56,12 +56,41 @@ export async function establishSupportContext(db,category,input,owner){
   return {...context,filedRecord:snapshot,...(evidenceFile?{evidenceFile}:{})};
  }
  if(category==='quality_dispute'){
-  if(![record.releasedFileId,...(record.releasedFileHistory||[])].filter(Boolean).includes(context.fileId))return false;
   const file=await db.files.findOne({id:context.fileId,commissionId:record.id});
-  if(!file||!studentDocumentVisible(record,file)||!file.sha256)return false;
+  if(!file||!file.sha256)return false;
+  if(owner.role==='specialist'){
+   // An assigned Specialist may contest a real recorded judgment only on their
+   // own submitted artifact, never a private draft from a different assignment.
+   if(record.specialistId!==owner.id||file.specialistId!==owner.id||!specialistDocumentVisible(record,file,owner.id))return false;
+   const judgment=await originalReturnedJudgment(db,record,file);
+   if(!judgment)return false;
+   return {...context,disputeMode:'qa_judgment',filedFileSha256:file.sha256,filedRevision:file.revision??0,
+    filedQaReviewer:judgment.reviewerId,filedJudgment:{decision:'return_for_correction',note:judgment.note,at:judgment.at,findings:judgment.findings||[]}};
+  }
+  if(![record.releasedFileId,...(record.releasedFileHistory||[])].filter(Boolean).includes(context.fileId)||!studentDocumentVisible(record,file))return false;
   return {...context,filedFileSha256:file.sha256,filedRevision:file.revision??0,filedQaReviewer:record.qaReviewer||''};
  }
  return {...context,...(context.kind==='quote'?{filedOfferVersion:record.offerVersion??0,filedScopeRevision:record.scopeRevision??0}:{})};
+}
+async function originalReturnedJudgment(db,record,file){
+ const history=(record.qaReviewHistory||[]).find(r=>r.fileId===file.id&&r.sha256===file.sha256&&r.decision==='return_for_correction'&&r.specialistId===file.specialistId);
+ if(history)return history;
+ const audit=await db.audit.findOne({ref:record.id,action:'academic_qa_return_for_correction','details.reviewedFileId':file.id,'details.sha256':file.sha256});
+ return audit?{reviewerId:audit.actorId,note:audit.details.note||'',at:audit.at,findings:audit.details.findings||[]}:null;
+}
+export async function disputedQualityArtifact(db,t,record){
+ const c=t.supportContext;
+ if(!record||record.id!==c.reference)return null;
+ const file=await db.files.findOne({id:c.fileId,commissionId:record.id,sha256:c.filedFileSha256});
+ if(!file)return null;
+ if(c.disputeMode==='qa_judgment'){
+  if(t.ownerRole!=='specialist'||file.specialistId!==t.ownerId)return null;
+  const judgment=await originalReturnedJudgment(db,record,file);
+  if(!judgment||judgment.reviewerId!==c.filedQaReviewer)return null;
+  return file;
+ }
+ if(record.studentId!==t.ownerId||![record.releasedFileId,...(record.releasedFileHistory||[])].includes(c.fileId))return null;
+ return studentDocumentVisible(record,file)?file:null;
 }
 const result=(code,summary,extra={})=>({code,summary,...extra});
 export async function checkStoredDocument(bucket,file){
@@ -95,9 +124,11 @@ export async function diagnoseSupport(ctx,t){
  }
  if(t.category==='suspected_fraud')return result('fraud_record_preserved','The authorized original record snapshot and any accessible document reference were preserved with the written allegation. Governance must independently determine the facts; no misconduct is presumed.');
  if(t.category==='quality_dispute'){
-  const file=await ctx.db.files.findOne({id:c.fileId,commissionId:record.id});
-  if(!file||!studentDocumentVisible(record,file)||file.sha256!==c.filedFileSha256)
-   return result('quality_evidence_unavailable','The exact disputed release cannot currently be verified. Independent QA must recover the original evidence before deciding.');
+  if(c.disputeMode==='qa_judgment'&&record.specialistId!==owner.id)
+   return result('assignment_no_longer_current','The recorded QA dispute remains with the independent reviewer. Historical participation does not restore access to the current assignment.');
+  const file=await disputedQualityArtifact(ctx.db,t,record);
+  if(!file)return result('quality_evidence_unavailable','The exact disputed document cannot currently be verified. Independent QA must recover the original evidence before deciding.');
+  if(c.disputeMode==='qa_judgment')return result('qa_judgment_dispute_routed','The original QA judgment and exact submitted document are preserved for independent Quality Assurance review. No release, finding reversal or contractual change has occurred.',{fileId:c.fileId,revision:c.filedRevision});
   return result('quality_dispute_routed','The exact previously released artifact and its recorded digest are retained for independent Quality Assurance review. No academic verdict, release, revision entitlement or contractual change is implied.',{fileId:c.fileId,revision:c.filedRevision});
  }
  if(t.category==='document_download'){

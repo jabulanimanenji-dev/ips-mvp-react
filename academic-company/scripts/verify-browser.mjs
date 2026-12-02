@@ -26,7 +26,7 @@ const proc=spawn(process.execPath,['src/app.mjs'],{env:vars,stdio:['ignore','pip
 let mongo,browser,log='',count=0;
 const proofEnabled=process.env.IPS_ACADEMIC_VIDEO_PROOF==='true';
 const evidenceRoot='academic-browser-evidence';
-const proofChecks=[],proofPages=[];
+const proofChecks=[],proofPages=[],openPages=[];
 const rolesByEmail=new Map([[vars.ROOT_EMAIL,'Nyoro Root Admin']]);
 for(const stream of [proc.stdout,proc.stderr])stream.on('data',d=>log=(log+String(d)).slice(-1900));
 const pass=async(label,fn)=>{
@@ -38,6 +38,10 @@ const pass=async(label,fn)=>{
  }catch(error){
   proofChecks.push({label,status:'FAIL',startedAt,durationMs:Date.now()-started,
    errorType:error?.name||'Error'});
+  console.error('FAILED ACADEMIC '+browserLabel+' '+label);
+  // Capture the actual failing isolated workspace before cleanup, including
+  // Chrome where video recording is deliberately not enabled.
+  for(const [i,page] of openPages.filter(p=>!p.isClosed()).slice(-6).entries())try{await page.screenshot({path:join(evidenceRoot,'FAIL-'+String(proofChecks.length).padStart(3,'0')+'-'+i+'.png'),fullPage:true,animations:'disabled'})}catch{}
   throw error;
  }
 };
@@ -46,6 +50,7 @@ const pageOpen=async(mobile,customViewport)=>{
  const page=await browser.newPage({viewport,...(proofEnabled?{
   recordVideo:{dir:join(evidenceRoot,'videos'),size:{width:1280,height:800}}
  }:{})});
+ openPages.push(page);
  if(proofEnabled)proofPages.push({page,role:'Public visitor',viewport});
  return page;
 };
@@ -557,7 +562,7 @@ try{
   await studentPage.getByRole('button',{name:'← Back to jobs'}).click();
   const historical=studentPage.locator('form[data-form=open-academic-reference]');
   await historical.locator('input[name=reference]').fill(file.commissionId);
-  await historical.getByRole('button',{name:'Open academic job reference'}).click();
+  await historical.getByRole('button',{name:'Retrieve retained job'}).click();
   await studentPage.getByRole('heading',{name:'Work, messages & delivery'}).waitFor();
   await studentPage.locator('a[download][href="/api/academic/files/'+file.id+'"]').waitFor();
   console.log('SCENARIO WITNESS U03: browser links actual file, verifies original storage integrity, and returns to authorized download');
@@ -625,6 +630,28 @@ try{
   await specialistPage.getByRole('button',{name:'Return to linked record'}).click();
   await specialistPage.getByRole('heading',{name:'Work, messages & delivery'}).waitFor();
   console.log('SCENARIO WITNESS U02: Specialist browser reports and checks actual current assignment, returning to the authorized workroom');
+ });
+ await pass('Specialist contests an original QA judgment on their exact previously reviewed artifact',async()=>{
+  const job=await mongo.db.collection('academic_commissions').findOne({specialistId:specialist.id,'qaReviewHistory.decision':'return_for_correction'});
+  assert.ok(job?.id);
+  const prior=job.qaReviewHistory.find(r=>r.decision==='return_for_correction'&&r.specialistId===specialist.id);assert.ok(prior);
+  await specialistPage.locator('.sidebar').getByRole('button',{name:'Assignments & files'}).click();
+  const lookup=specialistPage.locator('form[data-form=open-academic-reference]');
+  await lookup.locator('input[name=reference]').fill(job.id);await lookup.getByRole('button',{name:'Retrieve retained job'}).click();
+  await specialistPage.locator('[data-action="support-context"][data-id="commission::'+job.id+'::quality_dispute::'+prior.fileId+'"]').click();
+  const report=specialistPage.locator('form[data-form=support]');
+  assert.equal(await report.locator('input[name=documentReference]').inputValue(),prior.fileId);
+  await report.locator('textarea[name=message]').fill('Please independently review my original submitted academic artifact and its documented QA judgment.');
+  await report.getByRole('button',{name:'Send message'}).click();
+  await specialistPage.getByText('Your support case is linked to the original academic record.').waitFor();
+  await specialistPage.getByRole('button',{name:'Check linked record'}).click();
+  await specialistPage.getByText('original QA judgment and exact submitted document are preserved',{exact:false}).waitFor();
+  const stored=await mongo.db.collection('academic_support_cases').findOne({ownerId:specialist.id,'supportContext.fileId':prior.fileId,'supportContext.disputeMode':'qa_judgment',status:'open'});
+  assert.equal(stored.supportContext.filedFileSha256,prior.sha256);
+  await overflow(specialistPage);await screen(specialistPage,'59-specialist-contested-qa-judgment');
+  await specialistPage.getByRole('button',{name:'Return to linked record'}).click();
+  await specialistPage.getByRole('heading',{name:'Work, messages & delivery'}).waitFor();
+  console.log('SCENARIO WITNESS QA10: Specialist browser contests exact historical QA finding; no automatic release or access expansion');
  });
  await pass('Specialist updates availability, capacity and turnaround from the real workspace',async()=>{
   await specialistPage.locator('.sidebar').getByRole('button',{name:'Profile',exact:true}).click();
