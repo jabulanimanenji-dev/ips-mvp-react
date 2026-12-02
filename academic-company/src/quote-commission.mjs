@@ -62,7 +62,8 @@ export async function ensureAcceptedCommission(ctx,q){
   project=await db.projects.findOne({quoteId:q.id});
  }
  if(!project||project.studentId!==q.studentId||project.priceMinor!==q.priceMinor||
-  project.currency!==q.currency||JSON.stringify(requiredServiceIds(project))!==JSON.stringify(scope)||
+  project.currency!==q.currency||String(project.priorCommissionId||'')!==String(q.priorCommissionId||'')||
+  (q.priorCommissionId&&project.engagementType!==q.engagementType)||JSON.stringify(requiredServiceIds(project))!==JSON.stringify(scope)||
   JSON.stringify(requiredToolIds(project))!==JSON.stringify(tools)||
   project.acceptedOfferVersion&&project.acceptedOfferVersion!==version)
   throw Error('Accepted quotation and preserved commission disagree; governance review required.');

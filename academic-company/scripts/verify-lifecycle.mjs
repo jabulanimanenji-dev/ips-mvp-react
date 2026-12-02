@@ -1378,6 +1378,32 @@ try{
   await call('/academic/files/'+academicFileId,{cookie:otherCookie},403);
   await call('/academic/quotes',{cookie:otherCookie});
  });
+ await assertCheck('Additional scope and returning engagements obtain separate written approval without changing existing jobs',async()=>{
+  for(const [priorId,kind,witness] of [[secondCommissionId,'additional_scope','W13'],[commissionId,'returning_engagement','D14']]){
+   const projects=db.collection('academic_commissions'),before=await projects.findOne({id:priorId});
+   assert.ok(before);
+   const request={...brief(),subject:'Fictional separate '+kind,priorCommissionId:priorId};
+   await call('/academic/quotes',withAuth(otherCookie,request),403);
+   await call('/academic/quotes',withAuth(studentCookie,{...request,priorCommissionId:{id:priorId}}),400);
+   const q=(await call('/academic/quotes',withAuth(studentCookie,request),201)).data.quote;
+   assert.equal(q.priorCommissionId,priorId);assert.equal(q.engagementType,kind);
+   await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept',offerVersion:1}),409);
+   await call('/academic/quotes/'+q.id+'/scope',withAuth(rootCookie,{decision:'approved',note:'Review separate permissible editing instructions and scope.'}));
+   await call('/academic/quotes/'+q.id+'/offer',withAuth(rootCookie,{priceMinor:31500,deliverables:'Separate comments on independently authored student text.',terms:'Separate written scope; no amendment to previous obligations.'}));
+   await call('/academic/quotes/'+q.id+'/decision',withAuth(otherCookie,{decision:'accept',offerVersion:1}),409);
+   const accepted=(await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept',offerVersion:1}))).data.commission;
+   assert.notEqual(accepted.id,priorId);assert.equal(accepted.priorCommissionId,priorId);
+   assert.equal(accepted.engagementType,kind);assert.equal(accepted.paymentStatus,'not_collected');
+   assert.equal(accepted.status,'awaiting_payment_integration');
+   const replay=(await call('/academic/quotes/'+q.id+'/decision',withAuth(studentCookie,{decision:'accept',offerVersion:1}))).data;
+   assert.equal(replay.commission.id,accepted.id);assert.equal(replay.duplicate,true);
+   const after=await projects.findOne({id:priorId});
+   for(const k of ['priceMinor','acceptedTerms','deadline','paymentStatus','status','specialistId','revisionCount','quoteId','acceptedOfferVersion','deliverables'])assert.deepEqual(after[k],before[k],'Existing '+k+' must not change');
+   assert.equal(await db.collection('academic_billing_records').countDocuments({commissionId:accepted.id}),1);
+   await call('/academic/commissions/'+accepted.id+'/withdraw',withAuth(studentCookie,{reason:'Isolated qualification completed; no further service required.'}));
+   console.log('SCENARIO WITNESS '+witness+': '+kind+' independently reviewed and accepted; original contract and payment unchanged; distinct unpaid commission and idempotent billing');
+  }
+ });
  await assertCheck('Client Relations staff records, answers and resolves written academic support cases',async()=>{
   const r=await call('/support',withAuth(studentCookie,{
    subject:'Nursing editing document',message:'Please clarify which reference corrections were included in my academic editing delivery.'}),201);

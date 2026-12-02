@@ -3,12 +3,12 @@ const root=document.getElementById('app');
 // Discard stale asynchronous workroom results after a role, tab or case transition.
 let workEpoch=0;
 const state={account:null,catalogue:null,page:'home',category:'all',registerRole:'student',service:'',tab:'overview',opened:'',
- message:'',error:'',busy:false,workPage:0,backStack:[],isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestVerification:null,guestOfferLink:null,guestOffer:null,guestOfferError:'',guestReferenceLink:null,guestReferenceUpload:null,guestReferenceError:'',supportDraft:null,contactPage:1,contactKind:'general'};
+ message:'',error:'',busy:false,workPage:0,backStack:[],linkedCommission:'',isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestVerification:null,guestOfferLink:null,guestOffer:null,guestOfferError:'',guestReferenceLink:null,guestReferenceUpload:null,guestReferenceError:'',supportDraft:null,contactPage:1,contactKind:'general'};
 const setBusy=value=>{state.busy=value;root.dataset.ipsBusy=String(value)};
 setBusy(false);
 // Every screen has a Back control. Native browser Back restores the same in-app context.
 const snap=()=>({page:state.page,tab:state.tab,opened:state.opened,
- service:state.service,category:state.category,rootLens:state.rootLens,supportDraft:state.supportDraft});
+ service:state.service,category:state.category,rootLens:state.rootLens,supportDraft:state.supportDraft,linkedCommission:state.linkedCommission});
 const remember=()=>{
  state.backStack.push(snap());
  if(state.backStack.length>35)state.backStack.shift();
@@ -1289,7 +1289,8 @@ async function quoteDetail(q,a){
     textarea('Reason for revision','reason','Document what changed from the previous offer'),
     'Issue revised quotation')):'';
  const summary='<div class="case-summary"><div class="kicker">ENQUIRY / '+e(q.id)+'</div><h3>'+
-   e(q.subject)+'</h3><p>'+e(q.requirements)+'</p><div class="separator"></div>'+
+   e(q.subject)+'</h3><p>'+e(q.requirements)+'</p>'+
+   (q.priorCommissionId?'<p><strong>Linked previous job:</strong> '+e(q.priorCommissionId)+' · '+e(q.engagementType==='returning_engagement'?'New engagement':'Additional scope')+'. Separate written acceptance is required; earlier terms are unchanged.</p>':'')+'<div class="separator"></div>'+
    '<div class="case-flow"><span>'+e(q.academicLevel)+'</span><span>'+e(q.serviceName)+'</span>'+
    stat(q.status)+'</div>'+(q.requiredTools?.length?'<p><strong>Required software:</strong> '+e(q.requiredTools.join(', '))+'</p>':'')+'<p><strong>Requested deadline:</strong> '+e(q.deadline||'To be agreed')+'</p>'+
    (q.offerVersion?'<p><strong>Quotation version:</strong> '+e(q.offerVersion)+'</p>'+
@@ -1529,6 +1530,7 @@ async function commissionDetail(p,a){
  };
  const overview='<div class="case-summary"><span class="kicker">ACADEMIC JOB / '+e(p.id)+'</span>'+
   '<h3>'+e(p.subject)+'</h3><p>'+e(p.requirements)+'</p>'+
+  (p.priorCommissionId&&a.role!=='specialist'?'<p><strong>Linked previous job:</strong> '+e(p.priorCommissionId)+' · '+e(p.engagementType==='returning_engagement'?'New engagement':'Additional scope')+'. Separate accepted scope and payment record.</p>':'')+
   '<div class="case-actions">'+stat(p.status)+
    '<span class="pill">'+e(p.serviceName)+'</span></div>'+
   (p.requiredTools?.length?'<p><strong>Required software:</strong> '+e(p.requiredTools.join(', '))+'</p>':'')+

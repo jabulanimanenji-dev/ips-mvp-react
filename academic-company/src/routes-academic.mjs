@@ -394,8 +394,9 @@ export function registerAcademicRoutes(ctx){
   if(channel==='telegram'&&!req.actor.telegramLinked)
    return res.status(409).json({error:'Your Telegram chat must be verified through the IPS bot before this private reply option can be used.'});
   const q=quoteBase({...input,contactChannel:channel},valid,req.actor);
-  if(input.priorCommissionId){
-   const prior=await db.projects.findOne({id:String(input.priorCommissionId),studentId:req.actor.id});
+  if(input.priorCommissionId!==undefined&&input.priorCommissionId!==''){
+   if(!validAcademicReference('commission',input.priorCommissionId))return res.status(400).json({error:'Enter an exact academic job reference.'});
+   const prior=await db.projects.findOne({id:input.priorCommissionId,studentId:req.actor.id});
    if(!prior)return denial(res);
    q.priorCommissionId=prior.id;
    q.engagementType=['completed','cancelled','closed'].includes(prior.status)?'returning_engagement':'additional_scope';

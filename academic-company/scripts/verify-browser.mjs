@@ -592,7 +592,13 @@ try{
   await studentPage.getByRole('heading',{name:'Job messages'}).waitFor();
   await studentPage.locator('form[data-form=case-upload] input[name=upload]').waitFor();
   await studentPage.locator('form[data-form=commission-message]').waitFor();
+  // Global Back restores the immediately preceding linked support record.
   await studentPage.locator('.workmain').getByRole('button',{name:'← Back',exact:true}).click();
+  await studentPage.getByRole('button',{name:'Return to linked record'}).waitFor();
+  await studentPage.getByRole('button',{name:'Return to linked record'}).click();
+  await studentPage.getByRole('heading',{name:'Work, messages & delivery'}).waitFor();
+  // Case-local Back intentionally returns to its worklist regardless of origin.
+  await studentPage.getByRole('button',{name:'← Back to jobs',exact:true}).click();
   await studentPage.locator('.record').first().waitFor();
   await studentPage.getByRole('button',{name:'Inbox & messages'}).first().click();
   await studentPage.getByRole('heading',{name:'Inbox & conversations'}).waitFor();
