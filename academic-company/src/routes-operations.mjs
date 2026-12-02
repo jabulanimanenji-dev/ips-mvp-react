@@ -14,6 +14,7 @@ import {departments,caseCoveragePolicy,managerMayTransfer,replacementFilter,case
 import {deliveryRetryFilter,mayRetryDelivery,deliveryExceptionStates} from './communication-identity.mjs';
 import {canInspectDelivery,canRetryDelivery,currentDeliveryAuthority} from './communication-consent.mjs';
 import {holdAuthority,holdTransition} from './commission-hold.mjs';
+import {supportFilter as privateSupportFilter} from './support-review.mjs';
 import {persistNewDocument,uncertainDocumentIncident} from './document-persistence.mjs';
 import {ensureDeliveryProjection,escalationJob} from './communication-recovery.mjs';
 import {GUEST_REFERENCE_MAX,guestReferenceAccess,guestReferenceHistory,guestReferenceIds,guestReferenceVisible,guestReferenceReceipt} from './guest-reference.mjs';
@@ -288,11 +289,7 @@ export function registerOperationsRoutes(ctx){
   const cFilter=a.role==='student'?{studentId:a.id}:
    a.role==='specialist'?{specialistId:a.id}:
    a.role==='root'?{}:staff(a)?caseFilter(a):{id:'none'};
-  const supportFilter=a.role==='root'||a.role==='manager'&&a.department==='client_relations'?{}:
-   a.role==='staff'&&a.department==='client_relations'?
-    {$or:[{assignedTo:a.id},{assignedTo:''},{assignedTo:null},
-     {assignedTo:{$exists:false}}]}:
-   a.role==='student'||a.role==='specialist'?{ownerId:a.id}:{id:'none'};
+  const supportFilter=privateSupportFilter(a);
   const projections=(type,service,statusValue,updatedAt)=>({$project:{
    _id:0,type:{$literal:type},id:'$id',subject:'$subject',
    service:typeof service==='string'&&service.startsWith('$')?service:{$literal:service},

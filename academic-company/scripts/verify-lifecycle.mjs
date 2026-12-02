@@ -1360,6 +1360,50 @@ try{
    message:'IPS has reviewed your reopened issue and will send the remaining clarification.'}));
   await call('/support/'+id+'/resolve',withAuth(studentCookie,{}));
  });
+ await assertCheck('Confidential complaint escalates the same record; implicated staff cannot view, assign, reply or resolve',async()=>{
+  const governanceMail=emailFor('independent-review-manager'),password='GovernanceAcademic2026!';
+  const invited=await call('/administration/invite',withAuth(rootCookie,{name:'Evaluation Independent Governance Reviewer',email:governanceMail,department:'governance'}),201);
+  const reviewerId=invited.data.employee.id;
+  const reviewerCookie=(await call('/auth/invitation/accept',{method:'POST',body:{email:governanceMail,token:token(await inbox(governanceMail,'Your IPS Academic Services department invitation'),'invite'),password,confirmPassword:password}})).cookie;
+  const created=await call('/support',withAuth(studentCookie,{subject:'Confidential escalation fictional support issue',message:'Please explain the original academic support interaction and preserve the private conversation.'}),201);
+  const id=created.data.ticket.id,staff=await db.collection('academic_accounts').findOne({email:staffMail});
+  await call('/support/'+id+'/reply',withAuth(staffCookie,{message:'Original fictional response retained as evidence.'}));
+  await call('/support/'+id+'/resolve',withAuth(studentCookie,{}));
+  await call('/support/'+id+'/escalate',withAuth(otherCookie,{category:'employee_conduct',reason:'An unrelated person cannot request an investigation into another case.'}),403);
+  const escalated=await call('/support/'+id+'/escalate',withAuth(studentCookie,{category:'employee_conduct',reason:'Please independently review the previous employee response and preserve the original conversation.'}));
+  assert.equal(escalated.data.ticket.id,id);assert.equal(escalated.data.ticket.status,'open');assert.equal(escalated.data.ticket.assignedTo,'');
+  const store=db.collection('academic_support_cases'),current=await store.findOne({id});
+  assert.ok(current.independentReview.excludedActorIds.includes(staff.id));assert.equal(current.escalationHistory[0].priorStatus,'closed');
+  assert.equal(current.replies.length,3);
+  assert.equal((await store.countDocuments({id})),1);
+  for(const cookie of [staffCookie,managerCookie,otherCookie,reviewerCookie]){
+   assert.ok(!(await call('/support',{cookie})).data.tickets.some(t=>t.id===id));
+   assert.ok(!(await call('/operations/inbox?search='+encodeURIComponent(id),{cookie})).data.inbox.some(x=>x.type==='support'&&x.id===id),'Confidential case must not appear in unauthorized inbox');
+   await call('/support/'+id+'/reply',withAuth(cookie,{message:'Unauthorized complaint response.'}),403);
+   await call('/support/'+id+'/resolve',withAuth(cookie,{outcome:'Unauthorized conclusion.'}),403);
+  }
+  await call('/support/'+id+'/claim',withAuth(staffCookie,{}),409);
+  await call('/support/'+id+'/assign',withAuth(managerCookie,{assigneeId:staff.id}),403);
+  await call('/support/'+id+'/assign',withAuth(rootCookie,{assigneeId:staff.id,reason:'The previous employee cannot independently investigate.',conflictChecked:true}),403);
+  await call('/support/'+id+'/assign',withAuth(rootCookie,{assigneeId:reviewerId,reason:'An assessment of independent reviewer allocation.'}),400);
+  await call('/support/'+id+'/assign',withAuth(rootCookie,{assigneeId:reviewerId,reason:'The named implicated employee must not investigate.',conflictChecked:true,implicatedActorId:reviewerId}),403);
+  await call('/support/'+id+'/assign',withAuth(rootCookie,{assigneeId:reviewerId,reason:'Independent Governance manager not involved in the original interaction; conflict checked.',conflictChecked:true,implicatedActorId:staff.id}));
+  assert.ok((await call('/support',{cookie:reviewerCookie})).data.tickets.some(t=>t.id===id));
+  await call('/support/'+id+'/resolve',withAuth(studentCookie,{outcome:'Complainant cannot determine the investigation.'}),403);
+  await call('/support/'+id+'/resolve',withAuth(reviewerCookie,{}),400);
+  await call('/support/'+id+'/reply',withAuth(reviewerCookie,{message:'The original written exchange is under independent review.'}));
+  await call('/support/'+id+'/resolve',withAuth(reviewerCookie,{outcome:'Reviewed the fictional exchange; provide a written explanation and preserve the underlying records. No misconduct finding is presumed.'}));
+  const closed=await store.findOne({id});assert.equal(closed.closedBy,reviewerId);assert.equal(closed.reviewOutcomes.length,1);
+  const reopened=await call('/support/'+id+'/reopen',withAuth(studentCookie,{reason:'Additional fictional information requires the same independent reviewer.'}));
+  assert.equal(reopened.data.ticket.id,id);assert.equal(reopened.data.ticket.assignedTo,reviewerId);
+  assert.equal((await store.findOne({id})).reviewOutcomes.length,1);
+  const direct=await call('/support',withAuth(specialistCookie,{category:'confidentiality',subject:'Confidential Specialist concern',message:'Fictional Specialist reports a possible inappropriate disclosure for independent assessment.'}),201);
+  assert.ok(direct.data.ticket.independentReview);assert.equal(direct.data.ticket.priority,'high');
+  assert.ok(!(await call('/support',{cookie:staffCookie})).data.tickets.some(t=>t.id===direct.data.ticket.id));
+  const employee=await call('/support',withAuth(staffCookie,{category:'specialist_conduct',subject:'Confidential employee concern',message:'Fictional employee reports a Specialist conduct concern for independent assessment.'}),201);
+  assert.ok(employee.data.ticket.independentReview);await call('/support/'+employee.data.ticket.id+'/resolve',withAuth(staffCookie,{}),403);
+  console.log('SCENARIO WITNESS U06 U07 U08 U17: confidential complaint route, independent allocation, conflict exclusion, prior evidence and outcome preserved across escalation/reopen; separate Specialist and employee reports');
+ });
  await assertCheck('Routine support handoffs need no narrative and do not silently reassign the same owner',async()=>{
   const created=await call('/support',withAuth(studentCookie,{
    subject:'Academic support delegation check',

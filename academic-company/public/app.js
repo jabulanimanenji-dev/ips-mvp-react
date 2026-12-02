@@ -446,10 +446,11 @@ function departmentsForRole(a){
   ['quotes','Enquiries'],['students','Students'],['specialists','Specialists'],
   ['commissions','Academic jobs'],['quality','Quality review'],['root-students','Student workspace'],
   ['root-specialists','Specialist workspace'],['workforce','Team & managers'],
-  ['finance','Finance'],['audit','Audit']];
+  ['finance','Finance'],['support','Support'],['audit','Audit']];
  const t=[['overview','Overview'],['inbox','Inbox & messages'],['notifications',a.department==='communications'?'Updates & delivery':'Updates'],['queues','My queue']];
  if(['client_relations','specialist_network','governance'].includes(a.department))t.push(['contacts','Public contacts']);
- if(a.department==='client_relations')t.push(['quotes','Enquiries'],['students','Students'],['support','Support']);
+ t.push(['support','Support']);
+ if(a.department==='client_relations')t.push(['quotes','Enquiries'],['students','Students']);
  if(a.department==='academic_delivery')t.push(['commissions','Academic jobs']);
  if(a.department==='specialist_network')t.push(['specialists','Specialists']);
  if(a.department==='quality_assurance')t.push(['quality','Quality review']);
@@ -645,6 +646,7 @@ async function loadTab(activeEpoch){
      x.type==='delivery'||x.type==='alert'?b('Review exceptions','queue-notifications',x.id,'primary'):
      x.type==='specialist'?b('Review application','queue-specialist',x.id,'primary'):
      x.type==='contact'?b('Open written request','queue-contact',x.id,'primary'):
+     x.type==='support'?b('Open confidential review','queue-support',x.id,'primary'):
      !x.ownerId&&a.role!=='root'&&a.department===x.departmentId&&
       ['academic_delivery','quality_assurance'].includes(x.departmentId)?
       b('Claim and open','queue-claim',x.id,'primary'):
@@ -819,9 +821,11 @@ async function loadTab(activeEpoch){
  }else if(tab==='support'){
   const d=await api('/support');
   if(state.opened)html=await supportDetail(d.tickets.find(t=>t.id===state.opened));
-  else html=(['student','specialist'].includes(a.role)&&canSimulate?
-   panel('Ask IPS for help','',
-   form('support',field('Subject','subject')+textarea('Message','message','What do you need help with?'),'Send message')):'')+
+  else html=(a.role!=='root'&&canSimulate?
+   panel('Ask IPS for help or report a complaint','Sensitive complaints go directly to independent review rather than the ordinary support queue.',
+   form('support',options('Type of request','category',[
+    ...(['student','specialist'].includes(a.role)?[['academic_service','Academic service or access assistance']]:[]),...supportReviewCategories])+
+    field('Subject','subject')+textarea('Message','message','Describe the issue, relevant record references, and any person involved'),'Send message')):'')+
    panel('Support conversations','',d.tickets.length?'<div class="small-list">'+d.tickets.map(t=>
     record(t.subject,t.replies?.at(-1)?.message,t.id,t.status,b('Open conversation','support-open',t.id))).join('')+'</div>':
     empty('No support cases yet.'))+
@@ -1527,14 +1531,27 @@ async function commissionDetail(p,a){
    upload+actions+'</div><section class="case-chat"><h3>Job messages</h3>'+
    '<p>Communication stays attached to the academic job.</p>'+conversation+'</section></div></section>';
 }
+const supportReviewCategories=[['employee_conduct','Employee conduct complaint'],['specialist_conduct','Specialist conduct complaint'],['confidentiality','Confidentiality concern'],['suspected_fraud','Suspected fraud or misconduct'],['serious_complaint','Serious complaint'],['higher_level_review','Higher-level independent review']];
 async function supportDetail(t){
- if(!t)return '';
- const a=state.rootLens?.account||state.account;
- const company=['root','manager','staff'].includes(a.role);
- const canOwn=company&&(a.role==='root'||a.department==='client_relations');
- const owned=!!t.assignedTo&&t.assignedTo===a.id;
+ if(!t)return '<p>This support case is not available in your authorized list.</p>';
+ const a=state.rootLens?.account||state.account,company=['root','manager','staff'].includes(a.role);
+ const restricted=!!t.independentReview,owner=a.id===t.ownerId,owned=!!t.assignedTo&&t.assignedTo===a.id;
+ const excluded=t.independentReview?.excludedActorIds||[];
+ const reviewer=restricted&&owned&&!owner&&!excluded.includes(a.id)&&(a.role==='root'||a.role==='manager'&&a.department==='governance');
+ const canOwn=!restricted&&company&&(a.role==='root'||a.department==='client_relations')&&!owner;
  let assignment='';
- if(t.status==='open'&&canOwn){
+ if(t.status==='open'&&restricted&&a.role==='root'){
+  const r=await api('/administration/people?role=manager&pageSize=100',{operator:true});
+  const people=[{id:a.id,name:'Nyoro Root Admin'},...r.people.filter(p=>p.department==='governance'&&p.status==='active')]
+   .filter(p=>p.id!==t.ownerId&&!excluded.includes(p.id));
+  assignment=panel('Allocate independent reviewer','Review the reported conflict before assigning. The complainant and implicated participants may not investigate.',
+   people.length?form('support-assign','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+
+    options('Independent reviewer','assigneeId',people.map(p=>[p.id,p.name||p.id]))+
+    field('Implicated account reference (if identified)','implicatedActorId','text','Account ID',false)+
+    textarea('Conflict assessment and reason','reason','Explain why this reviewer is independent of the reported issue')+
+    '<label class="field"><input type="checkbox" name="conflictChecked" required> I checked that this reviewer is not the complainant or an implicated participant.</label>',
+    'Assign independent reviewer'):'<p>No independent reviewer is currently available. Keep the case open for authorized independent handling.</p>');
+ }else if(t.status==='open'&&canOwn){
   const claim=!t.assignedTo?b('Take responsibility','support-claim',t.id,'primary'):'';
   let transfer='';
   if(a.role==='root'||a.role==='manager'&&a.department==='client_relations'){
@@ -1543,37 +1560,31 @@ async function supportDetail(t){
    transfer=people.length?form('support-assign',
     '<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+
     options('Responsible Client Relations employee','assigneeId',people.map(p=>[p.id,p.name||p.email]))+
-    textarea('Optional handoff note','reason','Only if additional context is needed',false),
-    'Assign support owner'):'';
+    textarea('Optional handoff note','reason','Only if additional context is needed',false),'Assign support owner'):'';
   }
-  assignment=(claim?'<div class="case-actions quick-owner-action">'+claim+
-   '<span class="subtle">You can also reply directly; IPS will record responsibility automatically.</span></div>':'')+
-   (transfer?'<details class="optional-admin-tools"><summary>Change responsible employee</summary>'+
-    '<p>Use this only to delegate or transfer a support case. Ownership history is recorded automatically.</p>'+
-    transfer+'</details>':'');
+  assignment=(claim?'<div class="case-actions quick-owner-action">'+claim+'<span class="subtle">You can also reply directly; IPS will record responsibility automatically.</span></div>':'')+
+   (transfer?'<details class="optional-admin-tools"><summary>Change responsible employee</summary><p>Ownership history is recorded automatically.</p>'+transfer+'</details>':'');
  }
- const canRespond=t.status==='open'&&(!company||a.role==='root'||owned||canOwn&&!t.assignedTo);
- const canReopen=t.status==='closed'&&(a.role==='root'||a.id===t.ownerId||
-    a.role==='manager'&&a.department==='client_relations');
- const reopen=canReopen?panel('Need more assistance?',
-   'Continue this same support case without creating a duplicate request.',
-   form('support-reopen','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+
-    textarea('What still needs attention?','reason','Explain what is unresolved or has changed.'),
-    'Reopen support case')):'';
+ const canRespond=t.status==='open'&&(restricted?(owner||reviewer):(!company||a.role==='root'||owned||canOwn&&!t.assignedTo));
+ const canReopen=t.status==='closed'&&(a.role==='root'||owner||(restricted?reviewer:a.role==='manager'&&a.department==='client_relations'));
+ const reopen=canReopen?panel('Need more assistance?','Continue this same support case without creating a duplicate request.',
+   form('support-reopen','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+textarea('What still needs attention?','reason','Explain what is unresolved or has changed.'),'Reopen support case')):'';
+ const canEscalate=!restricted&&(owner||a.role==='root'||a.role==='manager'&&a.department==='client_relations'&&owned);
+ const escalation=canEscalate?panel('Request independent review','The original case and conversation will be preserved and transferred out of the ordinary handling team.',
+  form('support-escalate','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+options('Reason for independent review','category',supportReviewCategories)+
+   textarea('Explain the concern','reason','Describe the unresolved concern and any person involved'),'Request independent review')):'';
  return '<div class="mt"><div class="toolbar">'+b('← Back to support','close-case')+'</div>'+
-  panel('Support case '+t.id,'Written assistance, case ownership and resolution history.',
-  '<p><strong>Status:</strong> '+e(readableStatus(t.status))+
-  ' · <strong>Responsible:</strong> '+e(t.assignedTo||'IPS Client Relations queue')+'</p>'+
-  '<div class="messages">'+(t.replies||[]).map(r=>
-    '<div class="message"><small>'+e(r.role)+' · '+date(r.at)+'</small><p>'+e(r.message)+'</p></div>').join('')+'</div>'+
-  (canRespond?form('support-reply',
-   '<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+
-   textarea('Private reply','message','Write the next helpful response'),'Send secure reply')+
-   '<div class="action-row">'+b('Resolve support case','support-close',t.id)+'</div>':
-   t.status==='closed'?'<p>This case was closed. Reopen it if something remains unresolved.</p>':
-   '<p>This case has another responsible employee. Ask a Manager to transfer it if necessary.</p>'))+
-   reopen+assignment+'</div>';
+  panel('Support case '+t.id,restricted?'Confidential independent complaint review. The previous handling team cannot access or decide this investigation.':'Written assistance, case ownership and resolution history.',
+  '<p><strong>Status:</strong> '+e(readableStatus(t.status))+' · <strong>Responsible:</strong> '+e(t.assignedTo||(restricted?'Independent review allocation pending':'IPS Client Relations queue'))+'</p>'+
+  (restricted?'<p><strong>Review type:</strong> '+e(t.independentReview.category.replaceAll('_',' '))+'</p>':'')+
+  '<div class="messages">'+(t.replies||[]).map(r=>'<div class="message"><small>'+e(r.role)+' · '+date(r.at)+'</small><p>'+e(r.message)+'</p></div>').join('')+'</div>'+
+  (canRespond?form('support-reply','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+textarea('Private reply','message','Write the next helpful response'),'Send secure reply')+
+   (restricted?(reviewer?form('support-review-resolve','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+textarea('Investigation outcome and next steps','outcome','Record the reasoned conclusion without presuming misconduct'),'Conclude independent review'):''):
+    '<div class="action-row">'+b('Resolve support case','support-close',t.id)+'</div>'):
+   t.status==='closed'?'<p>This case was closed. Reopen it if something remains unresolved.</p>':'<p>The case awaits its authorized reviewer.</p>'))+
+   reopen+assignment+escalation+'</div>';
 }
+
 function render(){
  if(!state.catalogue){root.textContent='IPS Academic Services is loading…';return}
  if(state.rootEntry&&state.account&&state.account.role!=='root')return rootForbidden();
@@ -1997,7 +2008,9 @@ async function submit(name,formNode){
  if(name==='quality'){await api('/academic/commissions/'+encodeURIComponent(id)+'/quality',{method:'POST',operator:state.account?.role==='root',body:data});return 'Academic QA decision recorded and responsible parties notified.'}
  if(name==='student-decision'){await api('/academic/commissions/'+encodeURIComponent(id)+'/student-decision',{method:'POST',body:data});return 'Your academic delivery decision is saved.'}
  if(name==='commission-message'){await api('/academic/commissions/'+encodeURIComponent(id)+'/messages',{method:'POST',body:data});return 'Message sent and attached to this academic job.'}
- if(name==='support'){await api('/support',{method:'POST',body:data});return 'Your written academic support case is in the IPS Client Relations queue.'}
+ if(name==='support'){const r=await api('/support',{method:'POST',body:data});return r.ticket.independentReview?'Your confidential complaint was received for independent review.':'Your written academic support case is in the IPS Client Relations queue.'}
+ if(name==='support-escalate'){await api('/support/'+encodeURIComponent(data.ticketId)+'/escalate',{method:'POST',body:{category:data.category,reason:data.reason}});return 'Original support case transferred to confidential independent review.'}
+ if(name==='support-review-resolve'){await api('/support/'+encodeURIComponent(data.ticketId)+'/resolve',{method:'POST',body:{outcome:data.outcome}});return 'Independent investigation outcome recorded and shared with the complainant.'}
  if(name==='support-reply'){
   const result=await api('/support/'+encodeURIComponent(data.ticketId)+'/reply',
    {method:'POST',body:{message:data.message}});
@@ -2026,7 +2039,7 @@ async function submit(name,formNode){
  }
  if(name==='support-assign'){
   const result=await api('/support/'+encodeURIComponent(data.ticketId)+'/assign',
-   {method:'POST',body:{assigneeId:data.assigneeId,reason:data.reason}});
+   {method:'POST',body:{assigneeId:data.assigneeId,reason:data.reason,implicatedActorId:data.implicatedActorId||'',conflictChecked:data.conflictChecked==='on'}});
   return result.alreadyAssigned?'This employee is already responsible for the support case.':
    'Support ownership recorded; the responsible employee has been notified.';
  }
@@ -2263,6 +2276,7 @@ document.addEventListener('click',async ev=>{
 if(act==='service'){remember();state.service=id;state.page='service';serviceDetail();return}
  if(act==='request-service'){remember();state.service=id;state.page='quote';quote();return}
  if(['tab-commissions','tab-queues','tab-root-students','tab-root-specialists'].includes(act)){remember();state.tab=act.slice(4);state.opened='';state.message='';state.error='';render();return}
+ if(act==='queue-support'){remember();state.tab='support';state.opened=id;state.message='';state.error='';render();return}
  if(['quote-detail','commission-open','support-open','worklog-review','finance-dispute-open'].includes(act)){remember();state.opened=state.opened===id?'':id;render();return}
  if(act==='scope-form'||act==='offer-form'){
   const anchor=action.closest('.record');const markup=act==='scope-form'?

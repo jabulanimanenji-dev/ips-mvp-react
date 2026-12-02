@@ -1091,6 +1091,47 @@ try{
   await overflow(studentPage);
   await screen(studentPage,'43-reopen-original-support-conversation');
  });
+ await pass('Independent complaint escalation preserves the case and excludes the original employee',async()=>{
+  const subject='Browser support reopened without another ticket';
+  await studentPage.locator('.sidebar').getByRole('button',{name:'Support',exact:true}).click();
+  await studentPage.locator('.record').filter({hasText:subject}).getByRole('button',{name:'Open conversation'}).click();
+  const escalate=studentPage.locator('form[data-form=support-escalate]');
+  await escalate.locator('select[name=category]').selectOption('employee_conduct');
+  await escalate.locator('textarea[name=reason]').fill('Please independently examine the previous fictional staff response while retaining the written record.');
+  await escalate.getByRole('button',{name:'Request independent review'}).click();
+  await studentPage.getByText('Original support case transferred to confidential independent review.').waitFor();
+  const stored=await mongo.db.collection('academic_support_cases').findOne({subject});
+  assert.ok(stored.independentReview.excludedActorIds.includes(staff.id));assert.equal(stored.assignedTo,'');
+  await studentPage.getByText('Independent review allocation pending',{exact:false}).waitFor();
+  await screen(studentPage,'49-confidential-complaint-escalated');
+  await staffPage.locator('.sidebar').getByRole('button',{name:'Support',exact:true}).click();
+  await staffPage.getByText('Support conversations',{exact:true}).waitFor();
+  assert.equal(await staffPage.locator('.record').filter({hasText:subject}).count(),0);
+  const reviewer=await mongo.db.collection('academic_accounts').findOne({role:'manager',department:'governance',name:'Evaluation Independent Governance Reviewer'});
+  assert.ok(reviewer?.id);
+  await rootPage.locator('.sidebar').getByRole('button',{name:'Support',exact:true}).click();
+  await rootPage.locator('.record').filter({hasText:subject}).getByRole('button',{name:'Open conversation'}).click();
+  const assign=rootPage.locator('form[data-form=support-assign]');
+  await assign.locator('select[name=assigneeId]').selectOption(reviewer.id);
+  await assign.locator('textarea[name=reason]').fill('Independent Governance reviewer was not involved in the original fictional support interaction.');
+  await assign.locator('input[name=implicatedActorId]').fill(staff.id);
+  await assign.locator('input[name=conflictChecked]').check();
+  await assign.getByRole('button',{name:'Assign independent reviewer'}).click();
+  await rootPage.getByText('Support ownership recorded; the responsible employee has been notified.').waitFor();
+  await screen(rootPage,'50-conflict-checked-independent-allocation');
+  const reviewerPage=await pageOpen(false);await signIn(reviewerPage,reviewer.email,'GovernanceAcademic2026!');
+  await reviewerPage.locator('.sidebar').getByRole('button',{name:'Support',exact:true}).click();
+  await reviewerPage.locator('.record').filter({hasText:subject}).getByRole('button',{name:'Open conversation'}).click();
+  const outcome=reviewerPage.locator('form[data-form=support-review-resolve]');
+  await outcome.locator('textarea[name=outcome]').fill('Independent review of the fictional exchange completed. Provide the remaining explanation and retain the evidence without presuming misconduct.');
+  await outcome.getByRole('button',{name:'Conclude independent review'}).click();
+  await reviewerPage.getByText('Independent investigation outcome recorded and shared with the complainant.').waitFor();
+  const closed=await mongo.db.collection('academic_support_cases').findOne({id:stored.id});
+  assert.equal(closed.closedBy,reviewer.id);assert.equal(closed.status,'closed');assert.equal(closed.reviewOutcomes.length,1);
+  await screen(reviewerPage,'51-independent-review-outcome');
+  await overflow(reviewerPage);
+  console.log('SCENARIO WITNESS U06 U17: same confidential complaint, prior employee excluded, root allocated independent governance reviewer, written conclusion');
+ });
  await pass('Client Relations staff claims academic enquiry and opens private ownership workroom',async()=>{
   const created=await studentPage.evaluate(async()=>{
    const res=await fetch('/api/academic/quotes',{method:'POST',credentials:'same-origin',

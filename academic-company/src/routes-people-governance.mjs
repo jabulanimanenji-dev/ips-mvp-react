@@ -1,5 +1,6 @@
 // Governance of live IPS people without deleting Root or historical obligations.
 import {activeAssignmentFilter,pendingOfferFilter,withdrawSpecialistOffers} from './specialist-continuity.mjs';
+import {ordinarySupport,independentSupport} from './support-review.mjs';
 const employee=a=>a&&['manager','staff'].includes(a.role);
 const canRead=(actor,target)=>actor?.role==='root'||
  actor?.role==='manager'&&(
@@ -24,7 +25,8 @@ function duties(db,target){
  const list=[];
  if(target.department==='client_relations')list.push(
   {key:'quotations',collection:db.quotes,field:'assignedTo',filter:openQuote,history:'ownershipHistory'},
-  {key:'support',collection:db.support,field:'assignedTo',filter:openSupport,history:'ownershipHistory'});
+  {key:'support',collection:db.support,field:'assignedTo',filter:{...openSupport,...ordinarySupport},history:'ownershipHistory'});
+ if(target.department==='governance')list.push({key:'independentSupport',collection:db.support,field:'assignedTo',filter:{...openSupport,...independentSupport},history:'ownershipHistory',returnToRoot:true});
  if(target.department==='finance')list.push({key:'billingDisputes',collection:db.billingDisputes,
   field:'assignedTo',filter:{status:{$in:['open','reviewing']}},history:'ownershipHistory'});
  const fields=ownerFields[target.department];
@@ -177,7 +179,7 @@ export function registerPeopleGovernanceRoutes(ctx){
   // concurrent case decisions or a repeated handover cannot overwrite a new owner.
   // This is a resumable multi-collection action, not an all-or-nothing transaction.
   for(const d of duties(db,target)){
-   const at=now(),set={[d.field]:replacement.id,updatedAt:at};
+   const at=now(),to=d.returnToRoot?'':replacement.id,set={[d.field]:to,updatedAt:at};
    if(d.field==='assignedTo')set.assignedAt=at;
    if(d.key==='quotations'){set.assignedBy=req.actor.id;set.ownerAssignedAt=at}
    if(d.managerField)set[d.managerField]=replacement.role==='manager'?replacement.id:replacement.managerId||'';
@@ -186,11 +188,12 @@ export function registerPeopleGovernanceRoutes(ctx){
    for(const record of records){
     const changed=await d.collection.updateOne({id:record.id,...d.filter,[d.field]:target.id},{
      $set:set,$push:{[d.history]:{action:'workforce_handover',department:target.department,
-      from:target.id,to:replacement.id,by:req.actor.id,reason,at}}});
+      from:target.id,to,by:req.actor.id,reason,at}}});
     if(changed.modifiedCount){count++;await audit(req.actor,'academic_workforce_case_handed_over',record.id,
-     {kind:d.key,from:target.id,to:replacement.id,reason})}
+     {kind:d.key,from:target.id,to,reason})}
    }
    transferred[d.key]=count;
+   if(d.returnToRoot&&count)await notify(rootEmail,'Confidential investigations returned to Root for fresh conflict-checked allocation.','workforce');
   }
   const remaining=await workload(db,target);
   await audit(req.actor,'academic_employee_workload_handover',target.id,

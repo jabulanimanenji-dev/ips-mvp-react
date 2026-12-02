@@ -3,6 +3,7 @@ import {currentDeliveryAuthority} from './communication-consent.mjs';
 import {recoverChallengeDeliveries} from './challenge-delivery.mjs';
 // Central IPS communications, support ownership, academic queues and safe automation.
 import {publicDocument} from './security.mjs';
+import {reviewCategories,ordinarySupport,independentSupport,excluded,reviewActor,supportFilter,canSeeSupport,reviewFence,priorParticipants,supportView} from './support-review.mjs';
 import {reconcileResendDelivery} from './routes-resend-webhook.mjs';
 import {caseFilter} from './case-access.mjs';
 import {recoverIneligiblePendingOffers,ensureCoverageNotice} from './specialist-continuity.mjs';
@@ -52,38 +53,38 @@ const governanceAlertKinds=['communication_failure','communication_projection_er
  'academic_work_aging','academic_clarification_aging','academic_delivery_aging','academic_deadline_missed','allocation_unavailable','specialist_coverage'];
 export function registerSupportRoutes(ctx){
  const {app,db,rootEmail,notify,audit,authorize,department,wrap,now,uid}=ctx;
- const canSee=(a,t)=>a&&(a.role==='root'||a.id===t.ownerId||
-  (['manager','staff'].includes(a.role)&&a.department==='client_relations'));
- const view=t=>publicDocument(t);
+ const canSee=canSeeSupport;
+ const view=(t,a)=>supportView(publicDocument(t),a);
  app.post('/api/support',wrap(async(req,res)=>{
-  if(!authorize(req,res,['student','specialist']))return;
+  if(!authorize(req,res,['student','specialist','staff','manager']))return;
+  const category=String(req.body?.category||'academic_service');
+  if(!['academic_service',...reviewCategories].includes(category))return res.status(400).json({error:'Choose a supported academic support or complaint category.'});
+  const restricted=reviewCategories.includes(category);
+  if(!restricted&&['staff','manager'].includes(req.actor.role))return res.status(403).json({error:'Employee reports require the confidential complaint route.'});
   const subject=String(req.body?.subject||'').trim(),message=String(req.body?.message||'').trim();
   if(subject.length<5||subject.length>180||message.length<15||message.length>5000)
    return res.status(400).json({error:'Explain the academic-service issue with a clear subject and written message.'});
   const item={id:uid('IPS-S'),ownerId:req.actor.id,ownerRole:req.actor.role,
-   subject,category:String(req.body?.category||'academic_service').slice(0,60),
-   status:'open',priority:'normal',assignedTo:'',createdAt:now(),updatedAt:now(),
+   subject,category,
+   ...(restricted?{independentReview:{category,requestedBy:req.actor.id,requestedAt:now(),excludedActorIds:[]}}:{}),
+   status:'open',priority:restricted?'high':'normal',assignedTo:'',createdAt:now(),updatedAt:now(),
    replies:[{actorId:req.actor.id,role:req.actor.role,message,at:now()}]};
   await db.support.insertOne(item);
-  await notify(rootEmail,'New IPS Academic Services support request '+item.id,'support');
+  await notify(rootEmail,(restricted?'Confidential complaint requires independent allocation: ':'New IPS Academic Services support request ')+item.id,'support');
   await audit(req.actor,'academic_support_opened',item.id);
-  res.status(201).json({ticket:view(item)});
+  res.status(201).json({ticket:view(item,req.actor)});
  }));
  app.get('/api/support',wrap(async(req,res)=>{
   if(!authorize(req,res,['student','specialist','root','manager','staff']))return;
   const a=req.actor;
-  if(['manager','staff'].includes(a.role)&&a.department!=='client_relations')
-   return res.status(403).json({error:'Only Client Relations handles general academic support cases.'});
-  const filter=['student','specialist'].includes(a.role)?{ownerId:a.id}:
-   a.role==='staff'?{$or:[{assignedTo:a.id},{assignedTo:''},{assignedTo:null}]}:{};
-  res.json({tickets:(await db.support.find(filter).sort({updatedAt:-1}).limit(100).toArray()).map(view)});
+  res.json({tickets:(await db.support.find(supportFilter(a)).sort({updatedAt:-1}).limit(100).toArray()).map(t=>view(t,a))});
  }));
  // A support reply never silently changes accountable ownership. Explicitly claim,
  // hand off or revoke responsibility with a traceable assignment history.
  app.post('/api/support/:id/claim',wrap(async(req,res)=>{
   if(!department(req,res,['client_relations']))return;
   const at=now();
-  const t=await db.support.findOneAndUpdate({id:req.params.id,status:'open',
+  const t=await db.support.findOneAndUpdate({id:req.params.id,status:'open',...ordinarySupport,
    $or:[{assignedTo:''},{assignedTo:null},{assignedTo:{$exists:false}}]},
    {$set:{assignedTo:req.actor.id,assignedAt:at,updatedAt:at},
     $push:{ownershipHistory:{to:req.actor.id,by:req.actor.id,reason:'Responsibility claimed',at}}},
@@ -91,7 +92,7 @@ export function registerSupportRoutes(ctx){
   if(!t)return res.status(409).json({error:'This support case is closed or another employee already owns it.'});
   await audit(req.actor,'academic_support_claimed',t.id);
   await notify(t.ownerId,'An IPS representative is now responsible for support case '+t.id,'support');
-  res.json({ticket:view(t)});
+  res.json({ticket:view(t,req.actor)});
  }));
  app.post('/api/support/:id/assign',wrap(async(req,res)=>{
   if(!authorize(req,res,['root','manager']))return;
@@ -100,26 +101,71 @@ export function registerSupportRoutes(ctx){
   const optionalReason=String(req.body?.reason||'').trim();
   if(optionalReason&&(optionalReason.length<12||optionalReason.length>900))
    return res.status(400).json({error:'Optional handoff note must contain 12–900 characters.'});
-  const target=await db.accounts.findOne({id:String(req.body?.assigneeId||''),
-   verified:true,status:'active',department:'client_relations',role:{$in:['manager','staff']}});
-  if(!target)return res.status(400).json({error:'Choose an active Client Relations employee.'});
   const current=await db.support.findOne({id:req.params.id,status:'open'});
   if(!current)return res.status(409).json({error:'Only open support cases can be transferred.'});
-  if(current.assignedTo===target.id)return res.json({ticket:view(current),alreadyAssigned:true});
+  const restricted=!!current.independentReview,targetId=String(req.body?.assigneeId||'');
+  let extraExclusions=[];
+  if(restricted){
+   if(req.actor.role!=='root')return res.status(403).json({error:'Only Root may allocate a confidential independent review.'});
+   if(optionalReason.length<20||req.body?.conflictChecked!==true)
+    return res.status(400).json({error:'Document the independent reviewer selection and confirm the conflict-of-interest check.'});
+   const implicated=String(req.body?.implicatedActorId||'').trim();
+   if(implicated){
+    if(implicated!==rootEmail&&!await db.accounts.findOne({id:implicated},{projection:{id:1}}))
+     return res.status(400).json({error:'The identified implicated account reference is not recognized.'});
+    extraExclusions=[implicated];
+   }
+   if(targetId===current.ownerId||excluded(current,targetId)||extraExclusions.includes(targetId))
+    return res.status(403).json({error:'The complainant or an implicated participant cannot investigate this complaint.'});
+  }
+  const target=restricted&&targetId===rootEmail?{id:rootEmail}:await db.accounts.findOne({id:targetId,
+   verified:true,status:'active',department:restricted?'governance':'client_relations',
+   role:restricted?'manager':{$in:['manager','staff']}});
+  if(!target)return res.status(400).json({error:restricted?'Choose an independent active Governance manager or unimplicated Root.':'Choose an active Client Relations employee.'});
+  if(current.assignedTo===target.id&&!extraExclusions.length)return res.json({ticket:view(current,req.actor),alreadyAssigned:true});
   const reason=optionalReason||(current.assignedTo?
    'Manager transferred responsibility to the selected Client Relations employee.':
    'Manager assigned an available Client Relations employee.');
   const at=now();
-  const t=await db.support.findOneAndUpdate({id:current.id,status:'open',
+  const t=await db.support.findOneAndUpdate({id:current.id,status:'open',updatedAt:current.updatedAt,
+   ...(restricted?{...independentSupport,'independentReview.excludedActorIds':{$ne:target.id}}:ordinarySupport),
    ...(current.assignedTo?{assignedTo:current.assignedTo}:
     {$or:[{assignedTo:''},{assignedTo:null},{assignedTo:{$exists:false}}]})},
-   {$set:{assignedTo:target.id,assignedAt:at,updatedAt:at},
+   {$set:{assignedTo:target.id,assignedAt:at,updatedAt:at,...(restricted?{'independentReview.assignmentReason':reason}:{})},
+    ...(extraExclusions.length?{$addToSet:{'independentReview.excludedActorIds':{$each:extraExclusions}}}:{}),
     $push:{ownershipHistory:{from:current.assignedTo||'',to:target.id,
      by:req.actor.id,reason,at}}},{returnDocument:'after'});
   if(!t)return res.status(409).json({error:'Support ownership changed; reload before transferring.'});
   await audit(req.actor,'academic_support_reassigned',t.id,{from:current.assignedTo||'',to:target.id,reason});
   await notify(target.id,'IPS assigned support case '+t.id+' to you','support');
-  res.json({ticket:view(t)});
+  res.json({ticket:view(t,req.actor)});
+ }));
+ // Escalation keeps the exact record and history; the previous handling team
+ // loses both mutation authority and access to the confidential investigation.
+ app.post('/api/support/:id/escalate',wrap(async(req,res)=>{
+  if(!authorize(req,res,['student','specialist','root','manager','staff']))return;
+  const t=await db.support.findOne({id:req.params.id});
+  if(!t)return res.status(404).json({error:'Support case not found.'});
+  if(req.actor.id!==t.ownerId&&req.actor.role!=='root'&&!(req.actor.role==='manager'&&req.actor.department==='client_relations'&&t.assignedTo===req.actor.id))
+   return res.status(403).json({error:'Only the case owner or accountable management can request an independent review.'});
+  if(t.independentReview)return res.status(409).json({error:'This case already has confidential independent review.'});
+  const category=String(req.body?.category||'higher_level_review'),reason=String(req.body?.reason||'').trim();
+  if(!reviewCategories.includes(category)||reason.length<20||reason.length>2000)
+   return res.status(400).json({error:'Choose a complaint category and explain the need for independent review.'});
+  const at=now(),previous=t.assignedTo||'',participants=priorParticipants(t);
+  const updated=await db.support.findOneAndUpdate({id:t.id,...ordinarySupport,status:t.status,updatedAt:t.updatedAt},
+   {$set:{status:'open',priority:'high',assignedTo:'',assignedAt:null,updatedAt:at,
+    independentReview:{category,requestedBy:req.actor.id,requestedAt:at,excludedActorIds:participants}},
+    $unset:{closedBy:'',closedAt:''},
+    $push:{ownershipHistory:{from:previous,to:'',by:req.actor.id,reason:'Confidential independent review',at},
+     escalationHistory:{category,by:req.actor.id,reason,at,priorStatus:t.status,priorClosedAt:t.closedAt||null,priorClosedBy:t.closedBy||''},
+     replies:{actorId:req.actor.id,role:req.actor.role,message:'Independent review requested: '+reason,at}}},
+   {returnDocument:'after'});
+  if(!updated)return res.status(409).json({error:'The support case changed during escalation. Refresh before retrying.'});
+  await audit(req.actor,'academic_support_independent_review_requested',t.id,{category});
+  await notify(rootEmail,'Confidential independent review requires allocation: '+t.id,'support');
+  if(req.actor.id!==t.ownerId)await notify(t.ownerId,'Your support case '+t.id+' has moved to independent review.','support');
+  res.json({ticket:view(updated,req.actor)});
  }));
  app.post('/api/support/:id/reply',wrap(async(req,res)=>{
   if(!authorize(req,res,['student','specialist','root','manager','staff']))return;
@@ -128,15 +174,17 @@ export function registerSupportRoutes(ctx){
   const message=String(req.body?.message||'').trim();
   if(message.length<2||message.length>3500)return res.status(400).json({error:'Write a helpful private reply.'});
   if(t.status==='closed')return res.status(409).json({error:'The case is closed; request reopening through IPS.'});
-  const employee=['manager','staff'].includes(req.actor.role);
+  const employee=['manager','staff'].includes(req.actor.role)&&req.actor.id!==t.ownerId;
+  if(t.independentReview&&req.actor.id!==t.ownerId&&!reviewActor(req.actor,t))
+   return res.status(403).json({error:'Only the independently assigned, unimplicated reviewer may respond.'});
   if(employee&&t.assignedTo&&t.assignedTo!==req.actor.id)
    return res.status(409).json({error:'This support case belongs to another employee. Ask an authorized manager to transfer it.'});
   let assumed=false;
-  if(employee&&!t.assignedTo){
+  if(employee&&!t.assignedTo&&!t.independentReview){
    // A legitimate first response claims an unassigned case atomically.
    // Do not make a Student wait for a second form or separate Claim button.
    const at=now();
-   const claimed=await db.support.findOneAndUpdate({id:t.id,status:'open',
+   const claimed=await db.support.findOneAndUpdate({id:t.id,status:'open',...ordinarySupport,
     $or:[{assignedTo:''},{assignedTo:null},{assignedTo:{$exists:false}}]},
     {$set:{assignedTo:req.actor.id,assignedAt:at,updatedAt:at},
      $push:{ownershipHistory:{to:req.actor.id,by:req.actor.id,
@@ -149,7 +197,7 @@ export function registerSupportRoutes(ctx){
   const at=now();
   const update={$push:{replies:{actorId:req.actor.id,role:req.actor.role,message,at}},
     $set:{updatedAt:at}};
-  const written=await db.support.updateOne({id:t.id,status:'open',
+  const written=await db.support.updateOne({id:t.id,status:'open',...reviewFence(t),
    ...(employee?{assignedTo:req.actor.id}:{})},update);
   if(!written.matchedCount)return res.status(409).json({
    error:'The support case changed or closed before your reply. Refresh the case.'});
@@ -164,37 +212,44 @@ export function registerSupportRoutes(ctx){
   if(!authorize(req,res,['student','specialist','root','manager','staff']))return;
   const t=await db.support.findOne({id:req.params.id});if(!t)return res.status(404).json({error:'Support case not found.'});
   if(!canSee(req.actor,t))return res.status(403).json({error:'You cannot resolve this case.'});
+  const restricted=!!t.independentReview,outcome=String(req.body?.outcome||'').trim();
+  if(restricted&&!reviewActor(req.actor,t))return res.status(403).json({error:'Only the unimplicated assigned investigator may conclude this review.'});
+  if(restricted&&(outcome.length<20||outcome.length>3500))return res.status(400).json({error:'Record a reasoned investigation outcome and next steps before closure.'});
   if(['manager','staff'].includes(req.actor.role)&&t.assignedTo!==req.actor.id)
    return res.status(403).json({error:'Only the responsible employee may resolve this support case.'});
-  const p=await db.support.findOneAndUpdate({id:t.id,status:'open',
+  const at=now(),update={$set:{status:'closed',closedBy:req.actor.id,closedAt:at,updatedAt:at}};
+  if(restricted)update.$push={reviewOutcomes:{by:req.actor.id,at,outcome},replies:{actorId:req.actor.id,role:req.actor.role,message:'Independent review outcome: '+outcome,at}};
+  const p=await db.support.findOneAndUpdate({id:t.id,status:'open',...reviewFence(t),
    ...(['manager','staff'].includes(req.actor.role)?{assignedTo:req.actor.id}:{})},
-   {$set:{status:'closed',closedBy:req.actor.id,closedAt:now(),updatedAt:now()}},{returnDocument:'after'});
+   update,{returnDocument:'after'});
   if(!p)return res.status(409).json({error:'Support case already closed.'});
   await audit(req.actor,'academic_support_resolved',t.id);
-  res.json({success:true,ticket:view(p)});
+  if(restricted)await notify(t.ownerId,'Independent review outcome recorded for '+t.id,'support');
+  res.json({success:true,ticket:view(p,req.actor)});
  }));
  // Reopening is a continuation of the original case, not a disconnected new
  // ticket. Owners, Root and Client Relations management may reopen in writing.
  // Reuse the same reference and preserve replies, closure and ownership history.
  app.post('/api/support/:id/reopen',wrap(async(req,res)=>{
-  if(!authorize(req,res,['student','specialist','root','manager']))return;
+  if(!authorize(req,res,['student','specialist','root','manager','staff']))return;
   const t=await db.support.findOne({id:req.params.id});
   if(!t)return res.status(404).json({error:'Support case not found.'});
   const permitted=req.actor.role==='root'||req.actor.id===t.ownerId||
-   req.actor.role==='manager'&&req.actor.department==='client_relations';
+   (t.independentReview?reviewActor(req.actor,t):req.actor.role==='manager'&&req.actor.department==='client_relations');
   if(!permitted)return res.status(403).json({error:'This support case is not yours to reopen.'});
   const message=String(req.body?.reason||'').trim();
   if(message.length<12||message.length>2000)return res.status(400).json({
    error:'Briefly explain why the support case needs additional attention (12–2,000 characters).'});
   if(t.status!=='closed')return res.status(409).json({error:'The support case is already open.'});
   const at=now();
-  const stillActive=t.assignedTo?await db.accounts.findOne({
-   id:t.assignedTo,role:{$in:['manager','staff']},department:'client_relations',
-   verified:true,status:'active'},{projection:{id:1}}):null;
+  const restricted=!!t.independentReview;
+  const stillActive=t.assignedTo&&!excluded(t,t.assignedTo)?(restricted&&t.assignedTo===rootEmail?{id:rootEmail}:await db.accounts.findOne({
+   id:t.assignedTo,role:restricted?'manager':{$in:['manager','staff']},department:restricted?'governance':'client_relations',
+   verified:true,status:'active'},{projection:{id:1}})):null;
   const nextOwner=stillActive?t.assignedTo:'';
   const prevClosed=t.closedAt;
   const updated=await db.support.findOneAndUpdate({id:t.id,status:'closed',
-   closedAt:prevClosed},{$set:{status:'open',assignedTo:nextOwner,updatedAt:at,
+   closedAt:prevClosed,...reviewFence(t)},{$set:{status:'open',assignedTo:nextOwner,updatedAt:at,
     reopenedAt:at},$unset:{closedAt:'',closedBy:''},$inc:{reopenCount:1},
     $push:{replies:{actorId:req.actor.id,role:req.actor.role,
       message:'Reopening request: '+message,at},
@@ -208,7 +263,7 @@ export function registerSupportRoutes(ctx){
    'Academic support case '+t.id+' has been reopened and requires review.','support');
   if(req.actor.id!==t.ownerId)await notify(t.ownerId,
    'IPS has reopened your support case '+t.id+'.','support');
-  res.json({ticket:view(updated),reopened:true});
+  res.json({ticket:view(updated,req.actor),reopened:true});
  }));
  app.get('/api/notifications',wrap(async(req,res)=>{
   if(!authorize(req,res,['student','specialist','root','manager','staff']))return;
@@ -236,9 +291,9 @@ export function registerSupportRoutes(ctx){
       stage:q.status,assignedTo:q.assignedTo||'',createdAt:q.createdAt,
       attention:q.status==='clarify'&&overdueSince(q.scopeReviewedAt??q.updatedAt,24)?
        'Awaiting client clarification; written follow-up required.':''}))});
-   const support=await db.support.find({status:'open',...ownership}).sort({createdAt:1}).limit(50).toArray();
+   const support=await db.support.find({status:'open',...ordinarySupport,...ownership}).sort({createdAt:1}).limit(50).toArray();
    queues.push({department:'client_relations',name:'Written student/specialist support',
-    count:await db.support.countDocuments({status:'open',...ownership}),items:support.map(t=>({id:t.id,service:'Support',subject:t.subject,
+    count:await db.support.countDocuments({status:'open',...ordinarySupport,...ownership}),items:support.map(t=>({id:t.id,service:'Support',subject:t.subject,
       stage:t.status,createdAt:t.createdAt,
       attention:overdueSince(t.updatedAt,4)?'Unresolved support case requires review.':''}))});
    const decisionFilter={$and:[aging.clientDecision,root?{}:caseFilter(a)]};
@@ -311,6 +366,9 @@ export function registerSupportRoutes(ctx){
      subject:d.kind||'Provider notice',stage:d.status,createdAt:d.createdAt}))});
   }
   if(root||dept==='governance'){
+   const reviewFilter={...independentSupport,status:'open',...(root?{}:{assignedTo:a.id,'independentReview.excludedActorIds':{$ne:a.id}})};
+   const reviews=await db.support.find(reviewFilter).sort({updatedAt:1}).limit(50).toArray();
+   queues.push({department:'governance',name:'Confidential independent support reviews',count:await db.support.countDocuments(reviewFilter),items:reviews.map(t=>({id:t.id,type:'support',service:'Independent review',subject:t.subject,stage:t.status,createdAt:t.createdAt,ownerId:t.assignedTo||''}))});
    const overdue=await db.notifications.find({accountId:rootEmail,
     kind:{$in:governanceAlertKinds},read:false})
     .sort({createdAt:1}).limit(50).toArray();
