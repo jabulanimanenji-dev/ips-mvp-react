@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import {spawn} from 'node:child_process';
 import mongoose from 'mongoose';
 import {SPECIALIST_AGREEMENT} from '../src/specialist-agreement.mjs';
-import {Throttle} from '../src/security.mjs';
+import {Throttle,createSecurity} from '../src/security.mjs';
 import {caseStaffScope,caseFilter} from '../src/case-access.mjs';
 import {qualityTransition,clientDecisionTransition,studentDocumentVisible} from '../src/case-lifecycle.mjs';
 import {startFakeClamd} from './scan-test-server.mjs';
@@ -98,6 +98,15 @@ try{
   await assert.rejects(()=>unavailable.limited(req,'fails-closed',4),/simulated_db_unavailable/);
   assert.throws(()=>new Throttle().attach(null,{production:true,secret:'short'}),
    /shared MongoDB abuse limiter/);
+  const parser=createSecurity(vars,{sandbox:true});
+  const signed=parser.issue({id:'STU-FICTIONAL-PARSER',role:'student',version:1});
+  const [body,sig]=signed.split('.');
+  const cookieRequest=value=>({get:name=>name==='cookie'?'ips_academic_session='+value:''});
+  assert.equal(parser.read(cookieRequest(signed)).id,'STU-FICTIONAL-PARSER');
+  for(const malformed of [body+'.'+'é'.repeat(43),signed+'.extra',body+'.'+sig.slice(1),
+   body+'.'+'A'.repeat(43),'.'+sig,'invalid',''])
+   assert.equal(parser.read(cookieRequest(malformed)),null,'Malformed signed session must never throw or authorize');
+  console.log('SCENARIO WITNESS X12: strict session parser denies malformed, non-ASCII and extended signatures');
  });
  await assertCheck('Nyoro Root is environment-controlled, has no manager and no deletable row',async()=>{
   rootCookie=await signIn(vars.ROOT_EMAIL,vars.ROOT_PASSWORD);
@@ -136,12 +145,21 @@ try{
   }
   assert.ok(replacement?.text);
   const newToken=token(replacement,'verify');assert.notEqual(newToken,originalToken);
+  const guessed=crypto.randomBytes(32).toString('base64url');
+  assert.notEqual(guessed,newToken);
+  await call('/auth/verify',{method:'POST',body:{email:studentMail,token:guessed}},400);
+  assert.equal((await db.collection('academic_accounts').findOne({id:pendingRow.id})).verified,false);
+  console.log('SCENARIO WITNESS X02: well-formed guessed challenge cannot verify an account');
   await call('/auth/verify',{method:'POST',body:{email:studentMail,token:originalToken}},400);
   const verified=await call('/auth/verify',{method:'POST',body:{email:studentMail,token:newToken}});
   const replayed=await call('/auth/verify',{method:'POST',body:{email:studentMail,token:newToken}},400);
   assert.equal(replayed.cookie,'');
   console.log('SCENARIO WITNESS C07 C08: expired verification, replacement and rejected token replay');
   studentCookie=verified.cookie;assert.ok(studentCookie.startsWith('ips_academic_session='));
+  await call('/session',{cookie:studentCookie+'.extra'},401);
+  const badSignature=studentCookie.slice(0,studentCookie.lastIndexOf('.')+1)+'é'.repeat(43);
+  await call('/session',{cookie:badSignature},401);
+  await call('/session',{cookie:studentCookie});
   const row=await db.collection('academic_accounts').findOne({email:studentMail});
   assert.equal(row.name,'');assert.equal(row.verified,true);assert.ok(row.username.startsWith('PrivateScholar'));
   await call('/profile/academic-details',{method:'PATCH',cookie:studentCookie,body:{institution:'Optional Evaluation University'}});

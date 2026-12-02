@@ -69,10 +69,14 @@ export function createSecurity(env,{sandbox}){
   const name='ips_academic_session=';
   const cookie=(req.get('cookie')||'').split(';').map(v=>v.trim()).find(v=>v.startsWith(name))?.slice(name.length)||'';
   if(!cookie)return null;
-  const [body,sig]=cookie.split('.');
-  if(!body||!sig)return null;
+  // Canonical two-part base64url token; malformed signatures must not throw
+  // on byte-length mismatch or admit an ignored third token component.
+  const parts=cookie.split('.');
+  if(parts.length!==2)return null;
+  const [body,sig]=parts;
+  if(!/^[A-Za-z0-9_-]+$/.test(body)||!/^[A-Za-z0-9_-]{43}$/.test(sig))return null;
   const expected=mac(body);
-  if(expected.length!==sig.length||!crypto.timingSafeEqual(Buffer.from(expected),Buffer.from(sig)))return null;
+  if(!crypto.timingSafeEqual(Buffer.from(expected),Buffer.from(sig)))return null;
   try{const p=JSON.parse(Buffer.from(body,'base64url').toString('utf8'));return p?.exp>Date.now()?p:null}catch{return null}
  };
  const set=(res,data)=>res.set('Set-Cookie','ips_academic_session='+issue(data)+'; HttpOnly; Path=/; SameSite=Strict; Max-Age=43200'+secure);

@@ -904,7 +904,9 @@ try{
  });
  const staffPage=await pageOpen(false);
  await pass('Staff has written student support, no Root or finance controls',async()=>{
-  await signIn(staffPage,staff.email,'StaffAcademic2026!');
+  // The preceding real lifecycle rotates this fictional staff password via
+  // self-service recovery. Browser proof must use the recovered credential.
+  await signIn(staffPage,staff.email,'RecoveredStaff2027!');
   await staffPage.getByRole('button',{name:'Support',exact:true}).click();
   await staffPage.getByText('Nursing editing document').first().waitFor();
   assert.equal(await staffPage.getByRole('button',{name:'Finance',exact:true}).count(),0);
