@@ -29,8 +29,9 @@ services:
         sync: false
       - key: ROOT_EMAIL
         value: admin@ipsglobalservice.com
+      # Retain the authorized Root credential through a secure binding.
       - key: ROOT_PASSWORD
-        generateValue: true
+        sync: false
       - key: SESSION_SECRET
         generateValue: true
       - key: RESEND_API_KEY
@@ -43,11 +44,9 @@ services:
           type: web
           name: ips-mvp-react
           envVarKey: CONTACT_FROM_EMAIL
+      # Each distinct Resend endpoint requires its own signing secret.
       - key: RESEND_WEBHOOK_SECRET
-        fromService:
-          type: web
-          name: ips-mvp-react
-          envVarKey: CONTACT_RESEND_WEBHOOK_SECRET
+        sync: false
       - key: TELEGRAM_BOT_TOKEN
         fromService:
           type: web
@@ -55,11 +54,9 @@ services:
           envVarKey: TELEGRAM_BOT_TOKEN
       - key: IPS_TELEGRAM_BOT_USERNAME
         value: IPScontactBot
+      # Bind only at approved reversible legacy bot cutover.
       - key: IPS_TELEGRAM_WEBHOOK_SECRET
-        fromService:
-          type: web
-          name: ips-mvp-react
-          envVarKey: TELEGRAM_WEBHOOK_SECRET
+        sync: false
       - key: IPS_CLAMAV_HOST
         fromService:
           type: pserv
@@ -112,11 +109,18 @@ services:
           type: web
           name: ips-mvp-react
           envVarKey: CONTACT_FROM_EMAIL
+      # Each distinct Resend endpoint requires its own signing secret.
       - key: RESEND_WEBHOOK_SECRET
-        fromService:
-          type: web
-          name: ips-mvp-react
-          envVarKey: CONTACT_RESEND_WEBHOOK_SECRET
+        sync: false
+      # Separate staging bot; never bind the operational legacy bot here.
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: IPS_TELEGRAM_BOT_USERNAME
+        sync: false
+      - key: IPS_TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: IPS_STAGING_DISTINCT_TELEGRAM_BOT_CONFIRMED
+        sync: false
       - key: IPS_CLAMAV_HOST
         fromService:
           type: pserv
@@ -132,7 +136,8 @@ services:
     image:
       url: docker.io/clamav/clamav:stable
     region: frankfurt
-    plan: 1c-2g
+    # Proposed only: ClamAV Docker recommends at least 3 GiB; use 4 GB.
+    plan: 2c-4g
     disk:
       name: ips-academic-av-signatures
       mountPath: /var/lib/clamav

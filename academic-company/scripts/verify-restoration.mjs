@@ -23,12 +23,24 @@ async function request(path,{method='GET',body,cookie}={}){
 try{
  for(let i=0;i<70;i++){try{const r=await request('/health');if(r.status===200&&r.json.ready)break}catch{}if(i===69)throw Error('Restored academic app cannot boot: '+logs);await sleep(250)}
  conn=await mongoose.createConnection(uri).asPromise();const db=conn.db;
- const [student,specialist,project]=await Promise.all([
+ const [student,specialist]=await Promise.all([
   db.collection('academic_accounts').findOne({role:'student',username:{$regex:'^PrivateScholar'}}),
-  db.collection('academic_accounts').findOne({role:'specialist',name:'Evaluation Academic Nursing Editor'}),
-  db.collection('academic_commissions').findOne({status:'completed'})
+  db.collection('academic_accounts').findOne({role:'specialist',name:'Evaluation Academic Nursing Editor'})
  ]);
- assert.ok(student&&specialist&&project,'Restored identities or academic commission missing');
+ assert.ok(student&&specialist,'Restored lifecycle identities missing');
+ // A restored collection can choose a different natural/index order. Bind to
+ // the lifecycle commission whose actual final nursing feedback was submitted
+ // by these exact actors, never an arbitrary completed commission.
+ const finalFiles=await db.collection('academic_private_files').find({
+  specialistId:specialist.id,filename:'nursing-editing-feedback.txt'
+ },{projection:{id:1}}).toArray();
+ const matching=await db.collection('academic_commissions').find({
+  status:'completed',studentId:student.id,specialistId:specialist.id,
+  serviceId:'academic-editing',subject:'Pediatric Nursing Research',
+  releasedFileId:{$in:finalFiles.map(f=>f.id)}
+ }).toArray();
+ assert.equal(matching.length,1,'Exactly one restored completed nursing lifecycle commission with its actual specialist release is required');
+ const project=matching[0];
  const login=async(mail,pwd)=>{
   const r=await request('/auth/login',{method:'POST',body:{email:mail,password:pwd}});
   assert.equal(r.status,200,'Restored account cannot sign in: '+JSON.stringify(r.json));return r.cookie;
@@ -37,9 +49,9 @@ try{
  const specialistCookie=await login(specialist.email,'SpecialistAcademic2026!');
  const rootCookie=await login(env.ROOT_EMAIL,env.ROOT_PASSWORD);
  const p=await request('/academic/commissions/'+project.id,{cookie:studentCookie});
- assert.equal(p.status,200);assert.equal(p.json.commission.serviceId,'academic-editing');
+ assert.equal(p.status,200,'Restored owner cannot open the exact lifecycle commission');assert.equal(p.json.commission.serviceId,'academic-editing');
  const list=await request('/academic/commissions/'+project.id+'/files',{cookie:studentCookie});
- assert.equal(list.status,200);
+ assert.equal(list.status,200,'Restored owner cannot list the exact lifecycle commission files');
  assert.ok(list.json.files.length>=1,'Student needs at least one QA-approved release after restoration');
  assert.ok(list.json.files.some(f=>f.id===project.releasedFileId),'Final QA-approved file is unavailable after restore');
  const referenceIds=(await db.collection('academic_private_files').find({commissionId:project.id,$or:[{purpose:'reference'},{kind:'client_reference'}]},{projection:{id:1}}).toArray()).map(f=>f.id);
@@ -161,5 +173,5 @@ try{
  const outsider=await request('/academic/commissions/'+project.id);
  assert.equal(outsider.status,403);
  console.log('IPS_ACADEMIC_INDEPENDENT_RESTORE_GREEN restored roles, academic deliverable and Root-only supplier file SHA-256, indices, audit and privacy boundaries');
-}catch(err){console.error('IPS_ACADEMIC_RESTORE_FAIL',String(err),logs);process.exitCode=1}
+}catch(err){console.error('IPS_ACADEMIC_RESTORE_FAIL',err?.stack||String(err),logs);process.exitCode=1}
 finally{try{await conn?.close()}catch{}api.kill('SIGTERM')}
