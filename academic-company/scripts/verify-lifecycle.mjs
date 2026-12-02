@@ -2498,6 +2498,15 @@ try{
  await assertCheck('Urgent unanswered client support escalates once to protected Root written notices',async()=>{
   const student=await db.collection('academic_accounts').findOne({email:studentMail});
   const id='IPS-S-ESC-'+random(),at=new Date(Date.now()-5*3600000);
+  // 105 old already-notified cases occupied the old bounded worker scan.
+  const salt=random(),oldIds=Array.from({length:105},(_,i)=>'IPS-S-BACKLOG-'+salt+'-'+i);
+  const older=new Date(Date.now()-6*3600000);
+  await db.collection('academic_notifications').insertMany(oldIds.map((ref,i)=>({
+   id:'NT-BACKLOG-'+salt+'-'+i,accountId:vars.ROOT_EMAIL,kind:'support_escalation',
+   ref,message:'Fictional prior escalation',read:true,createdAt:older,deliveryProjectionPending:false})));
+  await db.collection('academic_support_cases').insertMany(oldIds.map(ref=>({
+   id:ref,ownerId:student.id,ownerRole:'student',subject:'Fictional already-notified support case',
+   category:'academic_service',status:'open',assignedTo:'',updatedAt:older,createdAt:older,replies:[]})));
   await db.collection('academic_support_cases').insertOne({id,ownerId:student.id,
    ownerRole:'student',subject:'Synthetic overdue coordination response',
    category:'academic_service',status:'open',assignedTo:'',
@@ -2509,19 +2518,81 @@ try{
    if(item)break;
    await sleep(200);
   }
-  assert.ok(item,'Root must see the overdue support escalation');
-  const delivery=await db.collection('academic_notification_deliveries').find({
-   accountId:vars.ROOT_EMAIL,kind:'support_escalation'}).toArray();
-  assert.ok(delivery.some(x=>x.text.includes('Root Administration')));
+  assert.ok(item,'Root must see a new overdue support case despite 105 previously alerted rows');
+  let delivery;
+  for(let i=0;i<35;i++){
+   delivery=await db.collection('academic_notification_deliveries').findOne({notificationId:item.id});
+   if(delivery)break;await sleep(200);
+  }
+  assert.ok(delivery?.text.includes('Root Administration'));
   await sleep(1300);
   assert.equal(await db.collection('academic_notifications').countDocuments({
    accountId:vars.ROOT_EMAIL,kind:'support_escalation',ref:id}),1,
    'Escalation must be idempotent, even across repeated automation ticks');
-  await db.collection('academic_support_cases').deleteOne({id});
-  await db.collection('academic_notifications').deleteOne({id:item.id});
-  await db.collection('academic_notification_deliveries').deleteMany({
-   accountId:vars.ROOT_EMAIL,kind:'support_escalation',
-   notificationId:item.id});
+  const rootQueues=(await call('/administration/queues',{cookie:rootCookie})).data.queues;
+  assert.ok(rootQueues.some(q=>q.department==='governance'&&q.items.some(x=>x.id===item.id)),
+   'Root Governance queue must contain the overdue support escalation');
+  assert.equal(await db.collection('academic_notification_deliveries').countDocuments({notificationId:{$in:oldIds.map((_,i)=>'NT-BACKLOG-'+salt+'-'+i)}}),0);
+  console.log('SCENARIO WITNESS L08: a new overdue ticket is escalated despite 105 older previously alerted cases');
+  await db.collection('academic_support_cases').deleteMany({id:{$in:[id,...oldIds]}});
+  await db.collection('academic_notifications').deleteMany({accountId:vars.ROOT_EMAIL,kind:'support_escalation',ref:{$in:[id,...oldIds]}});
+  await db.collection('academic_notification_deliveries').deleteMany({notificationId:item.id});
+  // Fault-inject the age of fictional stages rather than waiting one day.
+  const old=new Date(Date.now()-25*3600000),recent=new Date(),
+   past=new Date(Date.now()-2*86400000).toISOString().slice(0,10),
+   future=new Date(Date.now()+14*86400000).toISOString().slice(0,10);
+  const manager=await db.collection('academic_accounts').findOne({email:managerMail});
+  const clarification='IPS-Q-AGING-'+salt,qa='IPS-A-QA-AGING-'+salt,
+   delivered='IPS-A-DELIVERY-AGING-'+salt,missed='IPS-A-DEADLINE-'+salt,
+   fresh='IPS-A-QA-FRESH-'+salt,unpaid='IPS-A-UNPAID-AGING-'+salt;
+  const projectIds=[qa,delivered,missed,fresh,unpaid];
+  const base={studentId:student.id,specialistId:'',coordinatorId:manager.id,
+   serviceId:'academic-editing',serviceName:'Academic Editing',subject:'Fictional operational aging witness',
+   status:'qa_pending',paymentStatus:'synthetic_test_only',createdAt:old,updatedAt:recent,
+   deadline:future,priceMinor:10000,currency:'PLN',synthetic:true};
+  await db.collection('academic_quotations').insertOne({
+   id:clarification,studentId:student.id,assignedTo:manager.id,serviceName:'Academic Editing',
+   subject:'Fictional outstanding clarification',status:'clarify',scopeDecision:'clarify',
+   scopeReviewedAt:old,createdAt:old,updatedAt:recent,scopeRevision:0});
+  await db.collection('academic_commissions').insertMany([
+   {...base,id:qa,quoteId:'IPS-Q-'+qa,qaSubmittedAt:old},
+   {...base,id:delivered,quoteId:'IPS-Q-'+delivered,status:'client_delivery',deliveryReleasedAt:old},
+   {...base,id:missed,quoteId:'IPS-Q-'+missed,status:'ready_for_assignment',deadline:past},
+   {...base,id:fresh,quoteId:'IPS-Q-'+fresh,qaSubmittedAt:recent,updatedAt:old},
+   {...base,id:unpaid,quoteId:'IPS-Q-'+unpaid,status:'awaiting_payment_integration',paymentStatus:'not_collected',deadline:past}
+  ]);
+  const expected=[[clarification,'academic_clarification_aging'],[qa,'qa_escalation'],
+   [delivered,'academic_delivery_aging'],[missed,'academic_deadline_missed']];
+  const query={accountId:vars.ROOT_EMAIL,$or:expected.map(([ref,kind])=>({ref,kind}))};
+  let notices=[];
+  for(let i=0;i<50;i++){
+   notices=await db.collection('academic_notifications').find(query).toArray();
+   if(notices.length===4)break;await sleep(200);
+  }
+  assert.equal(notices.length,4,'Four overdue operational stages must generate real durable notices');
+  const allQueues=(await call('/administration/queues',{cookie:rootCookie})).data.queues;
+  const managerQueues=(await call('/administration/queues',{cookie:managerCookie})).data.queues;
+  assert.ok(allQueues.find(q=>q.department==='governance').items.some(x=>x.id===notices.find(n=>n.ref===missed).id));
+  assert.ok(allQueues.some(q=>q.department==='quality_assurance'&&q.items.some(x=>x.id===qa&&x.attention?.includes('overdue'))));
+  assert.ok(allQueues.some(q=>q.department==='academic_delivery'&&q.items.some(x=>x.id===missed&&x.attention?.includes('passed'))));
+  assert.ok(managerQueues.some(q=>q.department==='client_relations'&&q.items.some(x=>x.id===delivered&&x.attention?.includes('do not presume'))));
+  assert.ok(managerQueues.some(q=>q.department==='client_relations'&&q.items.some(x=>x.id===clarification&&x.attention?.includes('clarification'))));
+  assert.ok(!managerQueues.some(q=>q.items.some(x=>[qa,missed].includes(x.id))), 'Client Relations must not gain QA or delivery authority');
+  await call('/administration/queues',{cookie:studentCookie},403);
+  const saved=await db.collection('academic_commissions').find({id:{$in:projectIds}}).toArray();
+  assert.deepEqual(Object.fromEntries(saved.map(x=>[x.id,x.status])),
+   {[qa]:'qa_pending',[delivered]:'client_delivery',[missed]:'ready_for_assignment',[fresh]:'qa_pending',[unpaid]:'awaiting_payment_integration'});
+  assert.equal(await db.collection('academic_notifications').countDocuments({accountId:vars.ROOT_EMAIL,
+   ref:{$in:[fresh,unpaid]},kind:{$in:['qa_escalation','academic_deadline_missed']}}),0);
+  await sleep(1300);
+  assert.equal(await db.collection('academic_notifications').countDocuments(query),4);
+  console.log('SCENARIO WITNESS Q15 W16 QA12 D12 W14: overdue clarification, QA, client decision and missed agreed date escalate without automatic business transitions');
+  await db.collection('academic_quotations').deleteOne({id:clarification});
+  await db.collection('academic_commissions').deleteMany({id:{$in:projectIds}});
+  const fixtureRefs=[clarification,...projectIds];
+  const fixtureNotices=await db.collection('academic_notifications').find({accountId:vars.ROOT_EMAIL,ref:{$in:fixtureRefs}}).toArray();
+  await db.collection('academic_notifications').deleteMany({accountId:vars.ROOT_EMAIL,ref:{$in:fixtureRefs}});
+  await db.collection('academic_notification_deliveries').deleteMany({notificationId:{$in:fixtureNotices.map(n=>n.id)}});
  });
  await assertCheck('Entire confidential inbox supports server-side search beyond initial 60 and 80 row caps',async()=>{
   const student=(await db.collection('academic_accounts').findOne({email:studentMail}));

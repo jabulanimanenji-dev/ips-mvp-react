@@ -459,7 +459,7 @@ export function registerOperationsRoutes(ctx){
    incident:uncertainDocumentIncident(ctx,p.id),commit:()=>db.projects.findOneAndUpdate({id:p.id,status:p.status,
     fulfilmentMode:'root',paymentStatus:exactField(p,'paymentStatus'),revisionCount:exactField(p,'revisionCount'),
     pendingFileId:exactField(p,'pendingFileId')},
-    {$set:{status:'qa_pending',pendingFileId:id,qaMode:'root_supervised_exception',updatedAt:at}},{returnDocument:'after'})});
+    {$set:{status:'qa_pending',pendingFileId:id,qaSubmittedAt:at,qaMode:'root_supervised_exception',updatedAt:at}},{returnDocument:'after'})});
   if(!stored.accepted)return res.status(409).json({error:'The Root-managed job changed during upload. Refresh before retrying.'});
   await audit(req.actor,'academic_root_gridfs_deliverable_submitted',p.id,{
    fileId:id,sha256:blob.sha256,byteLength:blob.byteLength,
@@ -498,7 +498,7 @@ export function registerOperationsRoutes(ctx){
    const updated=await db.projects.updateOne({id:p.id,status:p.status,
     specialistId:exactField(p,'specialistId'),fulfilmentMode:exactField(p,'fulfilmentMode'),
     revisionCount:exactField(p,'revisionCount'),paymentStatus:exactField(p,'paymentStatus')},
-    {$set:{pendingFileId:file.id,status:'qa_pending',updatedAt:now()}});
+    {$set:{pendingFileId:file.id,status:'qa_pending',qaSubmittedAt:file.createdAt,updatedAt:now()}});
    if(!updated.modifiedCount){await db.files.deleteOne({id:file.id});return res.status(409).json({error:'The academic case changed while uploading. Try again.'})}
    await notify(rootEmail,'Academic deliverable submitted for QA on '+p.id,'quality');
   }else await db.projects.updateOne({id:p.id},{$set:{updatedAt:now()}});
@@ -709,7 +709,7 @@ export function registerOperationsRoutes(ctx){
    revision:p.revisionCount||0,rootSubmission:true,privateExternalSourceId:source.id};
   await db.files.insertOne(file);
   const updated=await db.projects.findOneAndUpdate({id:p.id,status:'root_in_progress',
-   fulfilmentMode:'root'},{$set:{pendingFileId:file.id,status:'qa_pending',updatedAt:now(),
+   fulfilmentMode:'root'},{$set:{pendingFileId:file.id,status:'qa_pending',qaSubmittedAt:file.createdAt,updatedAt:now(),
    qaMode:'root_supervised_exception'}},{returnDocument:'after'});
   if(!updated){
    await db.files.deleteOne({id:file.id});

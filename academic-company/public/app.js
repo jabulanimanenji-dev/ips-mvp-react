@@ -610,7 +610,8 @@ async function loadTab(activeEpoch){
     '<article class="inbox-row" data-work-row data-work-status="'+e(x.status)+
     '" data-work-search="'+e([x.departmentName,x.service,x.subject,x.id,x.stage].filter(Boolean).join(' '))+'">'+
     '<div><span class="kicker">'+e(x.departmentName)+'</span>'+
-    '<h3>'+e((x.service||'Academic case')+' · '+(x.subject||'Case needing attention'))+'</h3><p>'+e(x.id)+'</p></div>'+
+    '<h3>'+e((x.service||'Academic case')+' · '+(x.subject||'Case needing attention'))+'</h3><p>'+e(x.id)+'</p>'+
+    (x.attention?'<p class="subtle">'+e(x.attention)+'</p>':'')+'</div>'+
     '<div class="case-actions">'+stat(x.status)+
     (x.type==='telegram'?b('Open conversation','queue-telegram',x.accountId,'primary'):
      x.type==='delivery'||x.type==='alert'?b('Review exceptions','queue-notifications',x.id,'primary'):

@@ -33,7 +33,7 @@ export function qualityTransition(row,file,actor,decision,note,at,sandbox){
   qaReviewer:actor.id,qaDecision:decision,qaNote:note,qaMode,updatedAt:at,
   milestones:updatedMilestones(row,{'Academic quality assurance':approved?'complete':'pending',
    ...(!approved?{'Secure final delivery':'pending'}:{})},at)};
- if(approved)set.releasedFileId=file.id;
+ if(approved){set.releasedFileId=file.id;set.deliveryReleasedAt=at}
  return {filter,update:{$set:set,...(approved?{$addToSet:{releasedFileHistory:file.id}}:{})},qaMode};
 }
 export function clientDecisionTransition(row,file,actor,decision,note,at,rootOperatorId){

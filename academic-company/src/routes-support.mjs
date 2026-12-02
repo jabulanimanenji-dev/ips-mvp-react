@@ -10,6 +10,46 @@ import {ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commis
 import {ensureAcceptedFee,recoverSpecialistCapacityBatch} from './assignment-recovery.mjs';
 import {recoverDepartedWorkforceBatch} from './routes-people-governance.mjs';
 import {uncertainDelivery,ensureDeliveryProjection,escalationJob,projectDeliveryOutcome,recoverCommunicationProjections} from './communication-recovery.mjs';
+// Preserve the age of the actual business stage across administrative handoffs.
+// Historic records use the existing timestamps as a compatibility fallback.
+const earlier=(field,fallback,cutoff)=>({$or:[
+ {[field]:{$lt:cutoff}}, {[field]:null,[fallback]:{$lt:cutoff}}
+]});
+export function operationalAgingFilters(at){
+ const intake=new Date(at.getTime()-10*60000),day=new Date(at.getTime()-24*3600000);
+ const waiting={status:'received',...earlier('scopeReviewRequestedAt','createdAt',intake)};
+ return {
+  intake:waiting,
+  unassigned:{$and:[waiting,{$or:[{assignedTo:''},{assignedTo:null},{assignedTo:{$exists:false}}]}]},
+  clarification:{status:'clarify',...earlier('scopeReviewedAt','updatedAt',day)},
+  qa:{status:'qa_pending',...earlier('qaSubmittedAt','updatedAt',day)},
+  clientDecision:{status:'client_delivery',...earlier('deliveryReleasedAt','updatedAt',day)},
+  support:{status:'open',updatedAt:{$lt:new Date(at.getTime()-4*3600000)}},
+  hold:{status:'on_hold','operationalHold.at':{$lt:day}},
+  work:{status:{$in:['ready_for_assignment','specialist_assigned','root_in_progress',
+   'correction_requested','student_revision_requested']},updatedAt:{$lt:day}},
+  deadline:{status:{$in:['ready_for_assignment','awaiting_specialist_acceptance',
+   'specialist_assigned','root_in_progress','correction_requested','student_revision_requested','qa_pending','on_hold']},
+   paymentStatus:{$exists:true,$nin:['not_collected',null]},deadline:{$type:'string',$gt:'',$lt:at.toISOString().slice(0,10)}}
+ };
+}
+// Exclude already-notified cases BEFORE the bounded worker batch. Otherwise
+// the same first 100 unresolved rows can starve newer operational exceptions.
+export function escalationCandidatePipeline(filter,rootEmail,kind,sortField='updatedAt'){
+ return [
+  {$match:filter},
+  {$lookup:{from:'academic_notifications',localField:'id',foreignField:'ref',
+   pipeline:[{$match:{accountId:rootEmail,kind}},{$project:{_id:1}},{$limit:1}],as:'existingAlert'}},
+  {$match:{'existingAlert.0':{$exists:false}}},
+  {$sort:{[sortField]:1,id:1}},{$limit:100},{$project:{existingAlert:0}}
+ ];
+}
+const governanceAlertKinds=['communication_failure','communication_projection_error',
+ 'intake_escalation','unassigned_enquiry','support_escalation','qa_escalation',
+ 'workforce_coverage_recovered','workforce_reporting_gap','workforce_recovery_error',
+ 'capacity_recovery_error','assignment_fee_projection_error','commission_projection_error',
+ 'withdrawal_projection_error','document_persistence_uncertain','academic_hold_aging',
+ 'academic_work_aging','academic_clarification_aging','academic_delivery_aging','academic_deadline_missed'];
 export function registerSupportRoutes(ctx){
  const {app,db,rootEmail,notify,audit,authorize,department,wrap,now,uid}=ctx;
  const canSee=(a,t)=>a&&(a.role==='root'||a.id===t.ownerId||
@@ -184,7 +224,8 @@ export function registerSupportRoutes(ctx){
  app.get('/api/administration/queues',wrap(async(req,res)=>{
   if(!authorize(req,res,['root','manager','staff']))return;
   const a=req.actor,root=a.role==='root',dept=a.department||'';
-  const queues=[];
+  const queues=[],at=now(),aging=operationalAgingFilters(at);
+  const overdueSince=(date,hours)=>!!date&&new Date(date).getTime()<at.getTime()-hours*3600000;
   if(root||dept==='client_relations'){
    const ownership=a.role==='staff'?{$or:[{assignedTo:a.id},{assignedTo:''},
      {assignedTo:null},{assignedTo:{$exists:false}}]}:{};
@@ -192,11 +233,21 @@ export function registerSupportRoutes(ctx){
     ...ownership}).sort({createdAt:1}).limit(50).toArray();
    queues.push({department:'client_relations',name:'Academic enquiries awaiting review or reply',
     count:await db.quotes.countDocuments({status:{$in:['received','clarify','offer_delivery_failed']},...ownership}),items:cases.map(q=>({id:q.id,service:q.serviceName,subject:q.subject,
-      stage:q.status,assignedTo:q.assignedTo||'',createdAt:q.createdAt}))});
+      stage:q.status,assignedTo:q.assignedTo||'',createdAt:q.createdAt,
+      attention:q.status==='clarify'&&overdueSince(q.scopeReviewedAt??q.updatedAt,24)?
+       'Awaiting client clarification; written follow-up required.':''}))});
    const support=await db.support.find({status:'open',...ownership}).sort({createdAt:1}).limit(50).toArray();
    queues.push({department:'client_relations',name:'Written student/specialist support',
     count:await db.support.countDocuments({status:'open',...ownership}),items:support.map(t=>({id:t.id,service:'Support',subject:t.subject,
-      stage:t.status,createdAt:t.createdAt}))});
+      stage:t.status,createdAt:t.createdAt,
+      attention:overdueSince(t.updatedAt,4)?'Unresolved support case requires review.':''}))});
+   const decisionFilter={$and:[aging.clientDecision,root?{}:caseFilter(a)]};
+   const decisions=await db.projects.find(decisionFilter).sort({updatedAt:1,id:1}).limit(50).toArray();
+   queues.push({department:'client_relations',name:'Overdue client delivery decisions',
+    count:await db.projects.countDocuments(decisionFilter),items:decisions.map(p=>({
+     id:p.id,service:p.serviceName,subject:p.subject,stage:p.status,ownerId:p.coordinatorId||'',
+     createdAt:p.deliveryReleasedAt??p.updatedAt,
+     attention:'Follow up in writing; do not presume client acceptance.'}))});
   }
   if(root||dept==='specialist_network'){
    const applications=await db.accounts.find({role:'specialist',status:'pending_review',verified:true})
@@ -211,7 +262,8 @@ export function registerSupportRoutes(ctx){
    const waiting=await db.projects.find(qaQueue).sort({updatedAt:1}).limit(50).toArray();
    queues.push({department:'quality_assurance',name:'Academic deliverables awaiting QA',
     count:await db.projects.countDocuments(qaQueue),items:waiting.map(p=>({id:p.id,service:p.serviceName,subject:p.subject,
-      stage:'qa_pending',ownerId:p.qaOwnerId||'',createdAt:p.updatedAt}))});
+      stage:'qa_pending',ownerId:p.qaOwnerId||'',createdAt:p.qaSubmittedAt??p.updatedAt,
+      attention:overdueSince(p.qaSubmittedAt??p.updatedAt,24)?'QA review overdue.':''}))});
   }
   if(root||dept==='academic_delivery'){
    const deliveryQueue=root?{status:'ready_for_assignment'}:{status:'ready_for_assignment',
@@ -219,7 +271,20 @@ export function registerSupportRoutes(ctx){
    const ready=await db.projects.find(deliveryQueue).sort({updatedAt:1}).limit(50).toArray();
    queues.push({department:'academic_delivery',name:'Commissioned academic work awaiting a qualified Specialist',
     count:await db.projects.countDocuments(deliveryQueue),items:ready.map(p=>({id:p.id,service:p.serviceName,subject:p.subject,
-      stage:p.status,ownerId:p.deliveryOwnerId||'',createdAt:p.updatedAt}))});
+      stage:p.status,ownerId:p.deliveryOwnerId||'',createdAt:p.updatedAt,
+      attention:p.deadline&&p.deadline<at.toISOString().slice(0,10)?'Agreed delivery date passed; review feasible recovery.':
+       overdueSince(p.updatedAt,24)?'Allocation needs progress review.':''}))});
+   const activeScope=root?{}:{$or:[caseFilter(a),{
+    status:{$in:['specialist_assigned','root_in_progress','correction_requested','student_revision_requested']},
+    $or:[{deliveryOwnerId:''},{deliveryOwnerId:null},{deliveryOwnerId:{$exists:false}}]}]};
+   const exceptionFilter={$and:[{$or:[aging.work,aging.deadline]},
+    {status:{$ne:'ready_for_assignment'}},activeScope]};
+   const exceptions=await db.projects.find(exceptionFilter).sort({updatedAt:1,id:1}).limit(50).toArray();
+   queues.push({department:'academic_delivery',name:'Academic work requiring progress or deadline review',
+    count:await db.projects.countDocuments(exceptionFilter),items:exceptions.map(p=>({
+     id:p.id,service:p.serviceName,subject:p.subject,stage:p.status,ownerId:p.deliveryOwnerId||'',
+     createdAt:p.updatedAt,attention:p.deadline&&p.deadline<at.toISOString().slice(0,10)?
+      'Agreed delivery date passed; review feasible recovery.':'Responsible-team progress review required.'}))});
   }
   if(root||dept==='finance'){
    const waiting=await db.projects.find({status:'awaiting_payment_integration'}).sort({updatedAt:1}).limit(50).toArray();
@@ -247,11 +312,11 @@ export function registerSupportRoutes(ctx){
   }
   if(root||dept==='governance'){
    const overdue=await db.notifications.find({accountId:rootEmail,
-    kind:{$in:['communication_failure','communication_projection_error','intake_escalation','qa_escalation','workforce_coverage_recovered','workforce_reporting_gap','workforce_recovery_error','capacity_recovery_error','assignment_fee_projection_error','commission_projection_error','withdrawal_projection_error','document_persistence_uncertain','academic_hold_aging','academic_work_aging']},read:false})
+    kind:{$in:governanceAlertKinds},read:false})
     .sort({createdAt:1}).limit(50).toArray();
    queues.push({department:'governance',name:'Security, recovery and operating exceptions',
     count:await db.notifications.countDocuments({accountId:rootEmail,
-     kind:{$in:['communication_failure','communication_projection_error','intake_escalation','qa_escalation','workforce_coverage_recovered','workforce_reporting_gap','workforce_recovery_error','capacity_recovery_error','assignment_fee_projection_error','commission_projection_error','withdrawal_projection_error','document_persistence_uncertain','academic_hold_aging','academic_work_aging']},read:false}),
+     kind:{$in:governanceAlertKinds},read:false}),
     items:overdue.map(n=>({id:n.id,type:'alert',service:'Governance exception',
      subject:n.message,stage:'unread',createdAt:n.createdAt}))});
   }
@@ -414,8 +479,10 @@ export function beginCompanyAutomation(ctx){
     try{workforceCursor=await recoverDepartedWorkforceBatch(ctx,workforceCursor,escalate)}
     catch{await escalate('workforce_recovery_error','departed-workforce','Departmental coverage reconciliation needs operational review.')}
    }
-   const cutoff=new Date(Date.now()-10*60000);
-   for(const q of await db.quotes.find({status:'received',createdAt:{$lt:cutoff}}).limit(100).toArray())
+   const aging=operationalAgingFilters(new Date());
+   const candidates=(collection,filter,kind,field)=>collection.aggregate(
+    escalationCandidatePipeline(filter,rootEmail,kind,field)).toArray();
+   for(const q of await candidates(db.quotes,aging.intake,'intake_escalation','createdAt'))
     await escalate('intake_escalation',q.id,'Academic enquiry has been waiting for review: '+q.id);
    // A Specialist must never remain allocated to an unanswered, time-limited
    // offer. Expiry is atomic and audited; it does not consume capacity.
@@ -443,28 +510,18 @@ export function beginCompanyAutomation(ctx){
    // with suspension. Filter before limiting so eligible pending work cannot
    // starve the exception queue. Never change accepted assignments automatically.
    await recoverIneligiblePendingOffers(ctx);
-   const overdue=new Date(Date.now()-24*3600000);
-   for(const p of await db.projects.find({status:'qa_pending',updatedAt:{$lt:overdue}}).limit(100).toArray())
-    await escalate('qa_escalation',p.id,'Academic deliverable QA overdue for '+p.id);
-
-   // Separate unattended company handoffs from client-facing confidential data.
-   for(const q of await db.quotes.find({status:'received',
-    $or:[{assignedTo:''},{assignedTo:null},{assignedTo:{$exists:false}}],
-    createdAt:{$lt:cutoff}}).limit(100).toArray())
-    await escalate('unassigned_enquiry',q.id,
-     'Academic enquiry '+q.id+' remains unassigned after the intake target.');
-   for(const t of await db.support.find({status:'open',
-    updatedAt:{$lt:new Date(Date.now()-4*3600000)}}).limit(100).toArray())
-    await escalate('support_escalation',t.id,
-     'A private IPS written support case has been awaiting a response: '+t.id);
-   for(const p of await db.projects.find({status:'on_hold','operationalHold.at':{$lt:overdue}}).limit(100).toArray())
-    await escalate('academic_hold_aging',p.id,'Paused academic work '+p.id+' requires documented follow-up. Do not resume automatically.');
-   for(const p of await db.projects.find({
-    status:{$in:['ready_for_assignment','specialist_assigned',
-     'root_in_progress','correction_requested','student_revision_requested']},
-    updatedAt:{$lt:overdue}}).limit(100).toArray())
-    await escalate('academic_work_aging',p.id,
-     'Commissioned academic work '+p.id+' needs responsible-team progress review.');
+   // Alert on overdue work without changing its contractual or payment state.
+   for(const [collection,filter,kind,field,message] of [
+    [db.projects,aging.qa,'qa_escalation','qaSubmittedAt','Academic deliverable QA overdue for '],
+    [db.quotes,aging.unassigned,'unassigned_enquiry','createdAt','Academic enquiry remains unassigned after the intake target: '],
+    [db.quotes,aging.clarification,'academic_clarification_aging','scopeReviewedAt','Client clarification requires written follow-up for '],
+    [db.support,aging.support,'support_escalation','updatedAt','A private IPS written support case requires review: '],
+    [db.projects,aging.hold,'academic_hold_aging','updatedAt','Paused academic work requires documented follow-up, not automatic resumption: '],
+    [db.projects,aging.work,'academic_work_aging','updatedAt','Commissioned academic work needs responsible-team progress review: '],
+    [db.projects,aging.clientDecision,'academic_delivery_aging','deliveryReleasedAt','Client delivery decision requires written follow-up; do not assume acceptance: '],
+    [db.projects,aging.deadline,'academic_deadline_missed','deadline','Agreed academic delivery date passed; review feasible recovery with the responsible team: ']
+   ])for(const item of await candidates(collection,filter,kind,field))
+    await escalate(kind,item.id,message+item.id);
     // Date-only quote validity is expressed in UTC to keep enforcement stable.
     // Transition expiry atomically; only the winning worker notifies the Student.
     const today=new Date().toISOString().slice(0,10);

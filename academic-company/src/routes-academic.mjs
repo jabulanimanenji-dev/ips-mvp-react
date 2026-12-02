@@ -142,7 +142,7 @@ export function registerAcademicRoutes(ctx){
   integrityAcknowledged:true,academicIntegrityVersion:ACADEMIC_INTEGRITY_VERSION,
   privacyNoticeVersion:PRIVACY_NOTICE_VERSION,
   status:owner?'received':'awaiting_contact_verification',
-  createdAt:now(),updatedAt:now(),priceMinor:null,currency:'PLN',
+  createdAt:now(),updatedAt:now(),...(owner?{scopeReviewRequestedAt:now()}:{}),priceMinor:null,currency:'PLN',
   assignedDepartment:'client_relations',assignedTo:'',assignedBy:'',ownerAssignedAt:null,
   ownershipHistory:[],reviewedBy:'',scopeDecision:'pending',
   scopeRevision:0,offerVersion:0,offerHistory:[],clarificationHistory:[],
@@ -239,7 +239,7 @@ export function registerAcademicRoutes(ctx){
   if(!validToken(token)||!validEmail(mail))return res.status(400).json({error:'Invalid confirmation.'});
   const quote=await db.quotes.findOneAndUpdate({id:ref,contactEmail:mail,status:'awaiting_contact_verification',
    verifyHash:security.digest('academic-quote:'+token),verifyUntil:{$gt:now()}},
-   {$set:{status:'received',contactVerified:true,updatedAt:now()},
+   {$set:{status:'received',contactVerified:true,scopeReviewRequestedAt:now(),updatedAt:now()},
     $unset:{verifyHash:'',verifyUntil:'',guestVerificationDelivery:'',guestVerificationResentAt:'',
      intakeEmailAccepted:'',intakeEmailLease:'',intakeEmailLeaseUntil:''}},{returnDocument:'after'});
   if(!quote)return res.status(400).json({error:'The private enquiry confirmation expired or was already used.'});
@@ -464,7 +464,7 @@ export function registerAcademicRoutes(ctx){
   const q=await db.quotes.findOneAndUpdate({id:req.params.id,status:'received',
    ...scopeFence,assignedTo:{$nin:['',null]}},
    {$set:{status:decision==='approved'?'scoped':decision,scopeDecision:decision,
-     scopeNote:note,reviewedBy:req.actor.id,updatedAt:now()}},{returnDocument:'after'});
+     scopeNote:note,reviewedBy:req.actor.id,scopeReviewedAt:now(),updatedAt:now()}},{returnDocument:'after'});
   if(!q)return res.status(409).json({error:'This academic enquiry is not waiting for initial review.'});
   await audit(req.actor,'academic_scope_'+decision,q.id);
   await notifyQuotation(q,'IPS reviewed the academic scope of '+q.id,'quotation_scope');
@@ -517,7 +517,7 @@ export function registerAcademicRoutes(ctx){
   const q=await db.quotes.findOneAndUpdate({
    id:req.params.id,studentId:req.actor.id,status:'clarify',scopeRevision:exactField(current,'scopeRevision')},{
    $set:{status:'received',scopeDecision:'pending',scopeNote:'',
-    reviewedBy:'',updatedAt:at,scopeRevision:version+1,...(requirements?{requirements}:{})},
+    reviewedBy:'',scopeReviewRequestedAt:at,updatedAt:at,scopeRevision:version+1,...(requirements?{requirements}:{})},
    $push:{clarificationHistory:{message:note,at,by:req.actor.id}}
   },{returnDocument:'after'});
   if(!q)return res.status(409).json({error:'This academic enquiry is not awaiting your clarification.'});
@@ -701,7 +701,7 @@ export function registerAcademicRoutes(ctx){
   await db.files.insertOne(file);
   const changed=await db.projects.findOneAndUpdate({id:p.id,status:p.status,specialistId:req.actor.id,
    revisionCount:exactField(p,'revisionCount'),paymentStatus:exactField(p,'paymentStatus')},
-   {$set:{status:'qa_pending',pendingFileId:file.id,updatedAt:now()}},{returnDocument:'after'});
+   {$set:{status:'qa_pending',pendingFileId:file.id,qaSubmittedAt:file.createdAt,updatedAt:now()}},{returnDocument:'after'});
   if(!changed){await db.files.deleteOne({id:file.id});return res.status(409).json({error:'Commission changed during upload.'})}
   await audit(req.actor,'academic_deliverable_submitted',p.id,{fileId:file.id});
   await notify(rootEmail,'Academic QA review needed for '+p.id,'quality');
@@ -751,7 +751,7 @@ export function registerAcademicRoutes(ctx){
   const stored=await persistNewDocument({collection:db.files,bucket:documentBucket,file,
    incident:uncertainDocumentIncident(ctx,p.id),commit:()=>db.projects.findOneAndUpdate({id:p.id,status:p.status,specialistId:req.actor.id,
     revisionCount:exactField(p,'revisionCount'),paymentStatus:exactField(p,'paymentStatus')},
-    {$set:{status:'qa_pending',pendingFileId:id,updatedAt:now()}},{returnDocument:'after'})});
+    {$set:{status:'qa_pending',pendingFileId:id,qaSubmittedAt:date,updatedAt:now()}},{returnDocument:'after'})});
   if(!stored.accepted)return res.status(409).json({error:'The commission changed while the academic document was uploading.'});
   await audit(req.actor,'academic_gridfs_deliverable_submitted',p.id,
    {fileId:id,sha256,byteLength:buffer.length});
