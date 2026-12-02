@@ -2981,3 +2981,11 @@ try{
  console.log('IPS_ACADEMIC_REAL_MONGODB_LIFECYCLE_GREEN '+checks+' verified business and security checks, full edited academic file, QA/revision loop');
 }catch(err){console.error('IPS_ACADEMIC_LIFECYCLE_FAIL',String(err),stderr);process.exitCode=1}
 finally{try{await client?.close()}catch{}server.kill('SIGTERM');await sleep(250);await mockScanner.close()}
+
+// Independently scoped evaluation process, fresh per-process sandbox rate window.
+// Do not reset any production rate limiter or remove the first suite's evidence.
+if(!process.exitCode){
+ const catalogue=spawn(process.execPath,['scripts/verify-catalogue-delivery.mjs'],{env:vars,stdio:'inherit'});
+ const result=await new Promise((resolve,reject)=>{catalogue.once('error',reject);catalogue.once('exit',(code,signal)=>resolve({code,signal}));});
+ if(result.code!==0||result.signal){console.error('IPS_CATALOGUE_DELIVERY_SUBPROCESS_FAIL',result);process.exitCode=1;}
+}
