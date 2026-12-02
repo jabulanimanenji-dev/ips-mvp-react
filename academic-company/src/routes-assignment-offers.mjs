@@ -87,11 +87,21 @@ export function registerAssignmentOfferRoutes(ctx){
   if(!requireOffer(req,res))return;
   const reason=String(req.body?.reason||'').trim();
   if(reason.length<15||reason.length>900)return res.status(400).json({error:'Document why this unaccepted assignment offer must be withdrawn.'});
+  const offerVersion=req.body?.offerVersion;
+  const offeredSpecialistId=String(req.body?.offeredSpecialistId||'');
+  if(!Number.isSafeInteger(offerVersion)||offerVersion<1||!/^[A-Z0-9-]{7,80}$/.test(offeredSpecialistId))
+   return res.status(400).json({error:'Review the exact written assignment offer before withdrawing it.'});
   const job=await db.projects.findOne({id:req.params.id,status:'awaiting_specialist_acceptance'});
   if(!job)return res.status(409).json({error:'No pending assignment offer remains.'});
   if(req.actor.role==='manager'&&!caseStaffScope(req.actor,job))
    return res.status(403).json({error:'Only the accountable Academic Delivery manager may withdraw this offer.'});
-  const changed=await withdrawPendingOffer(ctx,job,req.actor,reason,'withdrawn_by_management');
+  // A stale management form must not withdraw a replacement offer, even
+  // when the same Specialist was offered the job again on different terms.
+  if(job.assignmentVersion!==offerVersion||job.assignmentOffer?.version!==offerVersion||
+   job.assignmentOffer?.specialistId!==offeredSpecialistId)
+   return res.status(409).json({error:'The assignment offer changed. Review the current written terms before withdrawing.'});
+  const changed=await withdrawPendingOffer(ctx,job,req.actor,reason,'withdrawn_by_management',
+   req.actor.role==='manager'?caseFilter(req.actor):{});
   if(!changed)return res.status(409).json({error:'The offer was already accepted, declined or withdrawn.'});
   res.json({success:true,commissionId:job.id,status:changed.status,capacityChanged:false});
  }));

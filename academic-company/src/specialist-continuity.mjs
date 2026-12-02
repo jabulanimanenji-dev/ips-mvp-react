@@ -37,13 +37,13 @@ export async function recoverIneligiblePendingOffers(ctx,limit=100){
  }
  return withdrawn;
 }
-export async function withdrawPendingOffer(ctx,job,actor,reason,decision='withdrawn_for_coverage'){
+export async function withdrawPendingOffer(ctx,job,actor,reason,decision='withdrawn_for_coverage',scope={}){
  const offer=job?.assignmentOffer;
  if(job?.status!=='awaiting_specialist_acceptance'||!offer?.specialistId||!Number.isSafeInteger(offer.version))return null;
  const at=ctx.now?ctx.now():new Date();
- const changed=await ctx.db.projects.findOneAndUpdate({id:job.id,
+ const changed=await ctx.db.projects.findOneAndUpdate({...scope,id:job.id,
   status:'awaiting_specialist_acceptance',assignmentVersion:offer.version,
-  'assignmentOffer.specialistId':offer.specialistId},
+  'assignmentOffer.version':offer.version,'assignmentOffer.specialistId':offer.specialistId},
   {$set:{status:'ready_for_assignment',updatedAt:at},$unset:{assignmentOffer:''},
    $push:{assignmentHistory:{specialistId:offer.specialistId,version:offer.version,decision,reason,at}}},
   {returnDocument:'after'});

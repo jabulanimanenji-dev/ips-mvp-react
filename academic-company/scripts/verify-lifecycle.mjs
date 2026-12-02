@@ -1138,13 +1138,29 @@ try{
   const q=await call('/academic/commissions/'+commissionId+'/quality',withAuth(rootCookie,{
    fileId:academicFileId,decision:'return_for_correction',note:'Citation consistency must be corrected before academic client delivery.'}));
   assert.equal(q.data.commission.status,'correction_requested');
-  const corrected=await upload('Corrected nursing academic editing notes: citations are consistent and methodological limitations are clearly marked.');
+  let corrected=await upload('Corrected nursing academic editing notes: citations are consistent and methodological limitations are clearly marked.');
   await call('/academic/commissions/'+commissionId+'/quality',withAuth(rootCookie,{
    fileId:academicFileId,decision:'approve',note:'A stale quality form must not release a replacement document.'}),409);
   await call('/academic/commissions/'+commissionId+'/quality',withAuth(rootCookie,{
    decision:'approve',note:'A missing reviewed file must not authorize delivery.'}),409);
-  const approved=await call('/academic/commissions/'+commissionId+'/quality',withAuth(rootCookie,{
-   fileId:corrected.data.submissionId,decision:'approve',note:'Second editorial review confirmed consistency and correct ownership boundaries.'}));
+  const qualityEndpoint='/academic/commissions/'+commissionId+'/quality';
+  const reviewedId=corrected.data.submissionId;
+  const note='Second editorial review confirmed consistency and correct ownership boundaries.';
+  const qaResults=await Promise.all([
+   request(qualityEndpoint,withAuth(rootCookie,{fileId:reviewedId,decision:'approve',note})),
+   request(qualityEndpoint,withAuth(rootCookie,{fileId:reviewedId,decision:'return_for_correction',note:'Concurrent review requests an additional citation clarification before release.'}))]);
+  assert.deepEqual(qaResults.map(x=>x.status).sort((a,b)=>a-b),[200,409]);
+  let approved=qaResults.find(x=>x.status===200);
+  const outcome=await db.collection('academic_commissions').findOne({id:commissionId});
+  assert.equal(outcome.status,qaResults[0].status===200?'client_delivery':'correction_requested');
+  assert.equal(await db.collection('academic_audit_events').countDocuments({ref:commissionId,
+   action:{$in:['academic_qa_approve','academic_qa_return_for_correction']},'details.reviewedFileId':reviewedId}),1);
+  if(outcome.status==='correction_requested'){
+   await call('/academic/files/'+reviewedId,{cookie:studentCookie},403);
+   corrected=await upload('Corrected nursing academic editing notes with additional citation clarification.');
+   approved=await call(qualityEndpoint,withAuth(rootCookie,{fileId:corrected.data.submissionId,decision:'approve',note}));
+  }
+  console.log('SCENARIO WITNESS QA14: competing contradictory decisions release or return exactly one reviewed file');
   assert.equal(approved.data.commission.status,'client_delivery');
   assert.equal(approved.data.commission.releasedFileId,corrected.data.submissionId);
   const atomic=await db.collection('academic_commissions').findOne({id:commissionId});
@@ -1167,6 +1183,15 @@ try{
   const doc=await upload('Final corrected academic editing feedback: nursing literature citations checked and qualitative sampling limitations explained.');
   await call('/academic/commissions/'+commissionId+'/quality',withAuth(rootCookie,{fileId:doc.data.submissionId,decision:'approve',
    note:'IPS independent academic QA confirms corrected feedback and appropriate client release.'}));
+  const exhausted=await db.collection('academic_commissions').findOne({id:commissionId});
+  assert.equal(exhausted.revisionCount,exhausted.revisionAllowance);
+  const excess=await call('/academic/commissions/'+commissionId+'/student-decision',withAuth(studentCookie,{
+   fileId:doc.data.submissionId,decision:'request_revision',note:'An additional revision beyond the agreed written allowance.'}),409);
+  assert.match(excess.data.error,/revision allowance is exhausted/);
+  const stillDelivered=await db.collection('academic_commissions').findOne({id:commissionId});
+  assert.equal(stillDelivered.status,'client_delivery');
+  assert.equal(stillDelivered.revisionCount,exhausted.revisionCount);
+  console.log('SCENARIO WITNESS D08: exhausted written revision allowance cannot open extra work');
   await call('/academic/commissions/'+commissionId+'/student-decision',withAuth(studentCookie,{fileId:initialDelivery,decision:'accept'}),409);
   await call('/academic/commissions/'+commissionId+'/student-decision',withAuth(studentCookie,{decision:'accept'}),409);
   const final=await call('/academic/commissions/'+commissionId+'/student-decision',withAuth(studentCookie,{fileId:doc.data.submissionId,decision:'accept'}));
@@ -2096,17 +2121,40 @@ try{
   await call('/specialist/availability',{method:'PATCH',cookie:specialistCookie,body:{
    availabilityStatus:'available',maxConcurrentCases:Math.max(2,(previous.activeAssignments||0)+1),turnaroundDays:7}});
   await call('/academic/commissions/'+coverageId+'/assignment-offer',withAuth(rootCookie,offerBody),201);
-  await call('/academic/commissions/'+coverageId+'/assignment-withdraw',
-   withAuth(rootCookie,{reason:'Confirmed withdrawal of the unaccepted offer following changed coverage.'}));
+  const withdrawReason='Confirmed withdrawal of the unaccepted offer following changed coverage.';
+  const withdrawalEndpoint='/academic/commissions/'+coverageId+'/assignment-withdraw';
+  await call(withdrawalEndpoint,withAuth(rootCookie,{reason:withdrawReason}),400);
+  await call(withdrawalEndpoint,withAuth(rootCookie,{reason:withdrawReason,offerVersion:1,offeredSpecialistId:specialist.id}),409);
+  await call(withdrawalEndpoint,withAuth(rootCookie,{reason:withdrawReason,offerVersion:2,offeredSpecialistId:'SPC-UNRELATED'}),409);
+  await call(withdrawalEndpoint,withAuth(managerCookie,{reason:withdrawReason,offerVersion:2,offeredSpecialistId:specialist.id}),403);
+  const retained=await db.collection('academic_commissions').findOne({id:coverageId});
+  assert.equal(retained.status,'awaiting_specialist_acceptance');
+  assert.equal(retained.assignmentOffer.version,2);
+  assert.equal(retained.assignmentOffer.specialistId,specialist.id);
+  await call(withdrawalEndpoint,withAuth(rootCookie,{reason:withdrawReason,offerVersion:2,offeredSpecialistId:specialist.id}));
+  assert.equal((await db.collection('academic_commissions').findOne({id:coverageId})).assignmentHistory.at(-1).version,2);
+  console.log('SCENARIO WITNESS A13: stale or unauthorized withdrawal cannot cancel a replacement offer');
   await call('/academic/commissions/'+coverageId+'/assignment-decision',withAuth(specialistCookie,{decision:'accept',offerVersion:2}),409);
   await db.collection('academic_commissions').deleteOne({id:coverageId});
   await call('/academic/commissions/'+id+'/assignment-offer',
    withAuth(staffCookie,offerBody),403);
   await call('/academic/commissions/'+id+'/assignment-decision',
    withAuth(studentCookie,{decision:'accept'}),403);
-  const sent=await call('/academic/commissions/'+id+'/assignment-offer',
-   withAuth(rootCookie,offerBody),201);
+  const offerEndpoint='/academic/commissions/'+id+'/assignment-offer';
+  await call(offerEndpoint,withAuth(rootCookie,{...offerBody,feeMinor:baseJob.priceMinor+1}),400);
+  assert.equal((await db.collection('academic_commissions').findOne({id})).status,'ready_for_assignment');
+  assert.equal(await db.collection('academic_specialist_compensation').countDocuments({commissionId:id}),0);
+  console.log('SCENARIO WITNESS A19: over-quotation Specialist fee denied before an offer or compensation record');
+  const simultaneous=await Promise.all([request(offerEndpoint,withAuth(rootCookie,offerBody)),
+   request(offerEndpoint,withAuth(rootCookie,{...offerBody,terms:'Competing allocation terms must not overwrite an existing voluntary offer.'}))]);
+  assert.deepEqual(simultaneous.map(x=>x.status).sort((a,b)=>a-b),[201,409]);
+  const sent=simultaneous.find(x=>x.status===201);
   assert.equal(sent.data.status,'awaiting_specialist_acceptance');
+  const winningTerms=simultaneous[0].status===201?offerBody.terms:'Competing allocation terms must not overwrite an existing voluntary offer.';
+  const issued=await db.collection('academic_commissions').findOne({id});
+  assert.equal(issued.assignmentOffer.version,1);assert.equal(issued.assignmentOffer.terms,winningTerms);
+  assert.equal(await db.collection('academic_audit_events').countDocuments({ref:id,action:'academic_specialist_offer_issued'}),1);
+  console.log('SCENARIO WITNESS A11: two simultaneous allocation attempts create exactly one versioned offer');
   assert.equal((await db.collection('academic_accounts').findOne({id:specialist.id})).activeAssignments,
    previous.activeAssignments,'Sending offer must not reserve capacity');
   const offered=await call('/academic/assignment-offers',{cookie:specialistCookie});
@@ -2192,6 +2240,26 @@ try{
   assert.equal((await db.collection('academic_accounts').findOne({id:specialist.id})).activeAssignments,(previous.activeAssignments||0)+2);
   await db.collection('academic_commissions').deleteMany({id:{$in:contenders}});
   await db.collection('academic_specialist_compensation').deleteMany({commissionId:{$in:contenders}});
+  // R12/A17: transfer an already accepted voluntary assignment to Root;
+  // the former Specialist must lose case access, not their earned agreement.
+  const snapshot={expectedStatus:'specialist_assigned',expectedAssignmentVersion:2,
+   expectedSpecialistId:specialist.id,expectedOfferedSpecialistId:'',confirmedAssignmentChange:true};
+  const takeover='/operations/'+id+'/takeover';
+  await call(takeover,withAuth(rootCookie,{}),409);
+  await call(takeover,withAuth(rootCookie,{...snapshot,expectedAssignmentVersion:1}),409);
+  await call(takeover,withAuth(managerCookie,snapshot),403);
+  const assumed=await call(takeover,withAuth(rootCookie,snapshot));
+  assert.equal(assumed.data.commission.status,'root_in_progress');
+  assert.equal(assumed.data.commission.specialistId,'');
+  const retainedAgreement=await db.collection('academic_commissions').findOne({id});
+  assert.equal(retainedAgreement.acceptedAssignment.version,2);
+  assert.equal(retainedAgreement.acceptedAssignment.specialistId,specialist.id);
+  assert.equal(retainedAgreement.acceptedAssignment.feeMinor,12000);
+  assert.equal((await db.collection('academic_specialist_compensation').findOne({commissionId:id})).id,recoveredFee.id);
+  assert.equal((await db.collection('academic_accounts').findOne({id:specialist.id})).activeAssignments,previous.activeAssignments);
+  await call('/academic/commissions/'+id,{cookie:specialistCookie},403);
+  await call('/academic/commissions/'+id,{cookie:studentCookie});
+  console.log('SCENARIO WITNESS A17 R12: confirmed Root takeover of accepted assignment retains fee obligation and revokes case access');
   // Remove synthetic fixture only. Preserve all company tests and their owned records.
   await db.collection('academic_commissions').deleteOne({id});
   await db.collection('academic_specialist_compensation').deleteOne({commissionId:id});
@@ -2331,6 +2399,26 @@ try{
   await call('/administration/public-contacts/'+rights.data.reference,{cookie:managerCookie},403);
   assert.ok(await db.collection('academic_audit_events').findOne({
    action:'academic_public_contact_verified',ref:rights.data.reference}));
+  const generalPayload={category:'general',subject:'Question about written academic guidance',
+   message:'Could IPS phone me about editorial guidance and the confidential quotation procedure?',privacyConsent:true};
+  const initialContacts=await db.collection('academic_public_contacts').countDocuments();
+  await call('/public/contact',{method:'POST',body:{...generalPayload,email:'not-an-email'}},400);
+  assert.equal(await db.collection('academic_public_contacts').countDocuments(),initialContacts);
+  console.log('SCENARIO WITNESS V06: malformed public reply email rejected without creating a case');
+  const generalMail=emailFor('public-general');
+  const general=await call('/public/contact',{method:'POST',body:{...generalPayload,email:generalMail}},202);
+  const generalId=general.data.reference;
+  await call('/administration/public-contacts/'+generalId,{cookie:staffCookie},404);
+  const generalCode=token(await inbox(generalMail,'Confirm your written IPS Academic Services request'),'contactverify');
+  await call('/public/contact/verify',{method:'POST',body:{email:generalMail,reference:generalId,token:generalCode}});
+  const generalClaim=await call('/administration/public-contacts/'+generalId+'/claim',withAuth(staffCookie,{}));
+  assert.equal(generalClaim.data.case.category,'general');
+  const generalReply=await call('/administration/public-contacts/'+generalId+'/reply',withAuth(staffCookie,{
+   requestId:'IPS-REPLY-'+random(),message:'IPS responds in writing rather than by telephone. We can explain confidential quotations and legitimate editorial guidance by email.'}),202);
+  const generalLetter=await inbox(generalMail,'IPS Academic Services — written response '+generalId);
+  assert.match(generalLetter.text,/responds in writing rather than by telephone/);
+  assert.equal(await db.collection('academic_notification_deliveries').countDocuments({publicReplyId:generalReply.data.replyId}),1);
+  console.log('SCENARIO WITNESS V14 V12: verified general written enquiry claimed and answered without a call');
  });
  await assertCheck('Expired Specialist offer automatically returns to allocation without capacity loss',async()=>{
   const specialist=await db.collection('academic_accounts').findOne({email:specialistMail});

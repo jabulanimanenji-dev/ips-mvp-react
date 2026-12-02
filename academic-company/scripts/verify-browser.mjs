@@ -725,12 +725,27 @@ try{
    milestones:[{name:'Specialist assignment',status:'pending',at:null}]
   });
   await rootPage.locator('.sidebar').getByRole('button',{name:'Academic jobs',exact:true}).click();
-  const offered=await rootPage.evaluate(async({id,specialistId})=>{
+  const makePendingOffer=()=>rootPage.evaluate(async({id,specialistId})=>{
    const r=await fetch('/api/academic/commissions/'+id+'/assignment-offer',{method:'POST',credentials:'same-origin',
     headers:{'Content-Type':'application/json'},body:JSON.stringify({specialistId,feeMinor:6000,terms:'Optional, synthetic specialist assignment offer.'})});
    return {status:r.status,body:await r.json()};
   },{id,specialistId:specialist.id});
+  let offered=await makePendingOffer();
   assert.equal(offered.status,201,JSON.stringify(offered.body));
+  await rootPage.locator('.sidebar').getByRole('button',{name:'Academic jobs',exact:true}).click();
+  await rootPage.locator('.record').filter({hasText:'Pending Specialist offer quick Root decision'})
+   .getByRole('button',{name:'Open job'}).click();
+  const withdrawal=rootPage.locator('form[data-form=assignment-withdraw]');
+  await withdrawal.waitFor({state:'visible'});
+  assert.equal(await withdrawal.locator('input[name=offerVersion]').inputValue(),String(offered.body.offerVersion));
+  assert.equal(await withdrawal.locator('input[name=offeredSpecialistId]').inputValue(),specialist.id);
+  await withdrawal.locator('textarea[name=reason]').fill('Synthetic browser check of the reviewed pending offer withdrawal.');
+  await withdrawal.getByRole('button',{name:'Withdraw unaccepted offer'}).click();
+  await rootPage.getByText('Unaccepted assignment offer withdrawn. The case is available for allocation.').waitFor();
+  assert.equal((await mongo.db.collection('academic_commissions').findOne({id})).status,'ready_for_assignment');
+  offered=await makePendingOffer();
+  assert.equal(offered.status,201,JSON.stringify(offered.body));
+  assert.equal(offered.body.offerVersion,2);
   await rootPage.locator('.sidebar').getByRole('button',{name:'Academic jobs',exact:true}).click();
   const row=rootPage.locator('.record').filter({hasText:'Pending Specialist offer quick Root decision'});
   const take=row.locator('button[data-action=root-takeover-offer]');

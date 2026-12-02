@@ -1274,8 +1274,14 @@ async function commissionDetail(p,a){
     'Send assignment offer'):empty('No approved Specialist is currently available for this service. Root can take responsibility directly.'))}
  if(canAllocate&&p.status==='awaiting_specialist_acceptance')
   actions+=panel('Pending Specialist offer','Withdrawal leaves the commission available for a new allocation and does not change accepted fees.',
-   form('assignment-withdraw','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
-    textarea('Reason for withdrawal','reason','Document the availability or scope change'),'Withdraw unaccepted offer'));
+   p.assignmentOffer&&Number.isSafeInteger(p.assignmentOffer.version)?
+    '<p><strong>Current offer:</strong> '+e(p.assignmentOffer.specialistId)+' · version '+e(p.assignmentOffer.version)+
+    ' · '+e((p.assignmentOffer.feeMinor/100).toFixed(2))+' PLN</p><p>'+e(p.assignmentOffer.terms)+'</p>'+
+    form('assignment-withdraw','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
+     '<input type="hidden" name="offerVersion" value="'+e(p.assignmentOffer.version)+'">'+
+     '<input type="hidden" name="offeredSpecialistId" value="'+e(p.assignmentOffer.specialistId)+'">'+
+     textarea('Reason for withdrawal','reason','Document the availability or scope change'),'Withdraw unaccepted offer'):
+    empty('The pending offer could not be verified. Refresh before changing the assignment.'));
  const pendingReview=(fileData.files||[]).find(f=>f.id===p.pendingFileId);
  const releasedReview=(fileData.files||[]).find(f=>f.id===p.releasedFileId);
  const reviewDocument=f=>'<p class="muted">Decision document: <strong>'+e(f.filename)+'</strong> · '+e(f.id)+'</p>';
@@ -1758,7 +1764,7 @@ async function submit(name,formNode){
  }
  if(name==='assignment-withdraw'){
   await api('/academic/commissions/'+encodeURIComponent(data.commissionId)+'/assignment-withdraw',
-   {method:'POST',body:{reason:data.reason}});
+   {method:'POST',body:{reason:data.reason,offerVersion:Number(data.offerVersion),offeredSpecialistId:data.offeredSpecialistId}});
   return 'Unaccepted assignment offer withdrawn. The case is available for allocation.';
  }
  if(name==='people-offboard'){
