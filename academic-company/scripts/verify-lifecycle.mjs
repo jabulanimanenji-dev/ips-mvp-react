@@ -2399,6 +2399,95 @@ try{
   assert.ok(coll.includes('academic_commissions'));
   assert.ok(!coll.includes('orders')&&!coll.includes('writers')&&!coll.includes('clients'));
  });
+
+ // These are fictional intake and accountable scope-review witnesses, not
+ // automated professional accreditation or proof of service-specific delivery.
+ const serviceWitnesses=[
+  ['SV01','coursework-guidance','Coursework rubric tutorial','Explain the rubric and tutor the student on an independently written practice answer.','Tutorial notes and feedback on the student-owned practice answer.'],
+  ['SV02','thesis-dissertation','Dissertation research planning','Review the research question and supervisor feedback for the student-authored dissertation proposal.','Research question review and supervisor-comment action plan.'],
+  ['SV03','research-capstone','Capstone feasibility consultation','Review milestones and constraints for an independently authored engineering capstone.','Milestone feasibility notes and technical feedback.'],
+  ['SV04','research-proposals','Research proposal methodology','Coach the researcher on the feasibility of an interview study and proposed sampling framework.','Research question, sampling and feasibility consultation notes.'],
+  ['SV05','literature-reviews','Critical literature search strategy','Explain database search methods and inclusion criteria for the researcher’s own literature review.','Search strategy and critical appraisal framework.'],
+  ['SV06','research-methods','Consented interview study design','Review interview sampling and informed-consent considerations without collecting identifiable participant data.','Ethics-aware sampling and instrument review notes.'],
+  ['SV07','statistics','Statistics interpretation tutoring','Explain regression diagnostics in R using fictional practice data and document the interpretation.','Reproducible diagnostic walkthrough and interpretation notes.'],
+  ['SV08','data-cleaning','Authorized synthetic data cleaning','Review a fictional dataset and document missing-value handling and transparent visual summaries.','Documented cleaning plan and clearly labeled visualization guidance.'],
+  ['SV09','qualitative','Qualitative coding coaching','Explain a coding framework for fictional interview excerpts and transparent theme interpretation.','Coding framework and theme development feedback.'],
+  ['SV10','academic-editing','Tracked editorial feedback','Review the student-owned academic draft for clarity using tracked comments without taking over authorship.','Tracked clarity feedback and revision notes.'],
+  ['SV11','references-formatting','Reference verification and formatting','Review existing traceable sources and explain university citation-format requirements without inventing references.','Citation consistency audit and unverifiable-source report.'],
+  ['SV12','presentations','Research poster coaching','Coach the researcher on accessible poster layout using an authorized fictional research summary.','Poster hierarchy and visual communication feedback.'],
+  ['SV13','defence','Dissertation defense rehearsal','Prepare mock questions and coach the student to explain their own independently conducted research.','Mock questions and constructive rehearsal feedback.'],
+  ['SV14','study-mentoring','Academic study planning','Review study time and upcoming academic milestones for a realistic independent revision plan.','Study schedule and milestone accountability notes.'],
+  ['SV15','technical-academic','Computing debugging mentoring','Explain debugging methods and test design using student-owned practice code without completing assessed work.','Debugging walkthrough and code-review feedback.'],
+  ['SV16','translation','Academic terminology consultation','Review permitted terminology translation of a researcher-owned practice passage while preserving meaning.','Terminology consistency and permitted language feedback.']
+ ];
+ const serviceIds=(await call('/catalogue')).data.services.map(x=>x.id).sort();
+ assert.deepEqual(serviceWitnesses.map(x=>x[1]).sort(),serviceIds);
+ const isolatedIntakeIds=[];
+ try{
+  for(const [scenario,serviceId,subject,requirements,deliverables] of serviceWitnesses){
+   await assertCheck(scenario+' genuine service intake, accountable scope and negative authority witness',async()=>{
+    const input={...brief(serviceId),subject:'Fictional qualification '+subject,requirements,
+     institutionGuidance:'Permitted support only; independent authorship and applicable academic rules remain binding.',
+     requestId:crypto.randomUUID()};
+    const q=(await call('/academic/quotes',withAuth(studentCookie,input),201)).data.quote;
+    isolatedIntakeIds.push(q.id);
+    assert.equal(q.serviceId,serviceId);assert.equal(q.status,'received');
+    assert.equal(q.requirements,requirements);
+    const endpoint='/academic/quotes/'+q.id;
+    const offerBody={priceMinor:12000,deliverables,
+     terms:'Fictional evaluation of permitted support only, no grade guarantee or undisclosed authorship.'};
+    await call(endpoint+'/offer',withAuth(rootCookie,offerBody),409);
+    await call(endpoint+'/scope',withAuth(otherCookie,{decision:'approved',note:'An unrelated student cannot approve another private enquiry.'}),403);
+    const scoped=(await call(endpoint+'/scope',withAuth(rootCookie,{
+     decision:'approved',note:'Fictional reviewed scope: '+deliverables+' Independent academic authorship remains with the student.'}))).data.quote;
+    assert.equal(scoped.status,'scoped');assert.equal(scoped.scopeDecision,'approved');
+    const offer=(await call(endpoint+'/offer',withAuth(rootCookie,offerBody))).data.quote;
+    assert.equal(offer.serviceId,serviceId);assert.equal(offer.deliverables,deliverables);
+    assert.equal(offer.status,'offered');assert.equal(offer.offerVersion,1);
+    assert.ok(offer.assignedTo);assert.equal(offer.priceMinor,12000);
+    const stored=await db.collection('academic_quotations').findOne({id:q.id});
+    assert.equal(stored.requirements,requirements);assert.equal(stored.scopeDecision,'approved');
+    assert.equal(stored.integrityAcknowledged,true);
+    assert.ok(!(await call('/academic/quotes',{cookie:otherCookie})).data.quotes.some(x=>x.id===q.id));
+    const declined=(await call(endpoint+'/decision',withAuth(studentCookie,{decision:'decline',offerVersion:1}))).data.quote;
+    assert.equal(declined.status,'declined');
+    await call(endpoint+'/decision',withAuth(studentCookie,{decision:'accept',offerVersion:1}),409);
+    assert.equal(await db.collection('academic_commissions').countDocuments({quoteId:q.id}),0);
+    assert.ok(await db.collection('academic_audit_events').findOne({ref:q.id,action:'academic_scope_approved'}));
+   });
+  }
+  await assertCheck('Q09 unsupported catalogue ID and missing integrity acknowledgement never create enquiries',async()=>{
+   const before=await db.collection('academic_quotations').countDocuments({});
+   await call('/academic/quotes',withAuth(studentCookie,{...brief('unsupported-professional-service'),requestId:crypto.randomUUID()}),400);
+   await call('/academic/quotes',withAuth(studentCookie,{...brief(),integrityAcknowledged:false,requestId:crypto.randomUUID()}),400);
+   assert.equal(await db.collection('academic_quotations').countDocuments({}),before);
+  });
+  const prohibitions=[
+   ['Q11','research-methods','Fictional prohibited fabrication request','Please invent participant responses and report fabricated research findings as authentic.','Declined: fabricating participant responses and presenting invented findings as genuine violates academic integrity.'],
+   ['Q11','references-formatting','Fictional prohibited reference request','Please invent academic references and attribute them to sources that do not exist.','Declined: invented references and unverifiable false source attribution are prohibited.'],
+   ['Q12 Q20','coursework-guidance','Fictional prohibited authorship request','Please write the entire assessed submission in my name and conceal the true authorship.','Declined: deceptive ghostwriting and undisclosed authorship are prohibited; tutoring and feedback on your own work remain available.']
+  ];
+  for(const [scenario,serviceId,subject,requirements,note] of prohibitions){
+   await assertCheck(scenario+' accountable prohibited-scope rejection: '+subject,async()=>{
+    const q=(await call('/academic/quotes',withAuth(studentCookie,{...brief(serviceId),subject,requirements,requestId:crypto.randomUUID()}),201)).data.quote;
+    isolatedIntakeIds.push(q.id);
+    const endpoint='/academic/quotes/'+q.id;
+    const reviewed=(await call(endpoint+'/scope',withAuth(rootCookie,{decision:'declined',note}))).data.quote;
+    assert.equal(reviewed.status,'declined');assert.equal(reviewed.scopeDecision,'declined');assert.equal(reviewed.scopeNote,note);
+    const blockedOffer={priceMinor:10000,deliverables:'This fictional request must never be commercially offered.',terms:'Fictional negative test; no transaction or academic service.'};
+    await call(endpoint+'/offer',withAuth(rootCookie,blockedOffer),409);
+    await call(endpoint+'/revise-offer',withAuth(rootCookie,{...blockedOffer,reason:'Attempt to reopen prohibited scope without a fresh review.'}),409);
+    assert.equal(await db.collection('academic_commissions').countDocuments({quoteId:q.id}),0);
+    assert.ok(await db.collection('academic_audit_events').findOne({ref:q.id,action:'academic_scope_declined'}));
+    assert.equal((await call('/academic/quotes',{cookie:studentCookie})).data.quotes.find(x=>x.id===q.id)?.scopeNote,note);
+   });
+  }
+  console.log('IPS_ACADEMIC_SERVICE_INTAKE_SCOPE_GREEN 16 catalogue-specific fictional cases; 4 negative intake and prohibited-scope checks; no professional-delivery or owner-acceptance claim');
+ }finally{
+  // Preserve the actual audit events and console evidence, but remove only
+  // these disposable quote fixtures so the original browser dataset is intact.
+  if(isolatedIntakeIds.length)await db.collection('academic_quotations').deleteMany({id:{$in:isolatedIntakeIds}});
+ }
  console.log('IPS_ACADEMIC_REAL_MONGODB_LIFECYCLE_GREEN '+checks+' verified business and security checks, full edited academic file, QA/revision loop');
 }catch(err){console.error('IPS_ACADEMIC_LIFECYCLE_FAIL',String(err),stderr);process.exitCode=1}
 finally{try{await client?.close()}catch{}server.kill('SIGTERM');await sleep(250);await mockScanner.close()}
