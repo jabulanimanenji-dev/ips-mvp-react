@@ -247,6 +247,8 @@ try{
  await pass('Guest receives and responds to the genuine written offer without signup',async()=>{
   const guestMail='guest-visual-flow-'+Date.now().toString(36)+'@example.org';
   await publicPage.locator('select[name=serviceId]').selectOption('academic-editing');
+  await publicPage.locator('details.additional-services summary').click();
+  await publicPage.locator('input[name=additionalServiceIds][value=references-formatting]').check();
   await publicPage.locator('select[name=academicLevel]').selectOption('Undergraduate');
   await publicPage.locator('input[name=username]').fill('PrivateGuestVisual2026');
   await publicPage.locator('input[name=email]').fill(guestMail);
@@ -280,6 +282,7 @@ try{
   await publicPage.getByText('needs email confirmation',{exact:false}).waitFor();
   assert.ok((await publicPage.locator('body').innerText()).includes(firstReference));
   assert.equal(await mongo.db.collection('academic_quotations').countDocuments({contactEmail:guestMail}),1);
+  assert.deepEqual((await mongo.db.collection('academic_quotations').findOne({contactEmail:guestMail})).serviceIds,['academic-editing','references-formatting']);
   assert.equal(await mongo.db.collection('academic_evaluation_mail').countDocuments({
    to:guestMail,subject:'Confirm your confidential IPS Academic Services quotation request'}),1);
   const verification=await mongo.db.collection('academic_evaluation_mail').findOne({
@@ -346,6 +349,8 @@ try{
    throw err;
   }
   await publicPage.getByText('Your reviewed written quotation').waitFor();
+  assert.match(await publicPage.locator('body').innerText(),/Academic Editing & Proofreading \+ Referencing & Document Formatting/);
+  console.log('SCENARIO WITNESS Q06: browser selected combined scope survives guest verification, retry and written quotation');
   assert.equal(await publicPage.locator('form[data-form=guest-offer-changes]').count(),1);
   assert.equal(await publicPage.locator('form[data-form=register]').count(),0);
   await screen(publicPage,'36-verified-guest-real-quotation-no-registration');

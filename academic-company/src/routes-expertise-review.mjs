@@ -62,7 +62,8 @@ export function registerExpertiseReviewRoutes(ctx){
   // The periodic worker also reconciles incompatible unaccepted offers after interruption.
   if(approve){
    const offers=await db.projects.find({status:'awaiting_specialist_acceptance',
-    'assignmentOffer.specialistId':a.id,serviceId:{$nin:expertise}}).limit(100).toArray();
+    'assignmentOffer.specialistId':a.id,$or:[{serviceId:{$nin:expertise}},
+     {serviceIds:{$elemMatch:{$nin:expertise}}}]}).limit(100).toArray();
    for(const job of offers)await withdrawPendingOffer(ctx,job,req.actor,'Reviewed professional eligibility no longer includes this unaccepted service.');
   }
   await audit(req.actor,'academic_expertise_change_reviewed',a.id,{proposalId:id,decision});

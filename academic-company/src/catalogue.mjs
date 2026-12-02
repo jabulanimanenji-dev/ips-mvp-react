@@ -91,6 +91,32 @@ export const SERVICES=Object.freeze([
    ['Source and target languages','Academic discipline and intended use','Length, format and style instructions'])
 ]);
 export const SERVICE_MAP=new Map(SERVICES.map(s=>[s.id,s]));
+// Preserve existing single-service records and retry fingerprints.
+export function requestedServices(primary,additional){
+ if(typeof primary!=='string'||!SERVICE_MAP.has(primary))return null;
+ if(additional===undefined)return [primary];
+ if(!Array.isArray(additional)||additional.length>SERVICES.length||
+  additional.some(id=>typeof id!=='string'||!SERVICE_MAP.has(id)))return null;
+ return [primary,...[...new Set(additional.filter(id=>id!==primary))].sort()];
+}
+export function requiredServiceIds(record){
+ if(!record||typeof record.serviceId!=='string'||!SERVICE_MAP.has(record.serviceId))return null;
+ if(record.serviceIds===undefined)return [record.serviceId];
+ if(!Array.isArray(record.serviceIds)||!record.serviceIds.includes(record.serviceId)||
+  new Set(record.serviceIds).size!==record.serviceIds.length)return null;
+ return requestedServices(record.serviceId,record.serviceIds);
+}
+export function hasRequiredExpertise(account,record){
+ const ids=requiredServiceIds(record);
+ return !!ids&&Array.isArray(account?.expertise)&&ids.every(id=>account.expertise.includes(id));
+}
+export function expertiseQuery(record){
+ const ids=requiredServiceIds(record);
+ return ids?{expertise:{$all:ids}}:null;
+}
+export function serviceScopeName(ids){
+ return ids.map(id=>SERVICE_MAP.get(id).title).join(' + ');
+}
 export const departmentForService=id=>SERVICE_MAP.get(id)?.category||null;
 export const academicIntegrityNotice='IPS offers legitimate academic guidance, editorial services, tutoring, permitted analysis and research support. We do not fabricate data or references, guarantee grades, or misrepresent student authorship.';
 export const DEPARTMENTS=Object.freeze({

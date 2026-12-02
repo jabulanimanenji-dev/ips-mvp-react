@@ -4,7 +4,8 @@
 // work and agreed fee; decline/expiry returns the job to allocation.
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
-import {allocationEligibleForService,withdrawPendingOffer} from './specialist-continuity.mjs';
+import {allocationEligibleForJob,withdrawPendingOffer} from './specialist-continuity.mjs';
+import {expertiseQuery} from './catalogue.mjs';
 import {reserveSpecialistCapacity,releaseReservation,reservationFilter,acceptedAgreement,ensureAcceptedFee} from './assignment-recovery.mjs';
 import {updatedMilestones} from './case-lifecycle.mjs';
 
@@ -19,11 +20,12 @@ export function registerAssignmentOfferRoutes(ctx){
   return true;
  };
  const checkCandidate=async p=>{
+  const eligibility=expertiseQuery(p);if(!eligibility)return null;
   const a=await db.accounts.findOne({id:p.specialistId,role:'specialist',
    verified:true,approved:true,status:'active',
    specialistAgreementVersion:SPECIALIST_AGREEMENT_VERSION,
-   expertise:p.serviceId,availabilityStatus:{$in:['available','limited']}});
-  if(!allocationEligibleForService(a,p.serviceId))return null;
+   ...eligibility,availabilityStatus:{$in:['available','limited']}});
+  if(!allocationEligibleForJob(a,p))return null;
   const actual=await db.projects.countDocuments({specialistId:a.id,
    status:{$nin:['completed','cancelled','closed']}});
   if(Math.max(actual,a.activeAssignments||0)>=a.maxConcurrentCases)return null;
@@ -36,6 +38,7 @@ export function registerAssignmentOfferRoutes(ctx){
    .sort({'assignmentOffer.createdAt':-1}).limit(100).toArray();
   res.json({offers:items.map(p=>({
    id:p.id,serviceName:p.serviceName,serviceId:p.serviceId,subject:p.subject,
+   ...(p.serviceIds?{serviceIds:p.serviceIds}:{}),
    deliverables:p.deliverables,deadline:p.deadline,
    feeMinor:p.assignmentOffer.feeMinor,currency:p.currency||'PLN',
    terms:p.assignmentOffer.terms,expiresAt:p.assignmentOffer.expiresAt,
@@ -57,7 +60,7 @@ export function registerAssignmentOfferRoutes(ctx){
    return res.status(403).json({error:'Claim Academic Delivery responsibility for this case before offering work.'});
   if(feeMinor>p.priceMinor)
    return res.status(400).json({error:'The Specialist fee cannot exceed the documented client quotation.'});
-  const candidate=await checkCandidate({specialistId:id,serviceId:p.serviceId});
+  const candidate=await checkCandidate({...p,specialistId:id});
   if(!candidate)return res.status(409).json({error:'This Specialist is not currently eligible or has insufficient capacity.'});
   const at=now(),expiresAt=new Date(Date.now()+48*3600000);
   const version=(p.assignmentVersion||0)+1;
@@ -73,7 +76,7 @@ export function registerAssignmentOfferRoutes(ctx){
   // Close the read/insert gap if the candidate paused or lost approval while
   // the offer was being written. Acceptance independently reserves only an active slot.
   const current=await db.accounts.findOne({id,role:'specialist'});
-  if(!allocationEligibleForService(current,p.serviceId)){
+  if(!allocationEligibleForJob(current,p)){
    const withdrawn=await withdrawPendingOffer(ctx,updated,req.actor,'Specialist eligibility changed while issuing the offer.');
    if(withdrawn)return res.status(409).json({error:'Specialist availability changed. The unaccepted offer was withdrawn.'});
    return res.status(409).json({error:'The assignment changed during the offer. Refresh the case.'});
@@ -137,7 +140,7 @@ export function registerAssignmentOfferRoutes(ctx){
    await notify(rootEmail,'Specialist declined academic assignment offer '+p.id,'assignment');
    return res.json({status:'ready_for_assignment',accepted:false,commissionId:p.id});
   }
-  const specialist=await checkCandidate({specialistId:req.actor.id,serviceId:p.serviceId});
+  const specialist=await checkCandidate({...p,specialistId:req.actor.id});
   if(!specialist)return res.status(409).json({error:'Current service eligibility and capacity must be confirmed before acceptance.'});
   const reservation=await reserveSpecialistCapacity(ctx,p,specialist.id,'offer');
   if(!reservation)return res.status(409).json({error:'All available capacity has been assigned or an acceptance is already in progress.'});

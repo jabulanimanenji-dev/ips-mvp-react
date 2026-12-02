@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import express from 'express';
 import {PRIVACY_NOTICE_VERSION,ACADEMIC_INTEGRITY_VERSION,email,validEmail,validUsername,publicDocument,normalizeFilename,validToken} from './security.mjs';
-import {SERVICES,SERVICE_MAP,ACADEMIC_LEVELS} from './catalogue.mjs';
+import {SERVICES,SERVICE_MAP,ACADEMIC_LEVELS,requestedServices,serviceScopeName,hasRequiredExpertise} from './catalogue.mjs';
 import {prepareChallenge,dispatchChallenge,eligibilityFilter} from './challenge-delivery.mjs';
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {reviewedVersion,quoteDecisionPlan,sameQuoteDecision,ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commission.mjs';
@@ -61,7 +61,8 @@ export function registerAcademicRoutes(ctx){
   const level=String(input?.academicLevel||''),subject=String(input?.subject||'').trim();
   const brief=String(input?.requirements||'').trim(),deadline=String(input?.deadline||'').trim();
   const instructions=String(input?.institutionGuidance||'').trim();
-  if(!service)return {error:'Select one of the real IPS academic services.'};
+  const serviceIds=requestedServices(serviceId,input?.additionalServiceIds);
+  if(!service||!serviceIds)return {error:'Select only supported IPS academic services for this request.'};
   if(!ACADEMIC_LEVELS.includes(level))return {error:'Choose the correct academic level.'};
   if(subject.length<3||subject.length>140)return {error:'Enter an academic subject or research discipline.'};
   if(brief.length<25||brief.length>6000)return {error:'Describe the academic assistance needed in at least 25 characters.'};
@@ -75,7 +76,7 @@ export function registerAcademicRoutes(ctx){
     return {error:'The requested academic deadline cannot be in the past.'};
   }
   if(input?.integrityAcknowledged!==true)return {error:'Confirm that your request complies with academic integrity requirements.'};
-  return {service,serviceId,level,subject,brief,deadline,instructions};
+  return {service,serviceId,serviceIds,level,subject,brief,deadline,instructions};
  };
  const utcDate=()=>new Date().toISOString().slice(0,10);
  const guestOffer=async input=>{
@@ -136,7 +137,8 @@ export function registerAcademicRoutes(ctx){
  const quoteBase=(input,valid,owner)=>({
   id:uid('IPS-Q'),studentId:owner?.id||'',username:owner?.username||String(input?.username||''),
   contactEmail:owner?.email||email(input?.email),
-  serviceId:valid.serviceId,serviceName:valid.service.title,academicLevel:valid.level,
+  serviceId:valid.serviceId,serviceName:serviceScopeName(valid.serviceIds),academicLevel:valid.level,
+  ...(valid.serviceIds.length>1?{serviceIds:valid.serviceIds}:{}),
   subject:valid.subject,requirements:valid.brief,institutionGuidance:valid.instructions,deadline:valid.deadline,
   contactChannel:String(input?.contactChannel||'email'),telegramUsername:String(input?.telegramUsername||'').replace(/^@/,'').slice(0,40),
   integrityAcknowledged:true,academicIntegrityVersion:ACADEMIC_INTEGRITY_VERSION,
@@ -158,7 +160,8 @@ export function registerAcademicRoutes(ctx){
   const key=security.digest('academic-intake:'+JSON.stringify([scope,id]));
   const payload=security.digest('academic-intake-payload:'+JSON.stringify([
    q.username,q.contactEmail,q.serviceId,q.academicLevel,q.subject,q.requirements,
-   q.institutionGuidance,q.deadline,q.contactChannel,q.telegramUsername,...(q.priorCommissionId?[q.priorCommissionId]:[])]));
+   q.institutionGuidance,q.deadline,q.contactChannel,q.telegramUsername,...(q.priorCommissionId?[q.priorCommissionId]:[]),
+   ...(q.serviceIds?[q.serviceIds]:[])]));
   return {key,payload};
  };
  const insertIntake=async(q,retry)=>{
@@ -196,7 +199,7 @@ export function registerAcademicRoutes(ctx){
   if(result.conflict)return res.status(409).json({error:'This enquiry request identity was used for different instructions.'});
   const prior=result.quote;
   if(prior.contactVerified)return res.status(202).json({success:true,reference:prior.id,confirmationRequired:false});
-  if(result.created)await audit({id:'guest',role:'guest'},'academic_guest_enquiry',item.id,{serviceId:valid.serviceId});
+  if(result.created)await audit({id:'guest',role:'guest'},'academic_guest_enquiry',item.id,{serviceId:valid.serviceId,...(item.serviceIds?{serviceIds:item.serviceIds}:{})});
   if(prior.guestVerificationDelivery&&prior.verifyUntil instanceof Date&&prior.verifyUntil>now())
    await dispatchChallenge(ctx,'guest_quote',prior.id,prior.guestVerificationDelivery.id);
   const current=await db.quotes.findOne({id:prior.id});
@@ -265,6 +268,7 @@ export function registerAcademicRoutes(ctx){
   if(!q)return res.status(404).json({error:'This private quotation link is invalid or expired. Request a new link from IPS.'});
   res.set('Cache-Control','no-store');
   res.json({offer:{reference:q.id,serviceName:q.serviceName,subject:q.subject,
+   ...(q.serviceIds?{serviceIds:q.serviceIds}:{}),
    deliverables:q.deliverables,terms:q.terms,priceMinor:q.priceMinor,
    currency:q.currency,expires:q.expires,revisionAllowance:q.revisionAllowance??1,
    deliveryDeadline:q.deliveryDeadline??q.deadline??'',
@@ -356,7 +360,7 @@ export function registerAcademicRoutes(ctx){
    if(result.conflict)return res.status(409).json({error:'This enquiry request identity was used for different instructions.'});
    return res.status(201).json({success:true,quote:quoteView(result.quote)});
   }
-  await audit(req.actor,'academic_quote_created',q.id,{serviceId:q.serviceId});
+  await audit(req.actor,'academic_quote_created',q.id,{serviceId:q.serviceId,...(q.serviceIds?{serviceIds:q.serviceIds}:{})});
   await notify(rootEmail,'New academic quotation '+q.id+' requires scope review','intake');
   await notify(req.actor.id,'IPS received your '+q.serviceName+' enquiry '+q.id,'intake');
   res.status(201).json({success:true,quote:quoteView(q)});
@@ -655,8 +659,8 @@ export function registerAcademicRoutes(ctx){
   if(req.actor.role==='manager'&&!caseStaffScope(req.actor,p))return denial(res);
   if(specialist.specialistAgreementVersion!==SPECIALIST_AGREEMENT_VERSION)
    return res.status(409).json({error:'This Specialist must accept the current confidentiality agreement before being assigned private academic work.'});
-  if(!specialist.expertise?.includes(p.serviceId))
-   return res.status(409).json({error:'The Specialist is not approved for this academic service.'});
+  if(!hasRequiredExpertise(specialist,p))
+   return res.status(409).json({error:'The Specialist must be approved for every service in this academic scope.'});
   if(!['available','limited'].includes(specialist.availabilityStatus)||!specialist.maxConcurrentCases)
    return res.status(409).json({error:'This Specialist has not declared available capacity.'});
   const reservation=await reserveSpecialistCapacity(ctx,p,specialist.id,'legacy_sandbox');

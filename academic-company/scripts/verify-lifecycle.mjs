@@ -2128,12 +2128,32 @@ try{
   const pendingId='IPS-A-CI-PENDING-ROOT-'+random();
   await db.collection('academic_commissions').insertOne({...baseJob,
    id:pendingId,quoteId:'IPS-Q-CI-PENDING-ROOT-'+random()});
+  // Combined scope needs every approved service; a partial match is not enough.
+  const combinedId='IPS-A-CI-COMBINED-'+random();
+  await db.collection('academic_commissions').insertOne({...baseJob,id:combinedId,
+   quoteId:'IPS-Q-CI-COMBINED-'+random(),serviceIds:['academic-editing','translation']});
+  await call('/academic/commissions/'+combinedId+'/assignment-offer',withAuth(rootCookie,offerBody),409);
+  await call('/academic/commissions/'+combinedId+'/assign',withAuth(rootCookie,{specialistId:specialist.id}),409);
+  assert.ok(!(await call('/operations/available-specialists?commissionId='+combinedId,{cookie:rootCookie}))
+   .data.specialists.some(x=>x.id===specialist.id));
+  await call('/operations/available-specialists?commissionId='+combinedId,{cookie:studentCookie},403);
+  assert.equal((await db.collection('academic_commissions').findOne({id:combinedId})).status,'ready_for_assignment');
+  await db.collection('academic_commissions').updateOne({id:combinedId},{$set:{serviceIds:['academic-editing','thesis-dissertation']}});
+  assert.ok((await call('/operations/available-specialists?commissionId='+combinedId,{cookie:rootCookie}))
+   .data.specialists.some(x=>x.id===specialist.id));
+  await call('/academic/commissions/'+combinedId+'/assignment-offer',withAuth(rootCookie,offerBody),201);
+  const combinedOffer=(await call('/academic/assignment-offers',{cookie:specialistCookie})).data.offers.find(x=>x.id===combinedId);
+  assert.deepEqual(combinedOffer.serviceIds,['academic-editing','thesis-dissertation']);
+  await call('/academic/commissions/'+combinedId+'/assignment-withdraw',withAuth(rootCookie,{
+   reason:'Fictional combined-scope witness completed before any acceptance.',
+   offerVersion:combinedOffer.offerVersion,offeredSpecialistId:specialist.id}));
+  await db.collection('academic_commissions').deleteOne({id:combinedId});
   await call('/academic/commissions/'+pendingId+'/assignment-offer',
    withAuth(rootCookie,offerBody),201);
   // Real recovery sweep: incompatible offer is withdrawn; valid offer survives.
   const invalidId='IPS-A-CI-INELIGIBLE-'+random();
   await db.collection('academic_commissions').insertOne({...baseJob,id:invalidId,
-   quoteId:'IPS-Q-CI-INELIGIBLE-'+random(),serviceId:'translation',
+   quoteId:'IPS-Q-CI-INELIGIBLE-'+random(),serviceIds:['academic-editing','translation'],
    status:'awaiting_specialist_acceptance',assignmentVersion:1,
    assignmentOffer:{specialistId:specialist.id,version:1,feeMinor:12000,
     terms:offerBody.terms,createdAt:at,expiresAt:new Date(Date.now()+3600000)}});
@@ -2792,7 +2812,34 @@ try{
     assert.equal((await call('/academic/quotes',{cookie:studentCookie})).data.quotes.find(x=>x.id===q.id)?.scopeNote,note);
    });
   }
-  console.log('IPS_ACADEMIC_SERVICE_INTAKE_SCOPE_GREEN 16 catalogue-specific fictional cases; 4 negative intake and prohibited-scope checks; no professional-delivery or owner-acceptance claim');
+  await assertCheck('Q06 combined academic service scope, consent and commission projection',async()=>{
+   const requestId=crypto.randomUUID(),payload={...brief('academic-editing'),
+    subject:'Fictional combined editorial and thesis guidance',
+    requirements:'Review the student-owned thesis structure and editorial clarity with documented feedback only.',
+    additionalServiceIds:['thesis-dissertation'],requestId};
+   const q=(await call('/academic/quotes',withAuth(studentCookie,payload),201)).data.quote;
+   isolatedIntakeIds.push(q.id);
+   assert.deepEqual(q.serviceIds,['academic-editing','thesis-dissertation']);
+   assert.match(q.serviceName,/Academic Editing.*Thesis/);
+   assert.equal((await call('/academic/quotes',withAuth(studentCookie,{...payload,additionalServiceIds:['thesis-dissertation','academic-editing']}),201)).data.quote.id,q.id);
+   await call('/academic/quotes',withAuth(studentCookie,{...payload,additionalServiceIds:['translation']}),409);
+   await call('/academic/quotes',withAuth(studentCookie,{...payload,additionalServiceIds:['unsupported-service']}),400);
+   const endpoint='/academic/quotes/'+q.id;
+   await call(endpoint+'/scope',withAuth(rootCookie,{decision:'approved',note:'Reviewed both author-owned editorial support and thesis-structure guidance.'}));
+   const offer=(await call(endpoint+'/offer',withAuth(rootCookie,{priceMinor:25000,
+    deliverables:'Editorial annotations plus independent thesis-structure coaching notes.',
+    terms:'Both selected services are permitted, with one review round and original student authorship.'}))).data.quote;
+   assert.deepEqual(offer.serviceIds,q.serviceIds);
+   const accepted=(await call(endpoint+'/decision',withAuth(studentCookie,{decision:'accept',offerVersion:1}))).data.commission;
+   assert.deepEqual(accepted.serviceIds,q.serviceIds);assert.equal(accepted.status,'awaiting_payment_integration');
+   assert.equal(accepted.paymentStatus,'not_collected');
+   assert.ok(!(await call('/academic/commissions',{cookie:otherCookie})).data.commissions.some(x=>x.id===accepted.id));
+   await call('/academic/commissions/'+accepted.id+'/assignment-offer',withAuth(rootCookie,{specialistId:'SPC-UNRELATED',feeMinor:10000,terms:'No allocation before the real commissioning boundary.'}),409);
+   await db.collection('academic_billing_records').deleteMany({commissionId:accepted.id});
+   await db.collection('academic_commissions').deleteOne({id:accepted.id});
+   console.log('SCENARIO WITNESS Q06: combined catalogue scope is durable, retry-bound, accepted explicitly, and carried into the unpaid commission');
+  });
+  console.log('IPS_ACADEMIC_SERVICE_INTAKE_SCOPE_GREEN 16 catalogue-specific fictional cases; 4 negative intake and prohibited-scope checks; combined-scope witness; no professional-delivery or owner-acceptance claim');
  }finally{
   // Preserve the actual audit events and console evidence, but remove only
   // these disposable quote fixtures so the original browser dataset is intact.

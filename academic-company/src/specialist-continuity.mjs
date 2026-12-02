@@ -1,4 +1,5 @@
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
+import {hasRequiredExpertise} from './catalogue.mjs';
 // A pending offer is not an accepted obligation. Pausing allocations or
 // losing eligibility may withdraw ONLY the still-unaccepted version.
 export const activeAssignmentFilter=id=>({specialistId:id,status:{$nin:['completed','cancelled','closed']}});
@@ -9,6 +10,8 @@ export const allocationEligible=account=>!!account&&account.role==='specialist'&
 export const allocationEligibleForService=(account,serviceId)=>allocationEligible(account)&&
  account.specialistAgreementVersion===SPECIALIST_AGREEMENT_VERSION&&
  typeof serviceId==='string'&&Array.isArray(account.expertise)&&account.expertise.includes(serviceId);
+export const allocationEligibleForJob=(account,job)=>allocationEligible(account)&&
+ account.specialistAgreementVersion===SPECIALIST_AGREEMENT_VERSION&&hasRequiredExpertise(account,job);
 
 // $filter scoped account alias: $$s, not $s. Pending offers reserve no capacity.
 export const ineligiblePendingOffersPipeline=(limit=100)=>[
@@ -20,7 +23,9 @@ export const ineligiblePendingOffersPipeline=(limit=100)=>[
   {$in:['$$s.availabilityStatus',['available','limited']]},
   {$isNumber:'$$s.maxConcurrentCases'},{$gt:['$$s.maxConcurrentCases',0]},
   {$eq:['$$s.specialistAgreementVersion',SPECIALIST_AGREEMENT_VERSION]},
-  {$in:['$serviceId',{$cond:[{$isArray:'$$s.expertise'},'$$s.expertise',[]]}]}
+  {$in:['$serviceId',{$cond:[{$isArray:'$s.expertise'},'$s.expertise',[]]}]},
+  {$setIsSubset:[{$cond:[{$isArray:'$serviceIds'},'$serviceIds',['$serviceId']]},
+   {$cond:[{$isArray:'$s.expertise'},'$s.expertise',[]]}]}
  ]}}}}},
  {$match:{'eligibleCandidate.0':{$exists:false}}},
  {$project:{candidate:0,eligibleCandidate:0}},{$limit:limit}
@@ -31,7 +36,7 @@ export async function recoverIneligiblePendingOffers(ctx,limit=100){
  for(const job of candidates){
   // Recheck the account after aggregate selection before exact-offer CAS.
   const current=await ctx.db.accounts.findOne({id:job.assignmentOffer?.specialistId});
-  if(allocationEligibleForService(current,job.serviceId))continue;
+  if(allocationEligibleForJob(current,job))continue;
   if(await withdrawPendingOffer(ctx,job,{id:'system',role:'system'},
    'Specialist is no longer eligible for new allocation; automated unaccepted-offer recovery.'))withdrawn++;
  }

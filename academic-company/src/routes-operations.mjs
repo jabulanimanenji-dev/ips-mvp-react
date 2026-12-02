@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import express from 'express';
 import {publicDocument,normalizeFilename,validEmail,email} from './security.mjs';
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
+import {SERVICE_MAP,requiredServiceIds} from './catalogue.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
 import {studentDocumentVisible,exactField,updatedMilestones} from './case-lifecycle.mjs';
 import {syncSpecialistCapacity,acceptedAgreement,ensureAcceptedFee} from './assignment-recovery.mjs';
@@ -140,6 +141,13 @@ export function registerOperationsRoutes(ctx){
   if(req.actor.role!=='root'&&req.actor.department!=='academic_delivery')
    return res.status(403).json({error:'Academic Delivery authority is required.'});
   const service=String(req.query.service||'');
+  let services=service?[service]:[];
+  if(req.query.commissionId){
+   const job=await db.projects.findOne({id:String(req.query.commissionId)});
+   if(!job||!caseAccess(req.actor,job))return deny(res);
+   services=requiredServiceIds(job);
+   if(!services)return res.status(409).json({error:'The commission service scope requires review.'});
+  }else if(service&&!SERVICE_MAP.has(service))return res.status(400).json({error:'Unknown academic service.'});
   // Filter occupied capacity before the bounded result. A directory of
   // already-full Specialists must not conceal later eligible candidates.
   // The actual active-case count and the reservation-aware account counter
@@ -149,7 +157,7 @@ export function registerOperationsRoutes(ctx){
     availabilityStatus:{$in:['available','limited']},
     specialistAgreementVersion:SPECIALIST_AGREEMENT_VERSION,
     maxConcurrentCases:{$type:'number',$gt:0,$lte:Number.MAX_SAFE_INTEGER},
-    ...(service?{expertise:service}:{})}},
+    ...(services.length?{expertise:{$all:services}}:{})}},
    {$match:{$expr:{$eq:['$maxConcurrentCases',{$trunc:'$maxConcurrentCases'}]}}},
    {$set:{reservedCount:{$ifNull:['$activeAssignments',0]}}},
    {$match:{reservedCount:{$type:'number',$gte:0}}},

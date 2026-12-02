@@ -3,6 +3,7 @@
 // resumable after a worker crash. Neither operation constitutes payment.
 import {ensureBillingRecord} from './routes-finance.mjs';
 import {exactField} from './case-lifecycle.mjs';
+import {requiredServiceIds} from './catalogue.mjs';
 export const reviewedVersion=q=>Number.isSafeInteger(q?.offerVersion)&&q.offerVersion>0?q.offerVersion:
  q&&(!Object.hasOwn(q,'offerVersion')||q.offerVersion===null)?1:0;
 export function quoteDecisionPlan(q,actor,decision,version,at,rootOperatorId){
@@ -14,7 +15,8 @@ export function quoteDecisionPlan(q,actor,decision,version,at,rootOperatorId){
  const accepted=decision==='accept';
  return {filter:{id:q.id,studentId:actor.id,status:'offered',scopeDecision:'approved',
   offerVersion:exactField(q,'offerVersion'),expires:exactField(q,'expires'),
-  deliveryDeadline:exactField(q,'deliveryDeadline'),deadline:exactField(q,'deadline')},
+  deliveryDeadline:exactField(q,'deliveryDeadline'),deadline:exactField(q,'deadline'),
+  serviceId:exactField(q,'serviceId'),serviceIds:exactField(q,'serviceIds')},
   update:{$set:{status:accepted?'accepted':'declined',clientDecisionAt:at,
    clientDecisionOfferVersion:version,decisionActorId:rootOperatorId||actor.id,updatedAt:at,
    ...(accepted?{acceptedOfferVersion:version,commissionProjectionPending:true}:{}),
@@ -31,6 +33,8 @@ export async function ensureAcceptedCommission(ctx,q){
  if(q?.status!=='accepted'||!q.studentId||!Number.isSafeInteger(version)||version<1||
   !q.clientDecisionAt||q.scopeDecision!=='approved'||!Number.isSafeInteger(q.priceMinor)||
   q.priceMinor<1||q.currency!=='PLN')throw Error('An authentic accepted quote snapshot is required.');
+ const scope=requiredServiceIds(q);
+ if(!scope)throw Error('Accepted quotation service scope is invalid; preserve for governance review.');
  let project=await db.projects.findOne({quoteId:q.id});
  if(!project){
   const owner=await db.accounts.findOne({id:q.assignedTo||'',role:{$in:['manager','staff']},
@@ -39,6 +43,7 @@ export async function ensureAcceptedCommission(ctx,q){
   const proposed={id:uid('IPS-A'),quoteId:q.id,studentId:q.studentId,specialistId:'',
    acceptedOfferVersion:version,acceptedTerms:q.terms||'',acceptedQuoteAt:q.clientDecisionAt,
    serviceId:q.serviceId,serviceName:q.serviceName,academicLevel:q.academicLevel,
+   ...(scope.length>1?{serviceIds:scope}:{}),
    ...(q.priorCommissionId?{priorCommissionId:q.priorCommissionId,engagementType:q.engagementType}:{}),
    subject:q.subject,requirements:q.requirements,deliverables:q.deliverables,
    deadline:q.deliveryDeadline??q.deadline,requestedDeadline:q.deadline||'',priceMinor:q.priceMinor,currency:q.currency,
@@ -57,7 +62,8 @@ export async function ensureAcceptedCommission(ctx,q){
   project=await db.projects.findOne({quoteId:q.id});
  }
  if(!project||project.studentId!==q.studentId||project.priceMinor!==q.priceMinor||
-  project.currency!==q.currency||project.acceptedOfferVersion&&project.acceptedOfferVersion!==version)
+  project.currency!==q.currency||JSON.stringify(requiredServiceIds(project))!==JSON.stringify(scope)||
+  project.acceptedOfferVersion&&project.acceptedOfferVersion!==version)
   throw Error('Accepted quotation and preserved commission disagree; governance review required.');
  await ensureBillingRecord(db,project,now,uid);
  if(project.status==='cancelled'&&project.paymentStatus==='not_collected'){

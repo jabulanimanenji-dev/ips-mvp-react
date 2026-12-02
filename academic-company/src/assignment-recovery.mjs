@@ -3,6 +3,7 @@
 // retain their reservation until a worker fences the exact old job transition.
 import {exactField} from './case-lifecycle.mjs';
 import {activeAssignmentFilter} from './specialist-continuity.mjs';
+import {expertiseQuery} from './catalogue.mjs';
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 export const noReservations={'allocationReservations.0':{$exists:false}};
 export function reservationFilter(job,r){
@@ -37,11 +38,13 @@ export async function syncSpecialistCapacity(ctx,id){
  return ctx.db.accounts.findOne({id,role:'specialist'});
 }
 export async function reserveSpecialistCapacity(ctx,job,id,mode){
+ const eligibility=expertiseQuery(job);
+ if(!eligibility)return null;
  await syncSpecialistCapacity(ctx,id);
  const r=reservationFor(ctx,job,id,mode);
  const a=await ctx.db.accounts.findOneAndUpdate({
   id,role:'specialist',status:'active',verified:true,approved:true,
-  specialistAgreementVersion:SPECIALIST_AGREEMENT_VERSION,expertise:job.serviceId,
+  specialistAgreementVersion:SPECIALIST_AGREEMENT_VERSION,...eligibility,
   availabilityStatus:{$in:['available','limited']},
   'allocationReservations.commissionId':{$ne:job.id},
   $expr:{$lt:[{$ifNull:['$activeAssignments',0]},'$maxConcurrentCases']}

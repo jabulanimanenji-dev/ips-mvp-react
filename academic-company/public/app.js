@@ -233,7 +233,10 @@ function contact(){
 }
 function quoteFields(guest){
  const info=(state.linkedCommission&&!guest?'<input type="hidden" name="priorCommissionId" value="'+e(state.linkedCommission)+'"><p class="next-action">This is a new written scope linked to '+e(state.linkedCommission)+'. Existing accepted terms and payment status will not change.</p>':'')+
- options('Academic service needed','serviceId',selectService())+
+ options('Main academic service needed','serviceId',selectService())+
+ '<details class="field full additional-services"><summary>Additional academic services (optional)</summary><div class="expertise-grid">'+
+ selectService().map(x=>'<label class="check"><input type="checkbox" name="additionalServiceIds" value="'+e(x[0])+'"> '+e(x[1])+'</label>').join('')+
+ '</div><p class="subtle">Select only relevant services. IPS reviews the combined scope before making a written offer.</p></details>'+
  '<section class="service-scoping" data-service-guidance aria-live="polite"></section>'+
  options('Your academic level','academicLevel',chooseLevel())+
  field('Academic subject / discipline','subject','text','e.g. Nursing, Economics, Psychology')+
@@ -312,10 +315,15 @@ function guestOfferPage(){
 }
 function updateServiceGuidance(){
  const id=root.querySelector('select[name=serviceId]')?.value;
- const service=state.catalogue.services.find(x=>x.id===id);
+ for(const field of root.querySelectorAll('input[name=additionalServiceIds]')){
+  field.disabled=field.value===id;if(field.disabled)field.checked=false;
+ }
+ const additional=[...root.querySelectorAll('input[name=additionalServiceIds]:checked')].map(x=>x.value);
+ const ids=new Set([id,...additional]);
+ const services=state.catalogue.services.filter(x=>ids.has(x.id));
  const node=root.querySelector('[data-service-guidance]');if(!node)return;
- node.innerHTML=service?'<strong>Tell IPS about this service</strong><p>'+e(service.description)+
-  '</p><ul>'+service.questions.map(q=>'<li>'+e(q)+'</li>').join('')+'</ul>':'';
+ node.innerHTML=services.map(service=>'<strong>'+e(service.title)+'</strong><p>'+e(service.description)+
+  '</p><ul>'+service.questions.map(q=>'<li>'+e(q)+'</li>').join('')+'</ul>').join('');
 }
 function auth(title,subtitle,formContent,extras=''){
  shell('<main class="auth">'+intro('SECURE IPS ACADEMIC ACCESS',title,subtitle)+flash()+
@@ -1278,14 +1286,14 @@ async function commissionDetail(p,a){
    'Restricted to this isolated review. This explicitly simulates the missing payment integration. It does NOT charge a customer or verify a payment.',
    '<div class="case-actions">'+b('Advance fictional tour only','tour-fictional-commission',p.id,'primary')+'</div>');
  if(canAllocate&&p.status==='ready_for_assignment'){
-  const avail=await api('/operations/available-specialists?service='+encodeURIComponent(p.serviceId));
+  const avail=await api('/operations/available-specialists?commissionId='+encodeURIComponent(p.id));
   actions+=panel('Assign an academic Specialist','',
    avail.specialists.length?form('assignment-offer',
     '<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
     options('Approved Specialist','specialistId',avail.specialists.map(s=>[s.id,s.name+' · '+s.availableSlots+' open slot(s) · '+s.turnaroundDays+'d turnaround']))+
     field('Proposed Specialist fee (PLN)','feePLN','number','e.g. 150')+
     textarea('Assignment scope and commercial terms','terms','Define permitted work, deadline, revision terms and fee'),
-    'Send assignment offer'):empty('No approved Specialist is currently available for this service. Root can take responsibility directly.'))}
+    'Send assignment offer'):empty('No approved Specialist currently covers the entire scope with available capacity. Escalate to Root for a feasible written recovery plan or direct responsibility.'))}
  if(canAllocate&&p.status==='awaiting_specialist_acceptance')
   actions+=panel('Pending Specialist offer','Withdrawal leaves the commission available for a new allocation and does not change accepted fees.',
    p.assignmentOffer&&Number.isSafeInteger(p.assignmentOffer.version)?
@@ -1559,7 +1567,7 @@ async function uploadAcademicBinary(commissionId,file){
  return result;
 }
 async function submit(name,formNode){
- const data={};new FormData(formNode).forEach((v,k)=>{if(k==='expertise'){if(!data.expertise)data.expertise=[];data.expertise.push(v)}else if(v instanceof File)data[k]=v;else data[k]=v});
+ const data={};new FormData(formNode).forEach((v,k)=>{if(k==='expertise'||k==='additionalServiceIds'){if(!data[k])data[k]=[];data[k].push(v)}else if(v instanceof File)data[k]=v;else data[k]=v});
  for(const c of ['privacyConsent','integrityAcknowledged','specialistAgreementAccepted'])if(formNode.querySelector('[name="'+c+'"]'))data[c]=!!formNode.querySelector('[name="'+c+'"]').checked;
  const id=formNode.dataset.id||data.commissionId||'';
  if(name==='login'){const r=await api('/auth/login',{method:'POST',body:data});if(state.rootEntry&&r.account.role!=='root'){await api('/auth/logout',{method:'POST'});throw Error('This address is restricted to Nyoro Root Administration. Use the standard IPS login for other accounts.')}state.account=r.account;state.rootLens=null;state.firstLogin=!!r.account.firstLogin;state.page='workspace';state.tab='overview';state.opened='';return 'Signed in securely.'}
@@ -1968,7 +1976,7 @@ document.addEventListener('change',async ev=>{
   }
   return;
  }
- if(ev.target.matches('select[name=serviceId]')){updateServiceGuidance();return}
+ if(ev.target.matches('select[name=serviceId],input[name=additionalServiceIds]')){updateServiceGuidance();return}
  if(ev.target.matches('[data-directory-status]')){filterDirectory();return}
  if(ev.target.matches('[data-work-status]')){filterWorklist(true);return}
  const select=ev.target.closest('select[data-root-target]');
