@@ -27,7 +27,7 @@ export async function ensureCoverageNotice(ctx,job){
  const {db,rootEmail,uid,now}=ctx,kind='specialist_coverage',ref=c.id;
  const filter={accountId:rootEmail,kind,ref};
  try{await db.notifications.updateOne(filter,{$setOnInsert:{id:uid('NT'),accountId:rootEmail,kind,ref,
-  caseRef:job.id,message:'A Specialist reported a deadline or capacity concern on '+job.id+'. Review the private case.',
+  caseRef:job.id,message:(c.source==='ips_delivery'?'IPS Academic Delivery escalated a documented progress concern on ':'A Specialist reported a deadline or capacity concern on ')+job.id+'. Review the private case.',
   read:false,createdAt:c.createdAt||now(),deliveryProjectionPending:true}},{upsert:true})}
  catch(err){if(err?.code!==11000)throw err}
  const notice=await db.notifications.findOne(filter);

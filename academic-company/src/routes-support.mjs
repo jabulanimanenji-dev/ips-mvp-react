@@ -426,7 +426,7 @@ export function registerSupportRoutes(ctx){
    queues.push({department:'academic_delivery',name:'Academic work requiring progress or deadline review',
     count:await db.projects.countDocuments(exceptionFilter),items:exceptions.map(p=>({
      id:p.id,service:p.serviceName,subject:p.subject,stage:p.status,ownerId:p.deliveryOwnerId||'',
-     createdAt:p.updatedAt,attention:p.specialistCoverageRequest?.status==='pending'?'Specialist reported a deadline or capacity concern; review coverage.':p.deadline&&p.deadline<at.toISOString().slice(0,10)?
+     createdAt:p.updatedAt,attention:p.specialistCoverageRequest?.status==='pending'?(p.specialistCoverageRequest.source==='ips_delivery'?'IPS escalated a documented progress concern; review coverage.':'Specialist reported a deadline or capacity concern; review coverage.'):p.deadline&&p.deadline<at.toISOString().slice(0,10)?
       'Agreed delivery date passed; review feasible recovery.':'Responsible-team progress review required.'}))});
   }
   if(root||dept==='finance'){

@@ -1330,16 +1330,18 @@ async function commissionDetail(p,a){
  const acceptedCoverage=['specialist_assigned','correction_requested','student_revision_requested'].includes(p.status)&&p.specialistId&&Number.isSafeInteger(p.assignmentVersion)&&p.acceptedAssignment?.version===p.assignmentVersion;
  if(specialist&&!assisted&&acceptedCoverage){
   actions+=panel('Deadline and capacity concern','If you cannot meet the accepted scope, inform IPS early. Reporting a concern does not change the contractual date or remove the assignment.',
-   (coverage?.specialistId===a.id?'<p>'+stat(coverage.status)+' '+e(coverage.reason)+'</p>'+(coverage.resolutionNote?'<p>'+e(coverage.resolutionNote)+'</p>':''):'')+
+   (coverage?.specialistId===a.id?'<p>'+stat(coverage.status)+' '+e(coverage.source==='ips_delivery'?'IPS delivery concern: ':'Your reported concern: ')+e(coverage.reason)+'</p>'+(coverage.resolutionNote?'<p>'+e(coverage.resolutionNote)+'</p>':''):'')+
    (coverage?.status==='pending'?'':form('specialist-coverage','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
     '<input type="hidden" name="assignmentVersion" value="'+e(p.assignmentVersion)+'">'+
     textarea('Capacity or deadline concern','reason','Explain the risk and a viable recovery proposal'),'Report concern to IPS')));
  }
  if(canAllocate&&!assisted&&coverage?.status==='pending')
   actions+=panel('Specialist coverage request','The accepted client terms and Specialist obligation remain unchanged until authorized action.',
-   '<p>'+e(coverage.reason)+'</p>'+form('coverage-review','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
+   '<p>'+e(coverage.source==='ips_delivery'?'Documented IPS escalation: ':'Specialist report: ')+e(coverage.reason)+'</p>'+form('coverage-review','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
     '<input type="hidden" name="requestId" value="'+e(coverage.id)+'">'+
     textarea('Written continuation plan','note','Document the feasible plan without unilaterally changing agreed terms'),'Record continuation plan'));
+ if(canAllocate&&!assisted&&acceptedCoverage&&coverage?.status!=='pending')
+  actions+=panel('Escalate a progress concern','Record actual follow-up and suspected non-response. IPS will review the existing obligation; this does not remove the Specialist or change the deadline.',form('coverage-escalate','<input type="hidden" name="commissionId" value="'+e(p.id)+'"><input type="hidden" name="assignmentVersion" value="'+e(p.assignmentVersion)+'"><input type="hidden" name="expectedSpecialistId" value="'+e(p.specialistId)+'">'+textarea('Documented contact and progress concern','reason','Record written follow-up and the progress risk observed'),'Escalate to IPS review'));
  if(directRoot&&acceptedCoverage)
   actions+='<details class="optional-root-tools"><summary>Replace assigned Specialist</summary>'+
    form('specialist-reallocate','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
@@ -2062,6 +2064,10 @@ async function submit(name,formNode){
  if(name==='specialist-coverage'){
   await api('/academic/commissions/'+encodeURIComponent(data.commissionId)+'/coverage-request',{method:'POST',body:{assignmentVersion:Number(data.assignmentVersion),reason:data.reason}});
   return 'Your coverage concern is recorded for IPS review. Your accepted obligation remains intact.';
+ }
+ if(name==='coverage-escalate'){
+  const result=await api('/operations/'+encodeURIComponent(data.commissionId)+'/coverage-escalate',{method:'POST',body:{assignmentVersion:Number(data.assignmentVersion),expectedSpecialistId:data.expectedSpecialistId,reason:data.reason}});
+  return result.alreadyRequested?'A coverage review is already open for this assignment.':'IPS recorded the progress escalation; accepted obligations remain unchanged.';
  }
  if(name==='coverage-review'){
   await api('/operations/'+encodeURIComponent(data.commissionId)+'/coverage-review',{method:'POST',body:{requestId:data.requestId,note:data.note}});

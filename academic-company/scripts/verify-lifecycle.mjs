@@ -2697,6 +2697,28 @@ try{
   assert.equal(covered.deadline,baseJob.deadline);assert.equal(covered.status,'specialist_assigned');
   assert.ok(!JSON.stringify((await call('/academic/commissions/'+id,{cookie:studentCookie})).data).includes(concern.reason));
   console.log('SCENARIO WITNESS S15: current Specialist reports deadline risk; one durable alert and explicit review preserve the accepted terms');
+  {
+   const progressRoute='/operations/'+id+'/coverage-escalate',progress={assignmentVersion:2,expectedSpecialistId:specialist.id,
+    reason:'Fictional delivery review: written follow-up received no Specialist progress response; investigate coverage.'};
+   await call(progressRoute,withAuth(studentCookie,progress),403);
+   await call(progressRoute,withAuth(specialistCookie,progress),403);
+   await call(progressRoute,withAuth(managerCookie,progress),403);
+   await call(progressRoute,withAuth(rootCookie,{...progress,assignmentVersion:1}),409);
+   const escalated=(await call(progressRoute,withAuth(rootCookie,progress),201)).data;
+   assert.equal((await call(progressRoute,withAuth(rootCookie,progress))).data.requestId,escalated.requestId);
+   const risk=await db.collection('academic_commissions').findOne({id});
+   assert.equal(risk.specialistCoverageRequest.source,'ips_delivery');
+   assert.equal(risk.specialistCoverageRequest.status,'pending');
+   for(const k of ['specialistId','assignmentVersion','deadline','paymentStatus','acceptedAssignment'])assert.deepEqual(risk[k],covered[k]);
+   const progressAlert=await db.collection('academic_notifications').findOne({accountId:vars.ROOT_EMAIL,kind:'specialist_coverage',ref:escalated.requestId});
+   assert.match(progressAlert.message,/IPS Academic Delivery escalated/);
+   assert.equal(await db.collection('academic_notification_deliveries').countDocuments({notificationId:progressAlert.id}),1);
+   assert.ok(!JSON.stringify((await call('/academic/commissions/'+id,{cookie:studentCookie})).data).includes(progress.reason));
+   const progressQueue=await call('/administration/queues',{cookie:rootCookie});
+   assert.ok(progressQueue.data.queues.flatMap(q=>q.items).some(x=>x.id===id&&x.attention?.includes('documented progress concern')));
+   await call(covReview,withAuth(rootCookie,{requestId:escalated.requestId,note:'Fictional accountable review completed; preserve accepted terms while reviewing continuity.'}));
+   console.log('SCENARIO WITNESS W15: documented IPS non-response escalation creates one durable review alert; stale and unauthorized attempts denied; accepted assignment and terms preserved');
+  }
   // R12/A17: transfer an already accepted voluntary assignment to Root;
   // the former Specialist must lose case access, not their earned agreement.
   const snapshot={expectedStatus:'specialist_assigned',expectedAssignmentVersion:2,

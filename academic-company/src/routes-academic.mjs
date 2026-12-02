@@ -386,7 +386,9 @@ export function registerAcademicRoutes(ctx){
  }));
  app.post('/api/academic/quotes',wrap(async(req,res)=>{
   if(!authorize(req,res,['student']))return;
-  if(await throttle.limited(req,'student-academic-quotes',config.sandbox?60:12))return res.status(429).json({error:'Please wait before sending another quotation.'});
+  // All fictional CI identities share one loopback address. Keep a finite
+  // evaluation-only budget for the expanded lifecycle; production remains 12.
+  if(await throttle.limited(req,'student-academic-quotes',config.sandbox?120:12))return res.status(429).json({error:'Please wait before sending another quotation.'});
   const valid=validateBrief(req.body);if(valid.error)return res.status(400).json({error:valid.error});
   const input={...req.body,username:req.actor.username,email:req.actor.email};
   const channel=String(input.contactChannel||'workspace');

@@ -608,6 +608,40 @@ export function registerOperationsRoutes(ctx){
   const rows=await db.files.find({commissionId:p.id}).sort({createdAt:-1}).toArray();
   res.json({files:rows.filter(f=>visibleFile(req.actor,p,f)).map(metadata)});
  }));
+ // Authorized delivery supervisor reports documented progress risk.
+ app.post('/api/operations/:id/coverage-escalate',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root','manager']))return;
+  const a=req.actor,input=req.body||{},reason=String(input.reason||'').trim(),version=input.assignmentVersion,specialistId=input.expectedSpecialistId;
+  if(a.role!=='root'&&a.department!=='academic_delivery')return deny(res);
+  if(!Number.isSafeInteger(version)||version<1||typeof specialistId!=='string'||!specialistId||
+   reason.length<15||reason.length>1200)return res.status(400).json({error:'Document actual follow-up and the exact assignment at risk.'});
+  const filter={...caseFilter(a),id:req.params.id,status:{$in:coverageStages},specialistId,assignmentVersion:version,
+   paymentStatus:{$exists:true,$nin:['not_collected',null]}};
+  const p=await db.projects.findOne(filter);
+  if(!p||p.acceptedAssignment?.specialistId!==specialistId||p.acceptedAssignment.version!==version)
+   return res.status(409).json({error:'The accepted assignment changed or is not within your responsibility.'});
+  const prior=p.specialistCoverageRequest;
+  if(prior?.status==='pending'){
+   if(prior.specialistId!==specialistId||prior.assignmentVersion!==version)return res.status(409).json({error:'An earlier coverage request requires review.'});
+   if(prior.noticePending)await ensureCoverageNotice(ctx,p);
+   return res.json({success:true,alreadyRequested:true,requestId:prior.id});
+  }
+  if(prior?.noticePending)await ensureCoverageNotice(ctx,p);
+  const current=await db.projects.findOne(filter);
+  if(!current||current.specialistCoverageRequest?.status==='pending')
+   return res.status(409).json({error:'Coverage state changed. Reload the case.'});
+  const request={id:uid('COV'),specialistId,assignmentVersion:version,reason,source:'ips_delivery',
+   reportedBy:a.id,status:'pending',createdAt:now(),noticePending:true};
+  const changed=await db.projects.findOneAndUpdate({...filter,status:current.status,
+   specialistCoverageRequest:exactField(current,'specialistCoverageRequest')},
+   {$set:{specialistCoverageRequest:request},
+    ...(current.specialistCoverageRequest?{$push:{specialistCoverageHistory:current.specialistCoverageRequest}}:{})},
+   {returnDocument:'after'});
+  if(!changed)return res.status(409).json({error:'Assignment changed while recording the escalation.'});
+  await audit(a,'academic_specialist_coverage_escalated',p.id,{requestId:request.id,assignmentVersion:version});
+  await ensureCoverageNotice(ctx,changed);
+  res.status(201).json({success:true,requestId:request.id,alreadyRequested:false,deadlineChanged:false,assignmentChanged:false});
+ }));
  app.post('/api/operations/:id/coverage-review',wrap(async(req,res)=>{
   if(!authorize(req,res,['root','manager']))return;
   const a=req.actor,requestId=String(req.body?.requestId||''),note=String(req.body?.note||'').trim();

@@ -1037,6 +1037,17 @@ try{
   await review.locator('textarea[name=note]').fill('IPS reviewed the coverage concern; the agreed deadline and fee will be preserved.');
   await review.getByRole('button',{name:'Record continuation plan'}).click();
   await rootPage.getByText('The written continuation plan was recorded without changing the contractual date.').waitFor();
+  const progress=rootPage.locator('form[data-form=coverage-escalate]');
+  await progress.locator('textarea[name=reason]').fill('Fictional later written follow-up has no Specialist progress response; investigate continuity.');
+  await progress.getByRole('button',{name:'Escalate to IPS review'}).click();
+  await rootPage.getByText('IPS recorded the progress escalation; accepted obligations remain unchanged.').waitFor();
+  const risk=await cases.findOne({id});
+  assert.equal(risk.specialistCoverageRequest.source,'ips_delivery');
+  assert.equal(risk.specialistCoverageRequest.status,'pending');
+  assert.deepEqual(risk.acceptedAssignment,before.acceptedAssignment);
+  assert.equal(risk.deadline,before.deadline);
+  await screen(rootPage,'60-delivery-progress-escalation');
+  console.log('SCENARIO WITNESS W15: browser records documented non-response concern on exact live accepted assignment before accountable replacement');
   await rootPage.getByText('Replace assigned Specialist',{exact:true}).click();
   const replacement=rootPage.locator('form[data-form=specialist-reallocate]');
   await replacement.locator('textarea[name=reason]').fill('Synthetic continuity decision: return work to allocation without deleting accepted contractual obligations.');
