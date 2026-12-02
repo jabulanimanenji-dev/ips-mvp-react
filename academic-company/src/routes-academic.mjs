@@ -9,9 +9,10 @@ import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {reviewedVersion,quoteDecisionPlan,sameQuoteDecision,ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commission.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
 import {persistNewDocument,uncertainDocumentIncident} from './document-persistence.mjs';
-import {qualityTransition,clientDecisionTransition,studentDocumentVisible,specialistDocumentVisible,exactField,reviewedArtifactMatches,updatedMilestones,assignmentWorkFence,documentAssignment} from './case-lifecycle.mjs';
+import {qaFindingPlan,qualityTransition,clientDecisionTransition,studentDocumentVisible,specialistDocumentVisible,exactField,reviewedArtifactMatches,updatedMilestones,assignmentWorkFence,documentAssignment} from './case-lifecycle.mjs';
 import {reserveSpecialistCapacity,releaseReservation,reservationFilter,syncSpecialistCapacity} from './assignment-recovery.mjs';
 import {scopeFeasibility} from './specialist-continuity.mjs';
+import {validAcademicReference} from './support-context.mjs';
 
 export function registerAcademicRoutes(ctx){
  const {app,db,documentBucket,inspectAcademicUpload,config,env,security,throttle,rootEmail,notify,notifyQuotation,audit,authorize,department,wrap,now,uid}=ctx;
@@ -41,11 +42,17 @@ export function registerAcademicRoutes(ctx){
    if(x.pendingFileId!==x.releasedFileId)delete x.pendingFileId;
    delete x.caseOwnershipHistory;delete x.acceptedAssignment;
    delete x.assignmentFeeProjectionPending;delete x.allocationReservationId;delete x.allocationFence;
+   // Internal QA findings and rejected artifacts are not a Student delivery.
+   delete x.qaOpenFindings;delete x.qaReviewHistory;
+   if(p.pendingFileId!==p.releasedFileId||p.qaDecision!=='approve'){delete x.qaNote;delete x.qaReviewer;delete x.qaDecision;delete x.qaMode;}
   }else if(a?.role==='specialist'){
    delete x.studentId;delete x.priceMinor;delete x.coordinatorId;
    if(Array.isArray(x.assignmentHistory))x.assignmentHistory=x.assignmentHistory.filter(h=>h.specialistId===a.id);
    if(x.acceptedAssignment?.specialistId!==a.id)delete x.acceptedAssignment;
    if(x.assignmentOffer)delete x.assignmentOffer.createdBy;
+   if(Array.isArray(x.qaReviewHistory))x.qaReviewHistory=x.qaReviewHistory.filter(r=>r.specialistId===a.id).map(({reviewerId,...r})=>r);
+   // Pending findings from another assignment are internal until reviewed by IPS.
+   if(p.assignmentReplacementHistory?.length&&p.qaOpenFindings&&!x.qaReviewHistory?.some(r=>r.fileId===p.qaOpenFindings.lastReviewFileId)){delete x.qaOpenFindings;delete x.qaNote;delete x.qaReviewer;}
   }
   return x;
  };
@@ -489,6 +496,17 @@ export function registerAcademicRoutes(ctx){
   const rows=await db.quotes.find(filter).sort({createdAt:-1}).limit(100).toArray();
   res.json({quotes:rows.map(quoteView)});
  }));
+ // A retained owned enquiry may be outside the bounded recent list. Exact
+ // lookup uses the identical private visibility filter, not a second access path.
+ app.get('/api/academic/quotes/:id',wrap(async(req,res)=>{
+  if(!authorize(req,res,['student','root','manager','staff']))return;
+  const filter=intakeQuoteFilter(req.actor);
+  if(!filter)return denial(res);
+  if(!validAcademicReference('quote',req.params.id))return res.status(404).json({error:'No authorized academic enquiry matches this reference.'});
+  const q=await db.quotes.findOne({$and:[filter,{id:req.params.id,status:{$ne:'awaiting_contact_verification'}}]});
+  if(!q)return res.status(404).json({error:'No authorized academic enquiry matches this reference.'});
+  res.json({quote:quoteView(q)});
+ }));
  // Client Relations sees aggregate qualified capacity, not private Specialist
  // identities, academic cases or unrelated professional records.
  app.get('/api/academic/quotes/:id/feasibility',wrap(async(req,res)=>{
@@ -839,11 +857,13 @@ export function registerAcademicRoutes(ctx){
    return res.status(409).json({error:'The submitted document changed or was not selected. Review the current document before authorizing release.'});
   const file=typeof current.pendingFileId==='string'&&current.pendingFileId?
    await db.files.findOne({id:current.pendingFileId,commissionId:current.id}):null;
-  const planned=qualityTransition(current,file,req.actor,decision,note,now(),config.sandbox);
+  const input={findings:req.body?.findings,findingsResolved:req.body?.findingsResolved,priorReviewFileId:req.body?.priorReviewFileId};
+  if(!qaFindingPlan(current,decision,input))return res.status(409).json({error:'Document valid QA findings and return the artifact for correction. Before approving a replacement, explicitly resolve every outstanding finding against the exact earlier reviewed artifact.'});
+  const planned=qualityTransition(current,file,req.actor,decision,note,now(),config.sandbox,input);
   if(!planned)return res.status(409).json({error:'QA requires the exact submitted academic deliverable, verified screening and valid commissioning.'});
   const p=await db.projects.findOneAndUpdate(planned.filter,planned.update,{returnDocument:'after'});
   if(!p)return res.status(409).json({error:'The submitted document, case responsibility or review state changed. Reload before reviewing.'});
-  await audit(req.actor,'academic_qa_'+decision,p.id,{note,qaMode:planned.qaMode,reviewedFileId:file.id,sha256:file.sha256});
+  await audit(req.actor,'academic_qa_'+decision,p.id,{note,qaMode:planned.qaMode,reviewedFileId:file.id,sha256:file.sha256,findings:planned.reviewed.findings,resolvedFindings:planned.reviewed.resolvedFindings||[],priorReviewFileId:planned.reviewed.priorReviewFileId||''});
   await notify(decision==='approve'?p.studentId:p.specialistId||rootEmail,
    'IPS academic quality review '+(decision==='approve'?'approved delivery':'requested corrections')+' on '+p.id,'quality');
   res.json({commission:commissionView(p,req.actor)});

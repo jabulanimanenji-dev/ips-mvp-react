@@ -730,12 +730,12 @@ async function loadTab(activeEpoch){
    '<div class="case-actions">'+(d.hasPrevious?b('Previous requests','contact-prev'):'')+
    (d.hasNext?b('More requests','contact-next'):'')+'</div>');
  }else if(tab==='quotes'){
-  const d=await api('/academic/quotes');
-  if(state.opened)html=await quoteDetail(d.quotes.find(q=>q.id===state.opened),a);
-  else html=(a.role==='student'?panel('New academic request','',
+  if(state.opened)html=await quoteDetail((await api('/academic/quotes/'+encodeURIComponent(state.opened))).quote,a);
+  else {const d=await api('/academic/quotes');html=(a.role==='student'?panel('New academic request','',
    '<div class="case-actions">'+(canSimulate?buttonRoute('Request a quotation','quote','primary'):'')+
    (!rootAssisted?form('claim-quote',field('Existing enquiry reference','reference','text','IPS-Q-…'),'Link existing enquiry'):'')+
    '</div>'):'')+
+   panel('Find a retained enquiry','Open an authorized enquiry by its exact reference, including older records outside the recent list.',form('open-academic-reference','<input type="hidden" name="recordKind" value="quote">'+field('Enquiry reference','reference','text','IPS-Q-…'),'Open enquiry reference'))+
    panel(a.role==='student'?'Your quotations':'Academic enquiries','Review scope, quotation and messages in one record.',
     d.quotes.length?'<div class="small-list">'+d.quotes.map(q=>
      record(q.subject+' · '+q.serviceName,q.requirements,q.id,q.status,
@@ -746,12 +746,12 @@ async function loadTab(activeEpoch){
           'Prepare quotation':'Open enquiry',
         'quote-detail',q.id,'primary')))).join('')+'</div>':
      empty('No academic enquiries yet.'))+
-    '';
+    '';}
  }else if(tab==='commissions'||tab==='quality'){
-  const d=await api('/academic/commissions');
+  if(state.opened)html=await commissionDetail((await api('/academic/commissions/'+encodeURIComponent(state.opened))).commission,a);
+  else {const d=await api('/academic/commissions');
   const items=tab==='quality'?d.commissions.filter(x=>['qa_pending','correction_requested','client_delivery'].includes(x.status)):d.commissions;
-  if(state.opened)html=await commissionDetail(items.find(p=>p.id===state.opened),a);
-  else html=(a.role==='specialist'&&!rootAssisted?(
+  html=(a.role==='specialist'&&!rootAssisted?(
    await api('/academic/assignment-offers')).offers.map(o=>
     panel('New Specialist assignment offer','Review the permitted scope, your fee and delivery time before committing your capacity.',
      '<p><strong>'+e(o.serviceName)+'</strong> · '+e(o.subject)+'</p>'+
@@ -765,6 +765,7 @@ async function loadTab(activeEpoch){
       options('Your response','decision',[['accept','Accept assignment and stated fee'],['decline','Decline without a penalty']])+
       field('Reason if declining','reason','text','Provide a brief reason when declining',false),
       'Send my decision'))).join(''):'')+
+   panel('Find a retained academic job','Open an authorized job by its exact reference, including completed records outside the recent list.',form('open-academic-reference','<input type="hidden" name="recordKind" value="commission">'+field('Academic job reference','reference','text','IPS-A-…'),'Open academic job reference'))+
    panel(tab==='quality'?'Quality review':'Academic jobs',
    'Open any job to manage its messages, instructions, assigned work and files.',
    items.length?'<div class="small-list">'+items.map(p=>record(
@@ -773,7 +774,7 @@ async function loadTab(activeEpoch){
      b('Open job','commission-open',p.id,'primary')+
      (a.role==='root'&&!state.rootLens?rootTakeoverButton(p):''))).join('')+'</div>':
      empty('No academic jobs in this view.'))+
-   '';
+   '';}
  }else if(['students','specialists','root-students','root-specialists','workforce'].includes(tab)){
   if(state.directoryTab!==tab){
    state.directoryTab=tab;state.directoryPage=1;
@@ -1402,13 +1403,25 @@ async function commissionDetail(p,a){
  const pendingReview=(fileData.files||[]).find(f=>f.id===p.pendingFileId);
  const releasedReview=(fileData.files||[]).find(f=>f.id===p.releasedFileId);
  const reviewDocument=f=>'<p class="muted">Decision document: <strong>'+e(f.filename)+'</strong> · '+e(f.id)+'</p>';
+ const qaFindingLabels={referencing_style:'Incorrect referencing style',unverifiable_reference:'Unverifiable reference',suspected_fabricated_findings:'Possible fabricated findings — investigate',plagiarism_concern:'Possible plagiarism — investigate',outside_agreed_scope:'Outside agreed academic scope',document_formatting:'Document formatting'};
+ const findingLabel=k=>qaFindingLabels[k]||k;
+ const findingText=ks=>(ks||[]).map(k=>e(findingLabel(k))).join(' · ');
+ const qaTrail=(p.qaReviewHistory||[]).map(r=>'<article class="message"><small>'+date(r.at)+' · '+e(r.decision.replaceAll('_',' '))+' · '+e(r.fileId)+' · '+e(r.sha256?.slice(0,12)||'')+'</small>'+
+  (r.findings?.length?'<p><strong>Findings:</strong> '+findingText(r.findings)+'</p>':'')+
+  (r.resolvedFindings?.length?'<p><strong>Reviewed corrections:</strong> '+findingText(r.resolvedFindings)+'</p>':'')+'<p>'+e(r.note)+'</p></article>').join('');
+ if((canQuality||specialist)&&qaTrail)actions+=panel('Document-specific quality review history','Each recorded review belongs to the exact submitted artifact. Concerns require human assessment and are not automatic misconduct findings.',qaTrail);
  if(canQuality&&p.status==='qa_pending'&&pendingReview)
   actions+=panel(p.fulfilmentMode==='root'?'Root-supervised release review':'Academic quality review',
    p.fulfilmentMode==='root'?'If Nyoro prepared this deliverable, the release is recorded as a supervised exception—not independent QA.':'Approve or request corrections before Student delivery.',
    reviewDocument(pendingReview)+form('quality','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
     '<input type="hidden" name="fileId" value="'+e(pendingReview.id)+'">'+
     options('Decision','decision',[['approve','Approve for release'],['return_for_correction','Request corrections']])+
-    textarea('Review note','note','Specify the results of your academic review'),
+    '<fieldset class="field full"><legend>Findings requiring correction or investigation (optional)</legend>'+
+     Object.entries(qaFindingLabels).map(([k,label])=>'<label class="check"><input type="checkbox" name="qaFinding" value="'+e(k)+'"> '+e(label)+'</label>').join('')+'</fieldset>'+
+    (p.qaOpenFindings?'<p class="next-action"><strong>Outstanding findings:</strong> '+findingText(p.qaOpenFindings.kinds)+'</p>'+
+     '<input type="hidden" name="priorReviewFileId" value="'+e(p.qaOpenFindings.lastReviewFileId)+'">'+
+     '<label class="check field full"><input type="checkbox" name="findingsResolved"> I reviewed the corrected artifact and verified each outstanding finding is resolved (approval only).</label>':'')+
+    textarea('Review note','note','Document the evidence, required corrections or how previous findings were resolved'),
     'Record QA decision'));
  if(student&&canSimulate&&p.status==='client_delivery'&&releasedReview)
   actions+=panel('Review delivered work','The approved file is ready to download.',
@@ -1711,7 +1724,7 @@ async function uploadAcademicBinary(commissionId,file){
  return result;
 }
 async function submit(name,formNode){
- const data={};new FormData(formNode).forEach((v,k)=>{if(k==='expertise'||k==='additionalServiceIds'){if(!data[k])data[k]=[];data[k].push(v)}else if(v instanceof File)data[k]=v;else data[k]=v});
+ const data={};new FormData(formNode).forEach((v,k)=>{if(k==='expertise'||k==='additionalServiceIds'||k==='qaFinding'){if(!data[k])data[k]=[];data[k].push(v)}else if(v instanceof File)data[k]=v;else data[k]=v});
  for(const c of ['privacyConsent','integrityAcknowledged','specialistAgreementAccepted'])if(formNode.querySelector('[name="'+c+'"]'))data[c]=!!formNode.querySelector('[name="'+c+'"]').checked;
  const id=formNode.dataset.id||data.commissionId||'';
  if(name==='login'){const r=await api('/auth/login',{method:'POST',body:data});if(state.rootEntry&&r.account.role!=='root'){await api('/auth/logout',{method:'POST'});throw Error('This address is restricted to Nyoro Root Administration. Use the standard IPS login for other accounts.')}state.account=r.account;state.rootLens=null;state.firstLogin=!!r.account.firstLogin;state.page='workspace';state.tab='overview';state.opened='';return 'Signed in securely.'}
@@ -1938,6 +1951,13 @@ async function submit(name,formNode){
    {method:'POST',operator:true,body:{body:data.body}});
   return 'Private reply recorded.';
  }
+ if(name==='open-academic-reference'){
+  const kind=data.recordKind,reference=String(data.reference||'').trim();
+  if(!['quote','commission'].includes(kind)||!reference||reference.length>100)throw Error('Enter the exact academic record reference.');
+  await api('/academic/'+(kind==='quote'?'quotes':'commissions')+'/'+encodeURIComponent(reference));
+  remember();state.tab=kind==='quote'?'quotes':state.tab==='quality'?'quality':'commissions';state.opened=reference;
+  return 'Authorized academic record opened.';
+ }
  if(name==='claim-quote'){await api('/academic/quotes/claim',{method:'POST',body:data});return 'Your previously verified guest academic enquiry is now attached to your account.'}
  if(name==='staff-invite'){const r=await api('/administration/invite',{method:'POST',body:data});return r.invitationDispatched?'IPS issued a secure department invitation.':'Invitation recorded; IPS is processing its email delivery.'}
  if(name==='person-session-revoke'){
@@ -2067,7 +2087,7 @@ async function submit(name,formNode){
   await uploadAcademicBinary(id,file);
   return 'Document securely submitted for independent IPS quality review.';
  }
- if(name==='quality'){await api('/academic/commissions/'+encodeURIComponent(id)+'/quality',{method:'POST',operator:state.account?.role==='root',body:data});return 'Academic QA decision recorded and responsible parties notified.'}
+ if(name==='quality'){await api('/academic/commissions/'+encodeURIComponent(id)+'/quality',{method:'POST',operator:state.account?.role==='root',body:{...data,findings:data.qaFinding||[],findingsResolved:data.findingsResolved==='on'}});return 'Academic QA decision recorded and responsible parties notified.'}
  if(name==='student-decision'){await api('/academic/commissions/'+encodeURIComponent(id)+'/student-decision',{method:'POST',body:data});return 'Your academic delivery decision is saved.'}
  if(name==='commission-message'){await api('/academic/commissions/'+encodeURIComponent(id)+'/messages',{method:'POST',body:data});return 'Message sent and attached to this academic job.'}
  if(name==='support'){const r=await api('/support',{method:'POST',body:data});state.supportDraft=null;
@@ -2145,7 +2165,7 @@ document.addEventListener('submit',async ev=>{
  catch(ex){state.error=ex.message}
  finally{setBusy(false)}
  // Do not discard an academic brief or its retry identity on a failed submission.
- if(state.error&&['guest-quote','student-quote','guest-reference-upload'].includes(formNode.dataset.form)&&formNode.isConnected){
+ if(state.error&&['guest-quote','student-quote','guest-reference-upload','support','open-academic-reference','quality'].includes(formNode.dataset.form)&&formNode.isConnected){
   if(btn)btn.disabled=false;
   let notice=formNode.querySelector('[data-intake-error]');
   if(!notice){notice=document.createElement('div');notice.className='notice error';notice.setAttribute('role','alert');notice.dataset.intakeError='';formNode.prepend(notice)}

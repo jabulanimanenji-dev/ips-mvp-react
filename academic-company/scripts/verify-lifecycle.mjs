@@ -1223,9 +1223,21 @@ try{
   await call('/academic/commissions/'+commissionId+'/quality',withAuth(staffCookie,{decision:'approve',note:'Looks academically correct.'}),403);
  });
  await assertCheck('Root QA returns substantive corrections; Specialist resubmits with actual bytes',async()=>{
-  const q=await call('/academic/commissions/'+commissionId+'/quality',withAuth(rootCookie,{
-   fileId:academicFileId,decision:'return_for_correction',note:'Citation consistency must be corrected before academic client delivery.'}));
+  const qualityRoute='/academic/commissions/'+commissionId+'/quality';
+  const findings=['referencing_style','unverifiable_reference','suspected_fabricated_findings','plagiarism_concern','outside_agreed_scope','document_formatting'];
+  const reviewNote='Fictional QA exercise: verify citation style and missing reference details, investigate unsupported findings and attribution concerns without presuming misconduct, remove unagreed analysis and correct formatting.';
+  await call(qualityRoute,withAuth(rootCookie,{fileId:academicFileId,decision:'approve',note:reviewNote,findings}),409);
+  await call(qualityRoute,withAuth(rootCookie,{fileId:academicFileId,decision:'return_for_correction',note:reviewNote,findings:['invented_category']}),409);
+  const q=await call(qualityRoute,withAuth(rootCookie,{fileId:academicFileId,decision:'return_for_correction',note:reviewNote,findings}));
   assert.equal(q.data.commission.status,'correction_requested');
+  const flagged=await db.collection('academic_commissions').findOne({id:commissionId});
+  const original=await db.collection('academic_private_files').findOne({id:academicFileId});
+  assert.deepEqual(flagged.qaOpenFindings.kinds,findings);assert.equal(flagged.qaOpenFindings.lastReviewFileId,academicFileId);
+  assert.deepEqual(flagged.qaReviewHistory.at(-1).findings,findings);assert.equal(flagged.qaReviewHistory.at(-1).sha256,original.sha256);
+  const privateDraft=(await call('/academic/commissions/'+commissionId,{cookie:studentCookie})).data.commission;
+  assert.equal(privateDraft.qaOpenFindings,undefined);assert.equal(privateDraft.qaReviewHistory,undefined);assert.equal(privateDraft.qaNote,undefined);
+  const specialistReview=(await call('/academic/commissions/'+commissionId,{cookie:specialistCookie})).data.commission;
+  assert.deepEqual(specialistReview.qaReviewHistory.at(-1).findings,findings);
   let corrected=await upload('Corrected nursing academic editing notes: citations are consistent and methodological limitations are clearly marked.');
   await call('/academic/commissions/'+commissionId+'/quality',withAuth(rootCookie,{
    fileId:academicFileId,decision:'approve',note:'A stale quality form must not release a replacement document.'}),409);
@@ -1234,8 +1246,10 @@ try{
   const qualityEndpoint='/academic/commissions/'+commissionId+'/quality';
   const reviewedId=corrected.data.submissionId;
   const note='Second editorial review confirmed consistency and correct ownership boundaries.';
+  await call(qualityEndpoint,withAuth(rootCookie,{fileId:reviewedId,decision:'approve',note}),409);
+  await call(qualityEndpoint,withAuth(rootCookie,{fileId:reviewedId,decision:'approve',note,findingsResolved:true,priorReviewFileId:'stale-artifact'}),409);
   const qaResults=await Promise.all([
-   request(qualityEndpoint,withAuth(rootCookie,{fileId:reviewedId,decision:'approve',note})),
+   request(qualityEndpoint,withAuth(rootCookie,{fileId:reviewedId,decision:'approve',note,findingsResolved:true,priorReviewFileId:academicFileId})),
    request(qualityEndpoint,withAuth(rootCookie,{fileId:reviewedId,decision:'return_for_correction',note:'Concurrent review requests an additional citation clarification before release.'}))]);
   assert.deepEqual(qaResults.map(x=>x.status).sort((a,b)=>a-b),[200,409]);
   let approved=qaResults.find(x=>x.status===200);
@@ -1246,7 +1260,7 @@ try{
   if(outcome.status==='correction_requested'){
    await call('/academic/files/'+reviewedId,{cookie:studentCookie},403);
    corrected=await upload('Corrected nursing academic editing notes with additional citation clarification.');
-   approved=await call(qualityEndpoint,withAuth(rootCookie,{fileId:corrected.data.submissionId,decision:'approve',note}));
+   approved=await call(qualityEndpoint,withAuth(rootCookie,{fileId:corrected.data.submissionId,decision:'approve',note,findingsResolved:true,priorReviewFileId:reviewedId}));
   }
   console.log('SCENARIO WITNESS QA14: competing contradictory decisions release or return exactly one reviewed file');
   assert.equal(approved.data.commission.status,'client_delivery');
@@ -1254,6 +1268,15 @@ try{
   const atomic=await db.collection('academic_commissions').findOne({id:commissionId});
   assert.equal(atomic.releasedFileId,corrected.data.submissionId);
   assert.ok(atomic.releasedFileHistory.includes(corrected.data.submissionId));
+  assert.equal(atomic.qaOpenFindings,undefined);
+  assert.deepEqual(atomic.qaReviewHistory.at(-1).resolvedFindings,findings);
+  assert.deepEqual(atomic.qaReviewHistory.find(r=>r.fileId===academicFileId).findings,findings);
+  assert.equal(atomic.qaReviewHistory.at(-1).fileId,atomic.releasedFileId);
+  for(const [scenario,kind] of [['QA04','referencing_style'],['QA05','unverifiable_reference'],['QA06','suspected_fabricated_findings'],['QA07','plagiarism_concern'],['QA08','outside_agreed_scope'],['QA09','document_formatting']]){
+   assert.ok(atomic.qaReviewHistory.find(r=>r.fileId===academicFileId).findings.includes(kind));
+   assert.ok(atomic.qaReviewHistory.at(-1).resolvedFindings.includes(kind));
+   console.log('SCENARIO WITNESS '+scenario+': human-reviewed '+kind+' finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained');
+  }
   assert.equal(atomic.milestones.find(x=>x.name==='Academic quality assurance').status,'complete');
   const rejected=await fetch(url+'/api/academic/files/'+academicFileId,{headers:{Cookie:studentCookie}});
   assert.equal(rejected.status,403,'Student must never download the QA-rejected academic draft');
@@ -1508,6 +1531,27 @@ try{
   assert.equal(latest.data.ticket.supportContext.filedOfferVersion,1);assert.equal(latest.data.contractChanged,false);
   assert.equal((await qrows.findOne({id:quote.id})).priceMinor,43000);
   console.log('SCENARIO WITNESS U05 U10: slow quotation diagnosed against actual intake age; original disputed offer version retained through authorized revised quotation without unauthorized changes');
+  // Historical identifiers need not match today's generated random format.
+  // Age and list-cap fixtures are disposable; the original quotation is retained.
+  const legacyId='IPS-Q-LEGACY-'+random(),historical=new Date(Date.now()-366*86400000),newerIds=[];
+  const oldQuote={...(await qrows.findOne({id:quote.id})),id:legacyId,createdAt:historical,updatedAt:historical};
+  delete oldQuote._id;delete oldQuote.intakeRetryKey;delete oldQuote.intakeRetryPayload;
+  for(let i=0;i<101;i++)newerIds.push('IPS-Q-HISTORY-PAGE-'+random());
+  try{
+   await qrows.insertOne(oldQuote);
+   await qrows.insertMany(newerIds.map(id=>({id,studentId:oldQuote.studentId,status:'declined',createdAt:new Date(),updatedAt:new Date()})));
+   assert.ok(!(await call('/academic/quotes',{cookie:studentCookie})).data.quotes.some(q=>q.id===legacyId));
+   const recovered=(await call('/academic/quotes/'+legacyId,{cookie:studentCookie})).data.quote;
+   assert.equal(recovered.id,legacyId);assert.equal(recovered.offerVersion,oldQuote.offerVersion);
+   await call('/academic/quotes/'+legacyId,{cookie:otherCookie},404);
+   await call('/academic/quotes/'+legacyId,{cookie:specialistCookie},403);
+   const historicalSupport=(await make(studentCookie,'quotation_dispute','quote',legacyId)).data.ticket;
+   assert.equal(historicalSupport.supportContext.reference,legacyId);
+   await call('/support',withAuth(otherCookie,{category:'quotation_dispute',recordKind:'quote',recordReference:legacyId,subject:'Unauthorized historical enquiry',message:'An unrelated account must not link this retained reference.'}),403);
+   await call('/support',withAuth(studentCookie,{category:'quotation_dispute',recordKind:'quote',recordReference:'IPS-Q-LEGACY/../'+random(),subject:'Malformed historical enquiry',message:'Unsafe path-shaped identifiers cannot be linked.'}),403);
+   await db.collection('academic_support_cases').deleteOne({id:historicalSupport.id});
+  }finally{await qrows.deleteMany({id:{$in:[legacyId,...newerIds]}})}
+  console.log('SCENARIO WITNESS C20: retained year-old enquiry outside recent list read by exact owned reference; unrelated and malformed references denied');
  });
  await assertCheck('Routine support handoffs need no narrative and do not silently reassign the same owner',async()=>{
   const created=await call('/support',withAuth(studentCookie,{
@@ -2720,7 +2764,17 @@ try{
    const completed=await db.collection('academic_commissions').findOne({id:replacementId});
    assert.equal(completed.status,'completed');assert.equal(completed.releasedFileId,final.submissionId);
    assert.equal((await db.collection('academic_accounts').findOne({id:replacementSpecialistId})).activeAssignments,0);
+   // A real historical-format completed job and approved artifact are already
+   // available here. Link it through actual support rather than assuming a
+   // modern generated reference format.
+   const retained=(await call('/support',withAuth(studentCookie,{category:'document_download',recordKind:'commission',recordReference:replacementId,documentReference:final.submissionId,subject:'Retained academic delivery assistance',message:'Please verify the exact historical-format job and approved academic document.'}),201)).data.ticket;
+   assert.equal((await call('/support/'+retained.id+'/diagnose',withAuth(studentCookie,{}))).data.diagnosis.code,'document_download_ready');
+   await call('/support',withAuth(otherCookie,{category:'document_download',recordKind:'commission',recordReference:replacementId,documentReference:final.submissionId,subject:'Unauthorized retained academic delivery',message:'No other account can link this completed private job.'}),403);
+   assert.equal((await call(endpoint,{cookie:studentCookie})).data.commission.id,replacementId);
+   await call(endpoint,{cookie:otherCookie},403);
+   await call('/support/'+retained.id+'/resolve',withAuth(studentCookie,{}));
    recoveryReady=true;
+   console.log('SCENARIO WITNESS C20 U03: exact persisted retained-format academic job and original delivered bytes remain accessible only to authorized account');
    console.log('SCENARIO WITNESS A14 A15 A17 R12: confirmed replacement, independent consent, separate preserved obligations, revoked previous access and accepted replacement delivery');
   }finally{
    // Keep the successful, explicitly fictional completed case for independent

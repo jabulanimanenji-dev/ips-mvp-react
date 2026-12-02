@@ -4,18 +4,25 @@ import crypto from 'node:crypto';
 import {studentDocumentVisible,specialistDocumentVisible} from './case-lifecycle.mjs';
 import {guestReferenceVisible} from './guest-reference.mjs';
 export const contextCategories=['assignment_access','document_download','quotation_delay','quotation_dispute','quality_dispute'];
-const referencePattern={quote:/^IPS-Q-[A-F0-9]{18}$/,commission:/^IPS-A-[A-F0-9]{18}$/};
+// Current generated references and retained historical references both resolve
+// through the same exact, ownership-bound database lookup. Never infer access
+// from the shape of an ID or normalize its case.
+const referencePattern={quote:/^IPS-Q-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/,commission:/^IPS-A-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/};
+export function validAcademicReference(kind,reference){
+ return typeof reference==='string'&&reference.length<=100&&Object.hasOwn(referencePattern,kind)&&referencePattern[kind].test(reference);
+}
+const validDocumentReference=fileId=>fileId.length<=100&&/^[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+$/.test(fileId);
 export function supportReferenceInput(category,input,role){
  const kind=String(input?.recordKind||''),reference=String(input?.recordReference||'').trim(),fileId=String(input?.documentReference||'').trim();
  const fraud=category==='suspected_fraud';
  if(fraud&&!kind&&!reference&&!fileId)return null;
  if(!fraud&&!contextCategories.includes(category))return null;
- if(!Object.hasOwn(referencePattern,kind)||!referencePattern[kind].test(reference)||!['student','specialist'].includes(role))return false;
+ if(!validAcademicReference(kind,reference)||!['student','specialist'].includes(role))return false;
  if(category==='assignment_access'&&(kind!=='commission'||role!=='specialist'))return false;
  if(['quotation_delay','quotation_dispute'].includes(category)&&(kind!=='quote'||role!=='student'))return false;
  if(kind==='quote'&&role!=='student')return false;
  if(category==='quality_dispute'&&(kind!=='commission'||role!=='student'))return false;
- if((['document_download','quality_dispute'].includes(category)||fraud&&fileId)&&!/^[A-Z][A-Z0-9-]{0,20}-[A-F0-9]{18}$/.test(fileId))return false;
+ if((['document_download','quality_dispute'].includes(category)||fraud&&fileId)&&!validDocumentReference(fileId))return false;
  return {kind,reference,...(['document_download','quality_dispute'].includes(category)||fraud&&fileId?{fileId}:{})};
 }
 export async function linkedRecord(db,context,owner){

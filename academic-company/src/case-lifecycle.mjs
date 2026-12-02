@@ -37,21 +37,44 @@ export function deliverableMatches(row,file,sandbox){
   (file.purpose==='deliverable'||['academic_submission','specialist_submission'].includes(file.kind))&&
   (file.scanStatus==='clean'||sandbox&&file.scanStatus==='synthetic_not_scanned');
 }
-export function qualityTransition(row,file,actor,decision,note,at,sandbox){
+// These are human review findings, not automated declarations of wrongdoing.
+export const qaFindingKinds=Object.freeze(['referencing_style','unverifiable_reference','suspected_fabricated_findings','plagiarism_concern','outside_agreed_scope','document_formatting']);
+export function qaFindingPlan(row,decision,input){
+ const requested=input?.findings??[];
+ if(!Array.isArray(requested)||requested.length>qaFindingKinds.length||
+  requested.some(k=>typeof k!=='string'||!qaFindingKinds.includes(k))||
+  new Set(requested).size!==requested.length)return null;
+ const open=row.qaOpenFindings||null;
+ if(decision==='approve'){
+  if(requested.length)return null;
+  if(open&&(!Array.isArray(open.kinds)||!open.kinds.length||input?.findingsResolved!==true||
+   input?.priorReviewFileId!==open.lastReviewFileId))return null;
+ }else if(input?.findingsResolved===true)return null;
+ return {findings:[...requested],priorOpen:open};
+}
+export function qualityTransition(row,file,actor,decision,note,at,sandbox,reviewInput={}){
  if(row?.status!=='qa_pending'||row.paymentStatus==='not_collected'||
   !['approve','return_for_correction'].includes(decision)||
   !deliverableMatches(row,file,sandbox))return null;
+ const findings=qaFindingPlan(row,decision,reviewInput);
+ if(!findings)return null;
  const approved=decision==='approve';
  const qaMode=row.fulfilmentMode==='root'&&actor.role==='root'?
   'root_supervised_exception':'independent_ips_review';
  const filter={id:row.id,status:'qa_pending',...assignmentWorkFence(row),
-  pendingFileId:file.id,qaOwnerId:exactField(row,'qaOwnerId')};
+  pendingFileId:file.id,qaOwnerId:exactField(row,'qaOwnerId'),qaOpenFindings:exactField(row,'qaOpenFindings')};
  const set={status:approved?'client_delivery':'correction_requested',
   qaReviewer:actor.id,qaDecision:decision,qaNote:note,qaMode,updatedAt:at,
   milestones:updatedMilestones(row,{'Academic quality assurance':approved?'complete':'pending',
    ...(!approved?{'Secure final delivery':'pending'}:{})},at)};
+ const reviewed={fileId:file.id,sha256:file.sha256||'',assignmentVersion:row.assignmentVersion??null,
+  specialistId:row.specialistId||'',revisionCount:row.revisionCount??0,decision,note,qaMode,reviewerId:actor.id,at,findings:findings.findings,
+  ...(approved&&findings.priorOpen?{resolvedFindings:[...findings.priorOpen.kinds],priorReviewFileId:findings.priorOpen.lastReviewFileId}: {})};
+ const unresolved=[...new Set([...(findings.priorOpen?.kinds||[]),...findings.findings])];
  if(approved){set.releasedFileId=file.id;set.deliveryReleasedAt=at}
- return {filter,update:{$set:set,...(approved?{$addToSet:{releasedFileHistory:file.id}}:{})},qaMode};
+ else if(unresolved.length)set.qaOpenFindings={kinds:unresolved,lastReviewFileId:file.id};
+ return {filter,update:{$set:set,$push:{qaReviewHistory:reviewed},
+  ...(approved?{$addToSet:{releasedFileHistory:file.id},$unset:{qaOpenFindings:''}}:{})},qaMode,reviewed};
 }
 export function clientDecisionTransition(row,file,actor,decision,note,at,rootOperatorId){
  if(row?.status!=='client_delivery'||row.studentId!==actor.id||
