@@ -3018,7 +3018,15 @@ try{
   assert.equal(notices.length,4,'Four overdue operational stages must generate real durable notices');
   const allQueues=(await call('/administration/queues',{cookie:rootCookie})).data.queues;
   const managerQueues=(await call('/administration/queues',{cookie:managerCookie})).data.queues;
-  assert.ok(allQueues.find(q=>q.department==='governance').items.some(x=>x.id===notices.find(n=>n.ref===missed).id));
+  // Governance has separate confidential-complaint and operating-exception
+  // queues. Assert the original deadline alert in its own exact queue, rather
+  // than assuming the first department queue is always operating exceptions.
+  const operatingQueue=allQueues.find(q=>q.department==='governance'&&q.name==='Security, recovery and operating exceptions');
+  const complaintQueue=allQueues.find(q=>q.department==='governance'&&q.name==='Confidential independent support reviews');
+  assert.ok(operatingQueue&&complaintQueue,'Both independent complaints and operating exceptions must remain visible as separate Governance queues');
+  const deadlineAlert=notices.find(n=>n.ref===missed);
+  assert.ok(deadlineAlert&&operatingQueue.items.some(x=>x.id===deadlineAlert.id&&x.type==='alert'),'Actual deadline alert must remain in the operating-exceptions queue');
+  assert.ok(!complaintQueue.items.some(x=>x.id===deadlineAlert.id),'A generic deadline alert must not be presented as a confidential complaint');
   assert.ok(allQueues.some(q=>q.department==='quality_assurance'&&q.items.some(x=>x.id===qa&&x.attention?.includes('overdue'))));
   assert.ok(allQueues.some(q=>q.department==='academic_delivery'&&q.items.some(x=>x.id===missed&&x.attention?.includes('passed'))));
   assert.ok(managerQueues.some(q=>q.department==='client_relations'&&q.items.some(x=>x.id===delivered&&x.attention?.includes('do not presume'))));
