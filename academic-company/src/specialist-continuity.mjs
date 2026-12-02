@@ -37,8 +37,7 @@ export async function availableSpecialists(db,services){
     maxConcurrentCases:1,activeAssignments:'$occupied',
     availableSlots:{$subtract:['$maxConcurrentCases','$occupied']},
     turnaroundDays:{$ifNull:['$turnaroundDays',0]}}}
- ]);
-
+ ]).toArray();
 }
 export async function scopeFeasibility(ctx,record,deadline,at=ctx.now()){
  const services=requiredServiceIds(record);
@@ -67,7 +66,7 @@ export async function scopeFeasibility(ctx,record,deadline,at=ctx.now()){
   checkedAt:at};
 }
 
-// $filter scoped account alias: $s, not $s. Pending offers reserve no capacity.
+// $filter scoped account alias: $$s, not $s. Pending offers reserve no capacity.
 export const ineligiblePendingOffersPipeline=(limit=100)=>[
  {$match:{status:'awaiting_specialist_acceptance'}},
  {$lookup:{from:'academic_accounts',localField:'assignmentOffer.specialistId',foreignField:'id',as:'candidate'}},
@@ -77,9 +76,9 @@ export const ineligiblePendingOffersPipeline=(limit=100)=>[
   {$in:['$$s.availabilityStatus',['available','limited']]},
   {$isNumber:'$$s.maxConcurrentCases'},{$gt:['$$s.maxConcurrentCases',0]},
   {$eq:['$$s.specialistAgreementVersion',SPECIALIST_AGREEMENT_VERSION]},
-  {$in:['$serviceId',{$cond:[{$isArray:'$s.expertise'},'$s.expertise',[]]}]},
+  {$in:['$serviceId',{$cond:[{$isArray:'$$s.expertise'},'$$s.expertise',[]]}]},
   {$setIsSubset:[{$cond:[{$isArray:'$serviceIds'},'$serviceIds',['$serviceId']]},
-   {$cond:[{$isArray:'$s.expertise'},'$s.expertise',[]]}]}
+   {$cond:[{$isArray:'$$s.expertise'},'$$s.expertise',[]]}]}
  ]}}}}},
  {$match:{'eligibleCandidate.0':{$exists:false}}},
  {$project:{candidate:0,eligibleCandidate:0}},{$limit:limit}
