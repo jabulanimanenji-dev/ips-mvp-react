@@ -8,6 +8,7 @@ import {createReadStream} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {basename,join} from 'node:path';
 import {chromium} from 'playwright';
+import {verifyResponsiveRootSession} from './responsive-root-session.mjs';
 
 const origin='http://127.0.0.1:18122';
 const browserChannel=process.env.IPS_BROWSER_CHANNEL||'chrome';
@@ -1505,30 +1506,16 @@ try{
   await overflow(mobile);await screen(mobile,'13-mobile-nyoro-root');
  });
  await pass('Responsive academic workspaces also fit tablet and laptop viewports',async()=>{
-  // The preceding mobile journey performed a genuine password sign-in.
-  // Responsive layout is not a new authentication test. Reuse its authentic
-  // signed cookie in fresh isolated browser contexts; never clear or enlarge
-  // the login throttle, fabricate a session, or bypass role authorization.
-  const rootStorage=await mobile.context().storageState();
-  assert.ok(rootStorage.cookies.some(c=>c.name==='ips_academic_session'),'Mobile root session missing');
-  for(const width of [768,1024,1280]){
-   const page=await pageOpen(false,{width,height:850},rootStorage);
-   try{
-    const videoEntry=proofPages.find(p=>p.page===page);
-    if(videoEntry)videoEntry.role='Nyoro Root Admin';
-    await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
-    await page.locator('.workspace').waitFor({timeout:15000});
-    await page.locator('.metric').first().waitFor({timeout:15000});
-    const session=await page.request.get(origin+'/api/session');
-    assert.equal(session.status(),200,'Responsive workspace requires genuine session');
-    const {account}=await session.json();
-    assert.equal(account?.role,'root');assert.equal(account?.id,vars.ROOT_EMAIL);
+  await verifyResponsiveRootSession({mobile,origin,rootEmail:vars.ROOT_EMAIL,
+   openPage:(width,storageState)=>pageOpen(false,{width,height:850},storageState),
+   onPage:page=>{const videoEntry=proofPages.find(p=>p.page===page);if(videoEntry)videoEntry.role='Nyoro Root Admin'},
+   checkViewport:async(page,width)=>{
     await overflow(page);
     const y=await page.locator('.metric').first().evaluate(x=>x.getBoundingClientRect().top);
     assert.ok(y<650,'Academic dashboard controls must appear above fold, not hidden in blank space '+width+' '+y);
     if(width===768)await screen(page,'18-tablet-root-workspace');
-   }finally{await page.close()}
-  }
+   }
+  });
  });
  // A SINGLE manually started, uninterrupted Edge browser visits actual workspaces
  // and follows ONE quotation through fictional commissioning, Specialist, QA,

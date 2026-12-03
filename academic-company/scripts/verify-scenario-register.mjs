@@ -34,9 +34,12 @@ if(!ledgerPath){
  console.log('IPS_409_SCENARIO_COVERAGE_ONLY: 387 non-payment scenarios, 22 deferred; no independent admission asserted by CI');
 }else{
  const targetCommit=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
- const decision=verifyAdmissions({rows,registerSha256:registerDigest(text),targetCommit,
+ const isAncestor=(source,target)=>{
+  try{execFileSync('git',['cat-file','-e',source+'^{commit}'],{stdio:'ignore'});execFileSync('git',['merge-base','--is-ancestor',source,target],{stdio:'ignore'});return true}catch{return false}
+ };
+ const decision=verifyAdmissions({rows,registerSha256:registerDigest(text),targetCommit,isAncestor,
   envelope:JSON.parse(readFileSync(ledgerPath,'utf8')),publicKey:readFileSync(keyPath)});
  const admitted=nonPayment.filter(id=>decision.admitted.has(id)),remaining=nonPayment.filter(id=>!decision.admitted.has(id));
  console.log('IPS_SUPERVISOR_DECISION_VERIFIED '+JSON.stringify({targetCommit,reviewer:decision.reviewer,
-  reviewedAt:decision.reviewedAt,admitted,remaining,paymentDeferred:22}));
+  reviewedAt:decision.reviewedAt,admitted,remaining,invalidated:[...decision.invalidated.keys()],paymentDeferred:22}));
 }

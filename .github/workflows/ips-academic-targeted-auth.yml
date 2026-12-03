@@ -1,0 +1,37 @@
+name: IPS Academic Services — Targeted Root authentication regression
+on:
+  push:
+    branches:
+      - work/ips-academic-real-clamav-20261201
+    paths:
+      - 'academic-company/scripts/verify-auth-session-budget.mjs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  targeted-root-auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      mongo:
+        image: mongo:7
+        ports:
+          - 27017:27017
+    defaults:
+      run:
+        working-directory: academic-company
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --no-audit --no-fund
+      - run: npm install --no-save --ignore-scripts playwright@1.56.1
+      - name: Syntax and independent-admission negative controls
+        run: |
+          node --check scripts/verify-browser.mjs
+          node --check scripts/responsive-root-session.mjs
+          node --check scripts/verify-auth-session-budget.mjs
+          node scripts/verify-scenario-register.mjs
+      - name: Execute the actual isolated Root authentication and responsive regression
+        run: node scripts/verify-auth-session-budget.mjs
