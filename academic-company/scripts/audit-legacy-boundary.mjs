@@ -3,6 +3,8 @@
 // The API connection MUST have only read privileges on legacy "ips".
 import mongoose from 'mongoose';
 import {summarizeLegacyBoundary} from '../src/legacy-reconciliation.mjs';
+import {referenceSpecs,workSpecs,referencePipeline,workPipeline,profilePipeline,
+ summarizeReferenceReconciliation,aggregateCounts,referenceStates} from './legacy-reference-reconciliation.mjs';
 
 const uri=process.env.IPS_LEGACY_READONLY_MONGODB_URI;
 if(!uri||String(uri).includes('ips_academic_services_2026')||
@@ -18,13 +20,6 @@ const specs={
  supporttickets:['status'],platformfiles:['state','visibility'],
  channelmessages:['direction','status']
 };
-const links={
- orderClient:['orders','clients','client_id','client_id'],
- serviceRequestClient:['servicerequests','clients','client_id','client_id'],
- invoiceOrder:['invoices','orders','order_id','order_id'],
- fileOrder:['platformfiles','orders','order_id','order_id'],
- messageContact:['channelmessages','channelcontacts','contact_id','_id']
-};
 let connection;
 try{
  connection=await mongoose.createConnection(uri,{
@@ -35,21 +30,24 @@ try{
  for(const [name,fields] of Object.entries(specs)){
   const key=Object.fromEntries(fields.map(x=>[x,'$'+x]));
   const rows=await db.collection(name).aggregate([
-   {$group:{_id:key,count:{$sum:1}}},{$sort:{count:-1}},{$limit:300}
+   {$group:{_id:key,count:{$sum:1}}},{$sort:{count:-1}}
   ],{maxTimeMS:10000}).toArray();
   input[name]=rows.map(r=>({...r._id,count:r.count}));
  }
- for(const [name,[from,to,localField,foreignField]] of Object.entries(links)){
-  const rows=await db.collection(from).aggregate([
-   {$lookup:{from:to,localField,foreignField,as:'links'}},
-   {$group:{_id:{$gt:[{$size:'$links'},0]},count:{$sum:1}}}
-  ],{maxTimeMS:15000}).toArray();
-  input.joins[name]={
-   matched:rows.find(r=>r._id===true)?.count||0,
-   unmatched:rows.find(r=>r._id===false)?.count||0
-  };
+ const measured={references:{},workReferences:{}};
+ for(const [name,spec] of Object.entries(referenceSpecs)){
+  const rows=await db.collection(spec[0]).aggregate(referencePipeline(spec),{maxTimeMS:15000}).toArray();
+  measured.references[name]=rows;
+  // Retain original compatibility keys without implying that an order-only
+  // lookup is sufficient to determine whether a work reference is orphaned.
+  const c=aggregateCounts(rows,referenceStates);
+  input.joins[name]={matched:c.matched,unmatched:c.unmatched+c.missing+c.ambiguous};
  }
+ for(const [name,[collection,local]] of Object.entries(workSpecs))
+  measured.workReferences[name]=await db.collection(collection).aggregate(workPipeline(local),{maxTimeMS:15000}).toArray();
+ measured.accountProfiles=await db.collection('accounts').aggregate(profilePipeline(),{maxTimeMS:15000}).toArray();
  const report=summarizeLegacyBoundary(input);
+ report.referenceReconciliation=summarizeReferenceReconciliation(measured);
  process.stdout.write(JSON.stringify(report,null,2)+'\n');
 }catch{
  console.error('IPS legacy read-only aggregate audit failed. No migration or database write was attempted.');

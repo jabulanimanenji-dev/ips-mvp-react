@@ -71,6 +71,38 @@
       "sha": "c5c25359d78d0ce58f80b1cf0cbcd8b01d0ecd5e",
       "result": "success",
       "type": "latest genuine ClamAV"
+    },
+    {
+      "run": 47001562133,
+      "job": 143895322808,
+      "sha": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+      "result": "success",
+      "type": "targeted actual Chrome/Mongo Root auth"
+    },
+    {
+      "run": 47001569974,
+      "job": 143895347529,
+      "sha": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+      "result": "success",
+      "type": "complete Linux MongoDB, Chrome 53, connected tour 15, restore",
+      "artifact": "15669138223",
+      "digest": "8e5d88eaa3102863841b317124838304837001d76752ac4e3065dbb1d5e7efe2"
+    },
+    {
+      "run": 47001570012,
+      "job": 143895348066,
+      "sha": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+      "result": "success",
+      "type": "real ClamAV clean/EICAR/outage"
+    },
+    {
+      "run": 47001569992,
+      "job": 143895347868,
+      "sha": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+      "result": "success",
+      "type": "native Windows Edge full qualification",
+      "artifact": "15669403675",
+      "digest": "786ddad06efdd00bab20d80f5d01f22930ea3f70ac3be999bd6ed8eaaea69c57"
     }
   ],
   "entries": {
@@ -90,6 +122,22 @@
         "line": 223,
         "witness": "SCENARIO WITNESS X12: strict session parser denies malformed, non-ASCII and extended signatures",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 335,
+        "witness": "SCENARIO WITNESS X12: strict session parser denies malformed, non-ASCII and extended signatures",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 223,
+        "witness": "SCENARIO WITNESS X12: strict session parser denies malformed, non-ASCII and extended signatures",
+        "result": "success"
       }
     ],
     "X02": [
@@ -108,6 +156,22 @@
         "line": 226,
         "witness": "SCENARIO WITNESS X02: well-formed guessed challenge cannot verify an account",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 338,
+        "witness": "SCENARIO WITNESS X02: well-formed guessed challenge cannot verify an account",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 226,
+        "witness": "SCENARIO WITNESS X02: well-formed guessed challenge cannot verify an account",
+        "result": "success"
       }
     ],
     "C07": [
@@ -126,6 +190,22 @@
         "line": 227,
         "witness": "SCENARIO WITNESS C07 C08: expired verification, replacement and rejected token replay",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 339,
+        "witness": "SCENARIO WITNESS C07 C08: expired verification, replacement and rejected token replay",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 227,
+        "witness": "SCENARIO WITNESS C07 C08: expired verification, replacement and rejected token replay",
+        "result": "success"
       }
     ],
     "C08": [
@@ -144,6 +224,22 @@
         "line": 227,
         "witness": "SCENARIO WITNESS C07 C08: expired verification, replacement and rejected token replay",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 339,
+        "witness": "SCENARIO WITNESS C07 C08: expired verification, replacement and rejected token replay",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 227,
+        "witness": "SCENARIO WITNESS C07 C08: expired verification, replacement and rejected token replay",
+        "result": "success"
       }
     ],
     "H04": [
@@ -162,6 +258,22 @@
         "line": 233,
         "witness": "SCENARIO WITNESS H04: expired invitation rejected and authorized reissue accepted",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 345,
+        "witness": "SCENARIO WITNESS H04: expired invitation rejected and authorized reissue accepted",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 233,
+        "witness": "SCENARIO WITNESS H04: expired invitation rejected and authorized reissue accepted",
+        "result": "success"
       }
     ],
     "H05": [
@@ -180,6 +292,22 @@
         "line": 234,
         "witness": "SCENARIO WITNESS H05: staff self-service recovery preserved role and revoked session",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 346,
+        "witness": "SCENARIO WITNESS H05: staff self-service recovery preserved role and revoked session",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 234,
+        "witness": "SCENARIO WITNESS H05: staff self-service recovery preserved role and revoked session",
+        "result": "success"
       }
     ],
     "V11": [
@@ -222,6 +350,46 @@
         "line": 236,
         "witness": "PASS IPS_GENUINE_AV_GUEST_REFERENCE: verified private guest upload, exact authorized readback, unrelated account denied and EICAR blocked",
         "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 359,
+        "witness": "SCENARIO WITNESS V11: verified private guest supporting instructions, recovery, scanner rejection, idempotency, exact readback, unrelated Student denial and fresh scope review; no duplicate enquiry",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 526,
+        "witness": "SCENARIO WITNESS V11: verified guest browser supporting document, same enquiry, fresh scope version",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 247,
+        "witness": "SCENARIO WITNESS V11: verified private guest supporting instructions, recovery, scanner rejection, idempotency, exact readback, unrelated Student denial and fresh scope review; no duplicate enquiry",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 394,
+        "witness": "SCENARIO WITNESS V11: verified guest browser supporting document, same enquiry, fresh scope version",
+        "result": "success"
+      },
+      {
+        "run": 47001570012,
+        "job": 143895348066,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 236,
+        "witness": "PASS IPS_GENUINE_AV_GUEST_REFERENCE: verified private guest upload, exact authorized readback, unrelated account denied and EICAR blocked",
+        "result": "success"
       }
     ],
     "Q05": [
@@ -240,6 +408,22 @@
         "line": 249,
         "witness": "SCENARIO WITNESS Q05 O09: stale brief review and offer denied after revised instructions",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 361,
+        "witness": "SCENARIO WITNESS Q05 O09: stale brief review and offer denied after revised instructions",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 249,
+        "witness": "SCENARIO WITNESS Q05 O09: stale brief review and offer denied after revised instructions",
+        "result": "success"
       }
     ],
     "O09": [
@@ -258,6 +442,22 @@
         "line": 249,
         "witness": "SCENARIO WITNESS Q05 O09: stale brief review and offer denied after revised instructions",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 361,
+        "witness": "SCENARIO WITNESS Q05 O09: stale brief review and offer denied after revised instructions",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 249,
+        "witness": "SCENARIO WITNESS Q05 O09: stale brief review and offer denied after revised instructions",
+        "result": "success"
       }
     ],
     "O10": [
@@ -276,6 +476,22 @@
         "line": 251,
         "witness": "SCENARIO WITNESS O10 O17: version-bound reduced scope, agreed delivery date, allowance and explicit client acceptance",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 363,
+        "witness": "SCENARIO WITNESS O10 O17: version-bound reduced scope, agreed delivery date, allowance and explicit client acceptance",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 251,
+        "witness": "SCENARIO WITNESS O10 O17: version-bound reduced scope, agreed delivery date, allowance and explicit client acceptance",
+        "result": "success"
       }
     ],
     "O17": [
@@ -294,6 +510,22 @@
         "line": 251,
         "witness": "SCENARIO WITNESS O10 O17: version-bound reduced scope, agreed delivery date, allowance and explicit client acceptance",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 363,
+        "witness": "SCENARIO WITNESS O10 O17: version-bound reduced scope, agreed delivery date, allowance and explicit client acceptance",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 251,
+        "witness": "SCENARIO WITNESS O10 O17: version-bound reduced scope, agreed delivery date, allowance and explicit client acceptance",
+        "result": "success"
       }
     ],
     "P07": [
@@ -312,6 +544,22 @@
         "line": 261,
         "witness": "SCENARIO WITNESS P07: simultaneous commissions for one Student retain distinct quote and billing identities",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 373,
+        "witness": "SCENARIO WITNESS P07: simultaneous commissions for one Student retain distinct quote and billing identities",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 261,
+        "witness": "SCENARIO WITNESS P07: simultaneous commissions for one Student retain distinct quote and billing identities",
+        "result": "success"
       }
     ],
     "QA10": [
@@ -346,6 +594,38 @@
         "line": 412,
         "witness": "SCENARIO WITNESS QA10: Specialist browser contests exact historical QA finding; no automatic release or access expansion",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 376,
+        "witness": "SCENARIO WITNESS QA10: exact original contested judgment and private draft routed to independent QA manager; original reviewer denied, actual artifact read, reasoned referral recorded without release or reversal",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 544,
+        "witness": "SCENARIO WITNESS QA10: Specialist browser contests exact historical QA finding; no automatic release or access expansion",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 264,
+        "witness": "SCENARIO WITNESS QA10: exact original contested judgment and private draft routed to independent QA manager; original reviewer denied, actual artifact read, reasoned referral recorded without release or reversal",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 412,
+        "witness": "SCENARIO WITNESS QA10: Specialist browser contests exact historical QA finding; no automatic release or access expansion",
+        "result": "success"
       }
     ],
     "QA14": [
@@ -364,6 +644,22 @@
         "line": 265,
         "witness": "SCENARIO WITNESS QA14: competing contradictory decisions release or return exactly one reviewed file",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 377,
+        "witness": "SCENARIO WITNESS QA14: competing contradictory decisions release or return exactly one reviewed file",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 265,
+        "witness": "SCENARIO WITNESS QA14: competing contradictory decisions release or return exactly one reviewed file",
+        "result": "success"
       }
     ],
     "QA04": [
@@ -398,6 +694,38 @@
         "line": 425,
         "witness": "SCENARIO WITNESS QA04 QA09: browser records concrete findings, blocks both premature and unconfirmed approval, preserves earlier exact artifact and reviews corrected version; Root-supervised exception remains labelled",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 378,
+        "witness": "SCENARIO WITNESS QA04: human-reviewed referencing_style finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 557,
+        "witness": "SCENARIO WITNESS QA04 QA09: browser records concrete findings, blocks both premature and unconfirmed approval, preserves earlier exact artifact and reviews corrected version; Root-supervised exception remains labelled",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 266,
+        "witness": "SCENARIO WITNESS QA04: human-reviewed referencing_style finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 425,
+        "witness": "SCENARIO WITNESS QA04 QA09: browser records concrete findings, blocks both premature and unconfirmed approval, preserves earlier exact artifact and reviews corrected version; Root-supervised exception remains labelled",
+        "result": "success"
       }
     ],
     "QA05": [
@@ -416,6 +744,22 @@
         "line": 267,
         "witness": "SCENARIO WITNESS QA05: human-reviewed unverifiable_reference finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 379,
+        "witness": "SCENARIO WITNESS QA05: human-reviewed unverifiable_reference finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 267,
+        "witness": "SCENARIO WITNESS QA05: human-reviewed unverifiable_reference finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
+        "result": "success"
       }
     ],
     "QA06": [
@@ -434,6 +778,22 @@
         "line": 268,
         "witness": "SCENARIO WITNESS QA06: human-reviewed suspected_fabricated_findings finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 380,
+        "witness": "SCENARIO WITNESS QA06: human-reviewed suspected_fabricated_findings finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 268,
+        "witness": "SCENARIO WITNESS QA06: human-reviewed suspected_fabricated_findings finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
+        "result": "success"
       }
     ],
     "QA07": [
@@ -452,6 +812,22 @@
         "line": 269,
         "witness": "SCENARIO WITNESS QA07: human-reviewed plagiarism_concern finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 381,
+        "witness": "SCENARIO WITNESS QA07: human-reviewed plagiarism_concern finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 269,
+        "witness": "SCENARIO WITNESS QA07: human-reviewed plagiarism_concern finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
+        "result": "success"
       }
     ],
     "QA08": [
@@ -470,6 +846,22 @@
         "line": 270,
         "witness": "SCENARIO WITNESS QA08: human-reviewed outside_agreed_scope finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 382,
+        "witness": "SCENARIO WITNESS QA08: human-reviewed outside_agreed_scope finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 270,
+        "witness": "SCENARIO WITNESS QA08: human-reviewed outside_agreed_scope finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
+        "result": "success"
       }
     ],
     "QA09": [
@@ -504,6 +896,38 @@
         "line": 425,
         "witness": "SCENARIO WITNESS QA04 QA09: browser records concrete findings, blocks both premature and unconfirmed approval, preserves earlier exact artifact and reviews corrected version; Root-supervised exception remains labelled",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 383,
+        "witness": "SCENARIO WITNESS QA09: human-reviewed document_formatting finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 557,
+        "witness": "SCENARIO WITNESS QA04 QA09: browser records concrete findings, blocks both premature and unconfirmed approval, preserves earlier exact artifact and reviews corrected version; Root-supervised exception remains labelled",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 271,
+        "witness": "SCENARIO WITNESS QA09: human-reviewed document_formatting finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 425,
+        "witness": "SCENARIO WITNESS QA04 QA09: browser records concrete findings, blocks both premature and unconfirmed approval, preserves earlier exact artifact and reviews corrected version; Root-supervised exception remains labelled",
+        "result": "success"
       }
     ],
     "D08": [
@@ -522,6 +946,22 @@
         "line": 273,
         "witness": "SCENARIO WITNESS D08: exhausted written revision allowance cannot open extra work",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 385,
+        "witness": "SCENARIO WITNESS D08: exhausted written revision allowance cannot open extra work",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 273,
+        "witness": "SCENARIO WITNESS D08: exhausted written revision allowance cannot open extra work",
+        "result": "success"
       }
     ],
     "W13": [
@@ -540,6 +980,22 @@
         "line": 277,
         "witness": "SCENARIO WITNESS W13: additional_scope independently reviewed and accepted; original contract and payment unchanged; distinct unpaid commission and idempotent billing",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 389,
+        "witness": "SCENARIO WITNESS W13: additional_scope independently reviewed and accepted; original contract and payment unchanged; distinct unpaid commission and idempotent billing",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 277,
+        "witness": "SCENARIO WITNESS W13: additional_scope independently reviewed and accepted; original contract and payment unchanged; distinct unpaid commission and idempotent billing",
+        "result": "success"
       }
     ],
     "D14": [
@@ -558,6 +1014,22 @@
         "line": 278,
         "witness": "SCENARIO WITNESS D14: returning_engagement independently reviewed and accepted; original contract and payment unchanged; distinct unpaid commission and idempotent billing",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 390,
+        "witness": "SCENARIO WITNESS D14: returning_engagement independently reviewed and accepted; original contract and payment unchanged; distinct unpaid commission and idempotent billing",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 278,
+        "witness": "SCENARIO WITNESS D14: returning_engagement independently reviewed and accepted; original contract and payment unchanged; distinct unpaid commission and idempotent billing",
+        "result": "success"
       }
     ],
     "U06": [
@@ -592,6 +1064,38 @@
         "line": 440,
         "witness": "SCENARIO WITNESS U06 U17: same confidential complaint, prior employee excluded, root allocated independent governance reviewer, written conclusion",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 393,
+        "witness": "SCENARIO WITNESS U06 U07 U08 U17: confidential complaint route, independent allocation, conflict exclusion, prior evidence and outcome preserved across escalation/reopen; separate Specialist and employee reports",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 572,
+        "witness": "SCENARIO WITNESS U06 U17: same confidential complaint, prior employee excluded, root allocated independent governance reviewer, written conclusion",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 281,
+        "witness": "SCENARIO WITNESS U06 U07 U08 U17: confidential complaint route, independent allocation, conflict exclusion, prior evidence and outcome preserved across escalation/reopen; separate Specialist and employee reports",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 440,
+        "witness": "SCENARIO WITNESS U06 U17: same confidential complaint, prior employee excluded, root allocated independent governance reviewer, written conclusion",
+        "result": "success"
       }
     ],
     "U07": [
@@ -610,6 +1114,22 @@
         "line": 281,
         "witness": "SCENARIO WITNESS U06 U07 U08 U17: confidential complaint route, independent allocation, conflict exclusion, prior evidence and outcome preserved across escalation/reopen; separate Specialist and employee reports",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 393,
+        "witness": "SCENARIO WITNESS U06 U07 U08 U17: confidential complaint route, independent allocation, conflict exclusion, prior evidence and outcome preserved across escalation/reopen; separate Specialist and employee reports",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 281,
+        "witness": "SCENARIO WITNESS U06 U07 U08 U17: confidential complaint route, independent allocation, conflict exclusion, prior evidence and outcome preserved across escalation/reopen; separate Specialist and employee reports",
+        "result": "success"
       }
     ],
     "U08": [
@@ -628,6 +1148,22 @@
         "line": 281,
         "witness": "SCENARIO WITNESS U06 U07 U08 U17: confidential complaint route, independent allocation, conflict exclusion, prior evidence and outcome preserved across escalation/reopen; separate Specialist and employee reports",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 393,
+        "witness": "SCENARIO WITNESS U06 U07 U08 U17: confidential complaint route, independent allocation, conflict exclusion, prior evidence and outcome preserved across escalation/reopen; separate Specialist and employee reports",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 281,
+        "witness": "SCENARIO WITNESS U06 U07 U08 U17: confidential complaint route, independent allocation, conflict exclusion, prior evidence and outcome preserved across escalation/reopen; separate Specialist and employee reports",
+        "result": "success"
       }
     ],
     "U17": [
@@ -662,6 +1198,38 @@
         "line": 440,
         "witness": "SCENARIO WITNESS U06 U17: same confidential complaint, prior employee excluded, root allocated independent governance reviewer, written conclusion",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 393,
+        "witness": "SCENARIO WITNESS U06 U07 U08 U17: confidential complaint route, independent allocation, conflict exclusion, prior evidence and outcome preserved across escalation/reopen; separate Specialist and employee reports",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 572,
+        "witness": "SCENARIO WITNESS U06 U17: same confidential complaint, prior employee excluded, root allocated independent governance reviewer, written conclusion",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 281,
+        "witness": "SCENARIO WITNESS U06 U07 U08 U17: confidential complaint route, independent allocation, conflict exclusion, prior evidence and outcome preserved across escalation/reopen; separate Specialist and employee reports",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 440,
+        "witness": "SCENARIO WITNESS U06 U17: same confidential complaint, prior employee excluded, root allocated independent governance reviewer, written conclusion",
+        "result": "success"
       }
     ],
     "U11": [
@@ -696,6 +1264,38 @@
         "line": 405,
         "witness": "SCENARIO WITNESS U11: browser links the exact released artifact to independent QA without opening a new commission",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 395,
+        "witness": "SCENARIO WITNESS U11: exact historical release routed to unimplicated QA, original reviewer and unrelated users denied, narrow document read, reasoned outcome, commission unchanged",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 537,
+        "witness": "SCENARIO WITNESS U11: browser links the exact released artifact to independent QA without opening a new commission",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 283,
+        "witness": "SCENARIO WITNESS U11: exact historical release routed to unimplicated QA, original reviewer and unrelated users denied, narrow document read, reasoned outcome, commission unchanged",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 405,
+        "witness": "SCENARIO WITNESS U11: browser links the exact released artifact to independent QA without opening a new commission",
+        "result": "success"
       }
     ],
     "U12": [
@@ -714,6 +1314,22 @@
         "line": 284,
         "witness": "SCENARIO WITNESS U12: original suspected-fraud report and captured transcript digest retained privately across later information; no allegation finding or unauthorized closure",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 396,
+        "witness": "SCENARIO WITNESS U12: original suspected-fraud report and captured transcript digest retained privately across later information; no allegation finding or unauthorized closure",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 284,
+        "witness": "SCENARIO WITNESS U12: original suspected-fraud report and captured transcript digest retained privately across later information; no allegation finding or unauthorized closure",
+        "result": "success"
       }
     ],
     "U02": [
@@ -748,6 +1364,38 @@
         "line": 410,
         "witness": "SCENARIO WITNESS U02: Specialist browser reports and checks actual current assignment, returning to the authorized workroom",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 398,
+        "witness": "SCENARIO WITNESS U02: accepted Specialist record and actual access verified; revoked assignment remains denied despite historical support; authorized restoration fixture readback",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 542,
+        "witness": "SCENARIO WITNESS U02: Specialist browser reports and checks actual current assignment, returning to the authorized workroom",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 286,
+        "witness": "SCENARIO WITNESS U02: accepted Specialist record and actual access verified; revoked assignment remains denied despite historical support; authorized restoration fixture readback",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 410,
+        "witness": "SCENARIO WITNESS U02: Specialist browser reports and checks actual current assignment, returning to the authorized workroom",
+        "result": "success"
       }
     ],
     "U05": [
@@ -766,6 +1414,22 @@
         "line": 287,
         "witness": "SCENARIO WITNESS U05 U10: slow quotation diagnosed against actual intake age; original disputed offer version retained through authorized revised quotation without unauthorized changes",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 399,
+        "witness": "SCENARIO WITNESS U05 U10: slow quotation diagnosed against actual intake age; original disputed offer version retained through authorized revised quotation without unauthorized changes",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 287,
+        "witness": "SCENARIO WITNESS U05 U10: slow quotation diagnosed against actual intake age; original disputed offer version retained through authorized revised quotation without unauthorized changes",
+        "result": "success"
       }
     ],
     "U10": [
@@ -784,6 +1448,22 @@
         "line": 287,
         "witness": "SCENARIO WITNESS U05 U10: slow quotation diagnosed against actual intake age; original disputed offer version retained through authorized revised quotation without unauthorized changes",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 399,
+        "witness": "SCENARIO WITNESS U05 U10: slow quotation diagnosed against actual intake age; original disputed offer version retained through authorized revised quotation without unauthorized changes",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 287,
+        "witness": "SCENARIO WITNESS U05 U10: slow quotation diagnosed against actual intake age; original disputed offer version retained through authorized revised quotation without unauthorized changes",
+        "result": "success"
       }
     ],
     "C20": [
@@ -818,6 +1498,38 @@
         "line": 324,
         "witness": "SCENARIO WITNESS C20 U03: exact persisted retained-format academic job and original delivered bytes remain accessible only to authorized account",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 400,
+        "witness": "SCENARIO WITNESS C20: retained year-old enquiry outside recent list read by exact owned reference; unrelated and malformed references denied",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 436,
+        "witness": "SCENARIO WITNESS C20 U03: exact persisted retained-format academic job and original delivered bytes remain accessible only to authorized account",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 288,
+        "witness": "SCENARIO WITNESS C20: retained year-old enquiry outside recent list read by exact owned reference; unrelated and malformed references denied",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 324,
+        "witness": "SCENARIO WITNESS C20 U03: exact persisted retained-format academic job and original delivered bytes remain accessible only to authorized account",
+        "result": "success"
       }
     ],
     "U15": [
@@ -836,6 +1548,22 @@
         "line": 290,
         "witness": "SCENARIO WITNESS U15: exactly one competing support closure and one audit event",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 402,
+        "witness": "SCENARIO WITNESS U15: exactly one competing support closure and one audit event",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 290,
+        "witness": "SCENARIO WITNESS U15: exactly one competing support closure and one audit event",
+        "result": "success"
       }
     ],
     "A02": [
@@ -854,6 +1582,22 @@
         "line": 292,
         "witness": "SCENARIO WITNESS A02: eligible candidate remains discoverable behind 105 occupied Specialists",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 404,
+        "witness": "SCENARIO WITNESS A02: eligible candidate remains discoverable behind 105 occupied Specialists",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 292,
+        "witness": "SCENARIO WITNESS A02: eligible candidate remains discoverable behind 105 occupied Specialists",
+        "result": "success"
       }
     ],
     "W08": [
@@ -872,6 +1616,22 @@
         "line": 305,
         "witness": "SCENARIO WITNESS W08 W09: invalid binary documents denied, no private metadata or GridFS blob created",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 417,
+        "witness": "SCENARIO WITNESS W08 W09: invalid binary documents denied, no private metadata or GridFS blob created",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 305,
+        "witness": "SCENARIO WITNESS W08 W09: invalid binary documents denied, no private metadata or GridFS blob created",
+        "result": "success"
       }
     ],
     "W09": [
@@ -906,6 +1666,38 @@
         "line": 323,
         "witness": "SCENARIO WITNESS A17 W09: all three document transports reject old assignment uploads after same Specialist voluntarily reaccepts",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 417,
+        "witness": "SCENARIO WITNESS W08 W09: invalid binary documents denied, no private metadata or GridFS blob created",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 435,
+        "witness": "SCENARIO WITNESS A17 W09: all three document transports reject old assignment uploads after same Specialist voluntarily reaccepts",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 305,
+        "witness": "SCENARIO WITNESS W08 W09: invalid binary documents denied, no private metadata or GridFS blob created",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 323,
+        "witness": "SCENARIO WITNESS A17 W09: all three document transports reject old assignment uploads after same Specialist voluntarily reaccepts",
+        "result": "success"
       }
     ],
     "QA11": [
@@ -924,6 +1716,22 @@
         "line": 309,
         "witness": "SCENARIO WITNESS QA11: actual pending artifact reassigned for reviewer absence; former reviewer loses file and decision authority, replacement reads exact bytes and authorizes release",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 421,
+        "witness": "SCENARIO WITNESS QA11: actual pending artifact reassigned for reviewer absence; former reviewer loses file and decision authority, replacement reads exact bytes and authorizes release",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 309,
+        "witness": "SCENARIO WITNESS QA11: actual pending artifact reassigned for reviewer absence; former reviewer loses file and decision authority, replacement reads exact bytes and authorizes release",
+        "result": "success"
       }
     ],
     "U03": [
@@ -974,6 +1782,54 @@
         "line": 403,
         "witness": "SCENARIO WITNESS U03: browser links actual file, verifies original storage integrity, and returns to authorized download",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 422,
+        "witness": "SCENARIO WITNESS U03: exact authorized GridFS download checked before and after QA, corruption and missing storage fail honestly, original bytes verified after restoration; unrelated account denied",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 436,
+        "witness": "SCENARIO WITNESS C20 U03: exact persisted retained-format academic job and original delivered bytes remain accessible only to authorized account",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 535,
+        "witness": "SCENARIO WITNESS U03: browser links actual file, verifies original storage integrity, and returns to authorized download",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 310,
+        "witness": "SCENARIO WITNESS U03: exact authorized GridFS download checked before and after QA, corruption and missing storage fail honestly, original bytes verified after restoration; unrelated account denied",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 324,
+        "witness": "SCENARIO WITNESS C20 U03: exact persisted retained-format academic job and original delivered bytes remain accessible only to authorized account",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 403,
+        "witness": "SCENARIO WITNESS U03: browser links actual file, verifies original storage integrity, and returns to authorized download",
+        "result": "success"
       }
     ],
     "A03": [
@@ -992,6 +1848,22 @@
         "line": 316,
         "witness": "SCENARIO WITNESS A03: no fully qualified capacity creates one durable Root exception and no assignment or payment",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 428,
+        "witness": "SCENARIO WITNESS A03: no fully qualified capacity creates one durable Root exception and no assignment or payment",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 316,
+        "witness": "SCENARIO WITNESS A03: no fully qualified capacity creates one durable Root exception and no assignment or payment",
+        "result": "success"
       }
     ],
     "A13": [
@@ -1010,6 +1882,22 @@
         "line": 317,
         "witness": "SCENARIO WITNESS A13: stale or unauthorized withdrawal cannot cancel a replacement offer",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 429,
+        "witness": "SCENARIO WITNESS A13: stale or unauthorized withdrawal cannot cancel a replacement offer",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 317,
+        "witness": "SCENARIO WITNESS A13: stale or unauthorized withdrawal cannot cancel a replacement offer",
+        "result": "success"
       }
     ],
     "A19": [
@@ -1028,6 +1916,22 @@
         "line": 318,
         "witness": "SCENARIO WITNESS A19: over-quotation Specialist fee denied before an offer or compensation record",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 430,
+        "witness": "SCENARIO WITNESS A19: over-quotation Specialist fee denied before an offer or compensation record",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 318,
+        "witness": "SCENARIO WITNESS A19: over-quotation Specialist fee denied before an offer or compensation record",
+        "result": "success"
       }
     ],
     "A11": [
@@ -1046,6 +1950,22 @@
         "line": 319,
         "witness": "SCENARIO WITNESS A11: two simultaneous allocation attempts create exactly one versioned offer",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 431,
+        "witness": "SCENARIO WITNESS A11: two simultaneous allocation attempts create exactly one versioned offer",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 319,
+        "witness": "SCENARIO WITNESS A11: two simultaneous allocation attempts create exactly one versioned offer",
+        "result": "success"
       }
     ],
     "S15": [
@@ -1064,6 +1984,22 @@
         "line": 320,
         "witness": "SCENARIO WITNESS S15: current Specialist reports deadline risk; one durable alert and explicit review preserve the accepted terms",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 432,
+        "witness": "SCENARIO WITNESS S15: current Specialist reports deadline risk; one durable alert and explicit review preserve the accepted terms",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 320,
+        "witness": "SCENARIO WITNESS S15: current Specialist reports deadline risk; one durable alert and explicit review preserve the accepted terms",
+        "result": "success"
       }
     ],
     "W15": [
@@ -1098,6 +2034,38 @@
         "line": 428,
         "witness": "SCENARIO WITNESS W15: browser records documented non-response concern on exact live accepted assignment before accountable replacement",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 433,
+        "witness": "SCENARIO WITNESS W15: documented IPS non-response escalation creates one durable review alert; stale and unauthorized attempts denied; accepted assignment and terms preserved",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 560,
+        "witness": "SCENARIO WITNESS W15: browser records documented non-response concern on exact live accepted assignment before accountable replacement",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 321,
+        "witness": "SCENARIO WITNESS W15: documented IPS non-response escalation creates one durable review alert; stale and unauthorized attempts denied; accepted assignment and terms preserved",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 428,
+        "witness": "SCENARIO WITNESS W15: browser records documented non-response concern on exact live accepted assignment before accountable replacement",
+        "result": "success"
       }
     ],
     "A17": [
@@ -1148,6 +2116,54 @@
         "line": 325,
         "witness": "SCENARIO WITNESS A14 A15 A17 R12: confirmed replacement, independent consent, separate preserved obligations, revoked previous access and accepted replacement delivery",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 434,
+        "witness": "SCENARIO WITNESS A17 R12: confirmed Root takeover of accepted assignment retains fee obligation and revokes case access",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 435,
+        "witness": "SCENARIO WITNESS A17 W09: all three document transports reject old assignment uploads after same Specialist voluntarily reaccepts",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 437,
+        "witness": "SCENARIO WITNESS A14 A15 A17 R12: confirmed replacement, independent consent, separate preserved obligations, revoked previous access and accepted replacement delivery",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 322,
+        "witness": "SCENARIO WITNESS A17 R12: confirmed Root takeover of accepted assignment retains fee obligation and revokes case access",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 323,
+        "witness": "SCENARIO WITNESS A17 W09: all three document transports reject old assignment uploads after same Specialist voluntarily reaccepts",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 325,
+        "witness": "SCENARIO WITNESS A14 A15 A17 R12: confirmed replacement, independent consent, separate preserved obligations, revoked previous access and accepted replacement delivery",
+        "result": "success"
       }
     ],
     "R12": [
@@ -1182,6 +2198,38 @@
         "line": 325,
         "witness": "SCENARIO WITNESS A14 A15 A17 R12: confirmed replacement, independent consent, separate preserved obligations, revoked previous access and accepted replacement delivery",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 434,
+        "witness": "SCENARIO WITNESS A17 R12: confirmed Root takeover of accepted assignment retains fee obligation and revokes case access",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 437,
+        "witness": "SCENARIO WITNESS A14 A15 A17 R12: confirmed replacement, independent consent, separate preserved obligations, revoked previous access and accepted replacement delivery",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 322,
+        "witness": "SCENARIO WITNESS A17 R12: confirmed Root takeover of accepted assignment retains fee obligation and revokes case access",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 325,
+        "witness": "SCENARIO WITNESS A14 A15 A17 R12: confirmed replacement, independent consent, separate preserved obligations, revoked previous access and accepted replacement delivery",
+        "result": "success"
       }
     ],
     "A14": [
@@ -1200,6 +2248,22 @@
         "line": 325,
         "witness": "SCENARIO WITNESS A14 A15 A17 R12: confirmed replacement, independent consent, separate preserved obligations, revoked previous access and accepted replacement delivery",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 437,
+        "witness": "SCENARIO WITNESS A14 A15 A17 R12: confirmed replacement, independent consent, separate preserved obligations, revoked previous access and accepted replacement delivery",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 325,
+        "witness": "SCENARIO WITNESS A14 A15 A17 R12: confirmed replacement, independent consent, separate preserved obligations, revoked previous access and accepted replacement delivery",
+        "result": "success"
       }
     ],
     "A15": [
@@ -1218,6 +2282,22 @@
         "line": 325,
         "witness": "SCENARIO WITNESS A14 A15 A17 R12: confirmed replacement, independent consent, separate preserved obligations, revoked previous access and accepted replacement delivery",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 437,
+        "witness": "SCENARIO WITNESS A14 A15 A17 R12: confirmed replacement, independent consent, separate preserved obligations, revoked previous access and accepted replacement delivery",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 325,
+        "witness": "SCENARIO WITNESS A14 A15 A17 R12: confirmed replacement, independent consent, separate preserved obligations, revoked previous access and accepted replacement delivery",
+        "result": "success"
       }
     ],
     "V06": [
@@ -1236,6 +2316,22 @@
         "line": 328,
         "witness": "SCENARIO WITNESS V06: malformed public reply email rejected without creating a case",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 440,
+        "witness": "SCENARIO WITNESS V06: malformed public reply email rejected without creating a case",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 328,
+        "witness": "SCENARIO WITNESS V06: malformed public reply email rejected without creating a case",
+        "result": "success"
       }
     ],
     "V03": [
@@ -1254,6 +2350,22 @@
         "line": 329,
         "witness": "SCENARIO WITNESS V03: verified general enquiry classified by assigned Client Relations with stale, invalid and unrelated actor rejection, no quote created",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 441,
+        "witness": "SCENARIO WITNESS V03: verified general enquiry classified by assigned Client Relations with stale, invalid and unrelated actor rejection, no quote created",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 329,
+        "witness": "SCENARIO WITNESS V03: verified general enquiry classified by assigned Client Relations with stale, invalid and unrelated actor rejection, no quote created",
+        "result": "success"
       }
     ],
     "V14": [
@@ -1272,6 +2384,22 @@
         "line": 330,
         "witness": "SCENARIO WITNESS V14 V12: verified general written enquiry claimed and answered without a call",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 442,
+        "witness": "SCENARIO WITNESS V14 V12: verified general written enquiry claimed and answered without a call",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 330,
+        "witness": "SCENARIO WITNESS V14 V12: verified general written enquiry claimed and answered without a call",
+        "result": "success"
       }
     ],
     "V12": [
@@ -1290,6 +2418,22 @@
         "line": 330,
         "witness": "SCENARIO WITNESS V14 V12: verified general written enquiry claimed and answered without a call",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 442,
+        "witness": "SCENARIO WITNESS V14 V12: verified general written enquiry claimed and answered without a call",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 330,
+        "witness": "SCENARIO WITNESS V14 V12: verified general written enquiry claimed and answered without a call",
+        "result": "success"
       }
     ],
     "L08": [
@@ -1308,6 +2452,22 @@
         "line": 333,
         "witness": "SCENARIO WITNESS L08: a new overdue ticket is escalated despite 105 older previously alerted cases",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 445,
+        "witness": "SCENARIO WITNESS L08: a new overdue ticket is escalated despite 105 older previously alerted cases",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 333,
+        "witness": "SCENARIO WITNESS L08: a new overdue ticket is escalated despite 105 older previously alerted cases",
+        "result": "success"
       }
     ],
     "Q15": [
@@ -1326,6 +2486,22 @@
         "line": 334,
         "witness": "SCENARIO WITNESS Q15 W16 QA12 D12 W14: overdue clarification, QA, client decision and missed agreed date escalate without automatic business transitions",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 446,
+        "witness": "SCENARIO WITNESS Q15 W16 QA12 D12 W14: overdue clarification, QA, client decision and missed agreed date escalate without automatic business transitions",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 334,
+        "witness": "SCENARIO WITNESS Q15 W16 QA12 D12 W14: overdue clarification, QA, client decision and missed agreed date escalate without automatic business transitions",
+        "result": "success"
       }
     ],
     "W16": [
@@ -1344,6 +2520,22 @@
         "line": 334,
         "witness": "SCENARIO WITNESS Q15 W16 QA12 D12 W14: overdue clarification, QA, client decision and missed agreed date escalate without automatic business transitions",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 446,
+        "witness": "SCENARIO WITNESS Q15 W16 QA12 D12 W14: overdue clarification, QA, client decision and missed agreed date escalate without automatic business transitions",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 334,
+        "witness": "SCENARIO WITNESS Q15 W16 QA12 D12 W14: overdue clarification, QA, client decision and missed agreed date escalate without automatic business transitions",
+        "result": "success"
       }
     ],
     "QA12": [
@@ -1362,6 +2554,22 @@
         "line": 334,
         "witness": "SCENARIO WITNESS Q15 W16 QA12 D12 W14: overdue clarification, QA, client decision and missed agreed date escalate without automatic business transitions",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 446,
+        "witness": "SCENARIO WITNESS Q15 W16 QA12 D12 W14: overdue clarification, QA, client decision and missed agreed date escalate without automatic business transitions",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 334,
+        "witness": "SCENARIO WITNESS Q15 W16 QA12 D12 W14: overdue clarification, QA, client decision and missed agreed date escalate without automatic business transitions",
+        "result": "success"
       }
     ],
     "D12": [
@@ -1380,6 +2588,22 @@
         "line": 334,
         "witness": "SCENARIO WITNESS Q15 W16 QA12 D12 W14: overdue clarification, QA, client decision and missed agreed date escalate without automatic business transitions",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 446,
+        "witness": "SCENARIO WITNESS Q15 W16 QA12 D12 W14: overdue clarification, QA, client decision and missed agreed date escalate without automatic business transitions",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 334,
+        "witness": "SCENARIO WITNESS Q15 W16 QA12 D12 W14: overdue clarification, QA, client decision and missed agreed date escalate without automatic business transitions",
+        "result": "success"
       }
     ],
     "W14": [
@@ -1398,6 +2622,22 @@
         "line": 334,
         "witness": "SCENARIO WITNESS Q15 W16 QA12 D12 W14: overdue clarification, QA, client decision and missed agreed date escalate without automatic business transitions",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 446,
+        "witness": "SCENARIO WITNESS Q15 W16 QA12 D12 W14: overdue clarification, QA, client decision and missed agreed date escalate without automatic business transitions",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 334,
+        "witness": "SCENARIO WITNESS Q15 W16 QA12 D12 W14: overdue clarification, QA, client decision and missed agreed date escalate without automatic business transitions",
+        "result": "success"
       }
     ],
     "SV01": [
@@ -1432,6 +2672,38 @@
         "line": 366,
         "witness": "SCENARIO WITNESS SV01 full fictional service journey: coursework-guidance, scoped Specialist consent, QA release, exact client bytes SHA256 204a0246c3d58427b3c85d073ee7dcad94aa20acc271540fd9a4421b0dcb2d35, client acceptance; synthetic payment only",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 451,
+        "witness": "PASS ACADEMIC SV01 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 478,
+        "witness": "SCENARIO WITNESS SV01 full fictional service journey: coursework-guidance, scoped Specialist consent, QA release, exact client bytes SHA256 204a0246c3d58427b3c85d073ee7dcad94aa20acc271540fd9a4421b0dcb2d35, client acceptance; synthetic payment only",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 339,
+        "witness": "PASS ACADEMIC SV01 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 366,
+        "witness": "SCENARIO WITNESS SV01 full fictional service journey: coursework-guidance, scoped Specialist consent, QA release, exact client bytes SHA256 204a0246c3d58427b3c85d073ee7dcad94aa20acc271540fd9a4421b0dcb2d35, client acceptance; synthetic payment only",
+        "result": "success"
       }
     ],
     "SV02": [
@@ -1466,6 +2738,38 @@
         "line": 367,
         "witness": "SCENARIO WITNESS SV02 full fictional service journey: thesis-dissertation, scoped Specialist consent, QA release, exact client bytes SHA256 55386a3e323febc05aba52791fad032a79f4ce1eecec31511e6b625f5486461f, client acceptance; synthetic payment only",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 452,
+        "witness": "PASS ACADEMIC SV02 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 479,
+        "witness": "SCENARIO WITNESS SV02 full fictional service journey: thesis-dissertation, scoped Specialist consent, QA release, exact client bytes SHA256 55386a3e323febc05aba52791fad032a79f4ce1eecec31511e6b625f5486461f, client acceptance; synthetic payment only",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 340,
+        "witness": "PASS ACADEMIC SV02 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 367,
+        "witness": "SCENARIO WITNESS SV02 full fictional service journey: thesis-dissertation, scoped Specialist consent, QA release, exact client bytes SHA256 55386a3e323febc05aba52791fad032a79f4ce1eecec31511e6b625f5486461f, client acceptance; synthetic payment only",
+        "result": "success"
       }
     ],
     "SV03": [
@@ -1500,6 +2804,38 @@
         "line": 368,
         "witness": "SCENARIO WITNESS SV03 full fictional service journey: research-capstone, scoped Specialist consent, QA release, exact client bytes SHA256 84b77fba1eafb2114d1d460fef0dd0f256cd69cbf14ca213b5f35d7c76e9f812, client acceptance; synthetic payment only",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 453,
+        "witness": "PASS ACADEMIC SV03 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 480,
+        "witness": "SCENARIO WITNESS SV03 full fictional service journey: research-capstone, scoped Specialist consent, QA release, exact client bytes SHA256 84b77fba1eafb2114d1d460fef0dd0f256cd69cbf14ca213b5f35d7c76e9f812, client acceptance; synthetic payment only",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 341,
+        "witness": "PASS ACADEMIC SV03 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 368,
+        "witness": "SCENARIO WITNESS SV03 full fictional service journey: research-capstone, scoped Specialist consent, QA release, exact client bytes SHA256 84b77fba1eafb2114d1d460fef0dd0f256cd69cbf14ca213b5f35d7c76e9f812, client acceptance; synthetic payment only",
+        "result": "success"
       }
     ],
     "SV04": [
@@ -1534,6 +2870,38 @@
         "line": 369,
         "witness": "SCENARIO WITNESS SV04 full fictional service journey: research-proposals, scoped Specialist consent, QA release, exact client bytes SHA256 d4d61c8e28ffb5cdd961efa970ffd75195fc91bd9868d7f7211da8680760fa76, client acceptance; synthetic payment only",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 454,
+        "witness": "PASS ACADEMIC SV04 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 481,
+        "witness": "SCENARIO WITNESS SV04 full fictional service journey: research-proposals, scoped Specialist consent, QA release, exact client bytes SHA256 d4d61c8e28ffb5cdd961efa970ffd75195fc91bd9868d7f7211da8680760fa76, client acceptance; synthetic payment only",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 342,
+        "witness": "PASS ACADEMIC SV04 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 369,
+        "witness": "SCENARIO WITNESS SV04 full fictional service journey: research-proposals, scoped Specialist consent, QA release, exact client bytes SHA256 d4d61c8e28ffb5cdd961efa970ffd75195fc91bd9868d7f7211da8680760fa76, client acceptance; synthetic payment only",
+        "result": "success"
       }
     ],
     "SV05": [
@@ -1568,6 +2936,38 @@
         "line": 370,
         "witness": "SCENARIO WITNESS SV05 full fictional service journey: literature-reviews, scoped Specialist consent, QA release, exact client bytes SHA256 18a12cf419a8431da7f302e0db33c1d709c1fcb80772b207fc5f8fb127124bbf, client acceptance; synthetic payment only",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 455,
+        "witness": "PASS ACADEMIC SV05 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 482,
+        "witness": "SCENARIO WITNESS SV05 full fictional service journey: literature-reviews, scoped Specialist consent, QA release, exact client bytes SHA256 18a12cf419a8431da7f302e0db33c1d709c1fcb80772b207fc5f8fb127124bbf, client acceptance; synthetic payment only",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 343,
+        "witness": "PASS ACADEMIC SV05 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 370,
+        "witness": "SCENARIO WITNESS SV05 full fictional service journey: literature-reviews, scoped Specialist consent, QA release, exact client bytes SHA256 18a12cf419a8431da7f302e0db33c1d709c1fcb80772b207fc5f8fb127124bbf, client acceptance; synthetic payment only",
+        "result": "success"
       }
     ],
     "SV06": [
@@ -1602,6 +3002,38 @@
         "line": 371,
         "witness": "SCENARIO WITNESS SV06 full fictional service journey: research-methods, scoped Specialist consent, QA release, exact client bytes SHA256 89225a068b5da996695187017e9a160b49a56b442a20a17bfdc56ab8c2d13e80, client acceptance; synthetic payment only",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 456,
+        "witness": "PASS ACADEMIC SV06 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 483,
+        "witness": "SCENARIO WITNESS SV06 full fictional service journey: research-methods, scoped Specialist consent, QA release, exact client bytes SHA256 89225a068b5da996695187017e9a160b49a56b442a20a17bfdc56ab8c2d13e80, client acceptance; synthetic payment only",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 344,
+        "witness": "PASS ACADEMIC SV06 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 371,
+        "witness": "SCENARIO WITNESS SV06 full fictional service journey: research-methods, scoped Specialist consent, QA release, exact client bytes SHA256 89225a068b5da996695187017e9a160b49a56b442a20a17bfdc56ab8c2d13e80, client acceptance; synthetic payment only",
+        "result": "success"
       }
     ],
     "SV07": [
@@ -1636,6 +3068,38 @@
         "line": 372,
         "witness": "SCENARIO WITNESS SV07 full fictional service journey: statistics, scoped Specialist consent, QA release, exact client bytes SHA256 06000367f4e42565e43eab52e5e978d186be9a21a81ae909827d5e4ae348430e, client acceptance; synthetic payment only",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 457,
+        "witness": "PASS ACADEMIC SV07 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 484,
+        "witness": "SCENARIO WITNESS SV07 full fictional service journey: statistics, scoped Specialist consent, QA release, exact client bytes SHA256 06000367f4e42565e43eab52e5e978d186be9a21a81ae909827d5e4ae348430e, client acceptance; synthetic payment only",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 345,
+        "witness": "PASS ACADEMIC SV07 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 372,
+        "witness": "SCENARIO WITNESS SV07 full fictional service journey: statistics, scoped Specialist consent, QA release, exact client bytes SHA256 06000367f4e42565e43eab52e5e978d186be9a21a81ae909827d5e4ae348430e, client acceptance; synthetic payment only",
+        "result": "success"
       }
     ],
     "SV08": [
@@ -1670,6 +3134,38 @@
         "line": 373,
         "witness": "SCENARIO WITNESS SV08 full fictional service journey: data-cleaning, scoped Specialist consent, QA release, exact client bytes SHA256 e2faa836287487c3243c5853465b1a061b841208ea7840b91b5e873240fdf2da, client acceptance; synthetic payment only",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 458,
+        "witness": "PASS ACADEMIC SV08 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 485,
+        "witness": "SCENARIO WITNESS SV08 full fictional service journey: data-cleaning, scoped Specialist consent, QA release, exact client bytes SHA256 e2faa836287487c3243c5853465b1a061b841208ea7840b91b5e873240fdf2da, client acceptance; synthetic payment only",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 346,
+        "witness": "PASS ACADEMIC SV08 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 373,
+        "witness": "SCENARIO WITNESS SV08 full fictional service journey: data-cleaning, scoped Specialist consent, QA release, exact client bytes SHA256 e2faa836287487c3243c5853465b1a061b841208ea7840b91b5e873240fdf2da, client acceptance; synthetic payment only",
+        "result": "success"
       }
     ],
     "SV09": [
@@ -1704,6 +3200,38 @@
         "line": 374,
         "witness": "SCENARIO WITNESS SV09 full fictional service journey: qualitative, scoped Specialist consent, QA release, exact client bytes SHA256 998e8faeae63739a383e0f0ede0ec977daf947fa2a012ab4bafa15b12b825eb7, client acceptance; synthetic payment only",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 459,
+        "witness": "PASS ACADEMIC SV09 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 486,
+        "witness": "SCENARIO WITNESS SV09 full fictional service journey: qualitative, scoped Specialist consent, QA release, exact client bytes SHA256 998e8faeae63739a383e0f0ede0ec977daf947fa2a012ab4bafa15b12b825eb7, client acceptance; synthetic payment only",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 347,
+        "witness": "PASS ACADEMIC SV09 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 374,
+        "witness": "SCENARIO WITNESS SV09 full fictional service journey: qualitative, scoped Specialist consent, QA release, exact client bytes SHA256 998e8faeae63739a383e0f0ede0ec977daf947fa2a012ab4bafa15b12b825eb7, client acceptance; synthetic payment only",
+        "result": "success"
       }
     ],
     "SV10": [
@@ -1738,6 +3266,38 @@
         "line": 375,
         "witness": "SCENARIO WITNESS SV10 full fictional service journey: academic-editing, scoped Specialist consent, QA release, exact client bytes SHA256 67d9dfa2a1a9a6cd941d6f20619867d492e0a75eb3fe0cb8921d7ce73dd8facf, client acceptance; synthetic payment only",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 460,
+        "witness": "PASS ACADEMIC SV10 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 487,
+        "witness": "SCENARIO WITNESS SV10 full fictional service journey: academic-editing, scoped Specialist consent, QA release, exact client bytes SHA256 67d9dfa2a1a9a6cd941d6f20619867d492e0a75eb3fe0cb8921d7ce73dd8facf, client acceptance; synthetic payment only",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 348,
+        "witness": "PASS ACADEMIC SV10 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 375,
+        "witness": "SCENARIO WITNESS SV10 full fictional service journey: academic-editing, scoped Specialist consent, QA release, exact client bytes SHA256 67d9dfa2a1a9a6cd941d6f20619867d492e0a75eb3fe0cb8921d7ce73dd8facf, client acceptance; synthetic payment only",
+        "result": "success"
       }
     ],
     "SV11": [
@@ -1772,6 +3332,38 @@
         "line": 376,
         "witness": "SCENARIO WITNESS SV11 full fictional service journey: references-formatting, scoped Specialist consent, QA release, exact client bytes SHA256 137df8b4fb81153c5ca17edcae2dcda0d57ec59bc6d5a5ae8251e6ace3416753, client acceptance; synthetic payment only",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 461,
+        "witness": "PASS ACADEMIC SV11 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 488,
+        "witness": "SCENARIO WITNESS SV11 full fictional service journey: references-formatting, scoped Specialist consent, QA release, exact client bytes SHA256 137df8b4fb81153c5ca17edcae2dcda0d57ec59bc6d5a5ae8251e6ace3416753, client acceptance; synthetic payment only",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 349,
+        "witness": "PASS ACADEMIC SV11 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 376,
+        "witness": "SCENARIO WITNESS SV11 full fictional service journey: references-formatting, scoped Specialist consent, QA release, exact client bytes SHA256 137df8b4fb81153c5ca17edcae2dcda0d57ec59bc6d5a5ae8251e6ace3416753, client acceptance; synthetic payment only",
+        "result": "success"
       }
     ],
     "SV12": [
@@ -1806,6 +3398,38 @@
         "line": 377,
         "witness": "SCENARIO WITNESS SV12 full fictional service journey: presentations, scoped Specialist consent, QA release, exact client bytes SHA256 cb2bd2b1fbf38608fb3b734f7d511354434e331fc1413ef28581dbde60e7fb19, client acceptance; synthetic payment only",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 462,
+        "witness": "PASS ACADEMIC SV12 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 489,
+        "witness": "SCENARIO WITNESS SV12 full fictional service journey: presentations, scoped Specialist consent, QA release, exact client bytes SHA256 cb2bd2b1fbf38608fb3b734f7d511354434e331fc1413ef28581dbde60e7fb19, client acceptance; synthetic payment only",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 350,
+        "witness": "PASS ACADEMIC SV12 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 377,
+        "witness": "SCENARIO WITNESS SV12 full fictional service journey: presentations, scoped Specialist consent, QA release, exact client bytes SHA256 cb2bd2b1fbf38608fb3b734f7d511354434e331fc1413ef28581dbde60e7fb19, client acceptance; synthetic payment only",
+        "result": "success"
       }
     ],
     "SV13": [
@@ -1840,6 +3464,38 @@
         "line": 378,
         "witness": "SCENARIO WITNESS SV13 full fictional service journey: defence, scoped Specialist consent, QA release, exact client bytes SHA256 c4ec8fa95653493971b47a3b505217be463d1778620b7e4934e921180205f611, client acceptance; synthetic payment only",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 463,
+        "witness": "PASS ACADEMIC SV13 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 490,
+        "witness": "SCENARIO WITNESS SV13 full fictional service journey: defence, scoped Specialist consent, QA release, exact client bytes SHA256 c4ec8fa95653493971b47a3b505217be463d1778620b7e4934e921180205f611, client acceptance; synthetic payment only",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 351,
+        "witness": "PASS ACADEMIC SV13 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 378,
+        "witness": "SCENARIO WITNESS SV13 full fictional service journey: defence, scoped Specialist consent, QA release, exact client bytes SHA256 c4ec8fa95653493971b47a3b505217be463d1778620b7e4934e921180205f611, client acceptance; synthetic payment only",
+        "result": "success"
       }
     ],
     "SV14": [
@@ -1874,6 +3530,38 @@
         "line": 379,
         "witness": "SCENARIO WITNESS SV14 full fictional service journey: study-mentoring, scoped Specialist consent, QA release, exact client bytes SHA256 b416ecbd801e66c746fd91431fd94c57b635190604f3b9e17f7a464f862d63ed, client acceptance; synthetic payment only",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 464,
+        "witness": "PASS ACADEMIC SV14 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 491,
+        "witness": "SCENARIO WITNESS SV14 full fictional service journey: study-mentoring, scoped Specialist consent, QA release, exact client bytes SHA256 b416ecbd801e66c746fd91431fd94c57b635190604f3b9e17f7a464f862d63ed, client acceptance; synthetic payment only",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 352,
+        "witness": "PASS ACADEMIC SV14 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 379,
+        "witness": "SCENARIO WITNESS SV14 full fictional service journey: study-mentoring, scoped Specialist consent, QA release, exact client bytes SHA256 b416ecbd801e66c746fd91431fd94c57b635190604f3b9e17f7a464f862d63ed, client acceptance; synthetic payment only",
+        "result": "success"
       }
     ],
     "SV15": [
@@ -1908,6 +3596,38 @@
         "line": 380,
         "witness": "SCENARIO WITNESS SV15 full fictional service journey: technical-academic, scoped Specialist consent, QA release, exact client bytes SHA256 bbe14eee8369931aff57d0eeb11806d6475b01a0c30bd36638e51c6c4983f7b3, client acceptance; synthetic payment only",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 465,
+        "witness": "PASS ACADEMIC SV15 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 492,
+        "witness": "SCENARIO WITNESS SV15 full fictional service journey: technical-academic, scoped Specialist consent, QA release, exact client bytes SHA256 bbe14eee8369931aff57d0eeb11806d6475b01a0c30bd36638e51c6c4983f7b3, client acceptance; synthetic payment only",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 353,
+        "witness": "PASS ACADEMIC SV15 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 380,
+        "witness": "SCENARIO WITNESS SV15 full fictional service journey: technical-academic, scoped Specialist consent, QA release, exact client bytes SHA256 bbe14eee8369931aff57d0eeb11806d6475b01a0c30bd36638e51c6c4983f7b3, client acceptance; synthetic payment only",
+        "result": "success"
       }
     ],
     "SV16": [
@@ -1942,6 +3662,38 @@
         "line": 381,
         "witness": "SCENARIO WITNESS SV16 full fictional service journey: translation, scoped Specialist consent, QA release, exact client bytes SHA256 4abeab5c00caafe33f281958146fce0648ae5f95125473c142db2bec126f71f0, client acceptance; synthetic payment only",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 466,
+        "witness": "PASS ACADEMIC SV16 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 493,
+        "witness": "SCENARIO WITNESS SV16 full fictional service journey: translation, scoped Specialist consent, QA release, exact client bytes SHA256 4abeab5c00caafe33f281958146fce0648ae5f95125473c142db2bec126f71f0, client acceptance; synthetic payment only",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 354,
+        "witness": "PASS ACADEMIC SV16 genuine service intake, accountable scope and negative authority witness",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 381,
+        "witness": "SCENARIO WITNESS SV16 full fictional service journey: translation, scoped Specialist consent, QA release, exact client bytes SHA256 4abeab5c00caafe33f281958146fce0648ae5f95125473c142db2bec126f71f0, client acceptance; synthetic payment only",
+        "result": "success"
       }
     ],
     "Q09": [
@@ -1960,6 +3712,22 @@
         "line": 355,
         "witness": "PASS ACADEMIC Q09 unsupported catalogue ID and missing integrity acknowledgement never create enquiries",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 467,
+        "witness": "PASS ACADEMIC Q09 unsupported catalogue ID and missing integrity acknowledgement never create enquiries",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 355,
+        "witness": "PASS ACADEMIC Q09 unsupported catalogue ID and missing integrity acknowledgement never create enquiries",
+        "result": "success"
       }
     ],
     "Q11": [
@@ -1994,6 +3762,38 @@
         "line": 357,
         "witness": "PASS ACADEMIC Q11 accountable prohibited-scope rejection: Fictional prohibited reference request",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 468,
+        "witness": "PASS ACADEMIC Q11 accountable prohibited-scope rejection: Fictional prohibited fabrication request",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 469,
+        "witness": "PASS ACADEMIC Q11 accountable prohibited-scope rejection: Fictional prohibited reference request",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 356,
+        "witness": "PASS ACADEMIC Q11 accountable prohibited-scope rejection: Fictional prohibited fabrication request",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 357,
+        "witness": "PASS ACADEMIC Q11 accountable prohibited-scope rejection: Fictional prohibited reference request",
+        "result": "success"
       }
     ],
     "Q12": [
@@ -2012,6 +3812,22 @@
         "line": 358,
         "witness": "PASS ACADEMIC Q12 Q20 accountable prohibited-scope rejection: Fictional prohibited authorship request",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 470,
+        "witness": "PASS ACADEMIC Q12 Q20 accountable prohibited-scope rejection: Fictional prohibited authorship request",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 358,
+        "witness": "PASS ACADEMIC Q12 Q20 accountable prohibited-scope rejection: Fictional prohibited authorship request",
+        "result": "success"
       }
     ],
     "Q20": [
@@ -2030,6 +3846,22 @@
         "line": 358,
         "witness": "PASS ACADEMIC Q12 Q20 accountable prohibited-scope rejection: Fictional prohibited authorship request",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 470,
+        "witness": "PASS ACADEMIC Q12 Q20 accountable prohibited-scope rejection: Fictional prohibited authorship request",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 358,
+        "witness": "PASS ACADEMIC Q12 Q20 accountable prohibited-scope rejection: Fictional prohibited authorship request",
+        "result": "success"
       }
     ],
     "Q07": [
@@ -2048,6 +3880,22 @@
         "line": 359,
         "witness": "SCENARIO WITNESS Q07: urgent same-day request checked against actual declared capacity; no automatic deadline promise",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 471,
+        "witness": "SCENARIO WITNESS Q07: urgent same-day request checked against actual declared capacity; no automatic deadline promise",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 359,
+        "witness": "SCENARIO WITNESS Q07: urgent same-day request checked against actual declared capacity; no automatic deadline promise",
+        "result": "success"
       }
     ],
     "Q06": [
@@ -2098,6 +3946,54 @@
         "line": 395,
         "witness": "SCENARIO WITNESS Q06 Q10: browser selected combined scope and named software survive guest verification, retry and written quotation",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 472,
+        "witness": "SCENARIO WITNESS Q06: combined catalogue scope is durable, retry-bound, accepted explicitly, and carried into the unpaid commission",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 473,
+        "witness": "PASS ACADEMIC Q06 combined academic service scope, consent and commission projection",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 527,
+        "witness": "SCENARIO WITNESS Q06 Q10: browser selected combined scope and named software survive guest verification, retry and written quotation",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 360,
+        "witness": "SCENARIO WITNESS Q06: combined catalogue scope is durable, retry-bound, accepted explicitly, and carried into the unpaid commission",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 361,
+        "witness": "PASS ACADEMIC Q06 combined academic service scope, consent and commission projection",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 395,
+        "witness": "SCENARIO WITNESS Q06 Q10: browser selected combined scope and named software survive guest verification, retry and written quotation",
+        "result": "success"
       }
     ],
     "Q10": [
@@ -2148,6 +4044,54 @@
         "line": 395,
         "witness": "SCENARIO WITNESS Q06 Q10: browser selected combined scope and named software survive guest verification, retry and written quotation",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 474,
+        "witness": "SCENARIO WITNESS Q10 W18 O04: exact approved software capacity, no identities in feasibility, pending offer withdrawal and preserved accepted obligation",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 475,
+        "witness": "PASS ACADEMIC Q10 W18 named software qualification and accepted obligation",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 527,
+        "witness": "SCENARIO WITNESS Q06 Q10: browser selected combined scope and named software survive guest verification, retry and written quotation",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 362,
+        "witness": "SCENARIO WITNESS Q10 W18 O04: exact approved software capacity, no identities in feasibility, pending offer withdrawal and preserved accepted obligation",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 363,
+        "witness": "PASS ACADEMIC Q10 W18 named software qualification and accepted obligation",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 395,
+        "witness": "SCENARIO WITNESS Q06 Q10: browser selected combined scope and named software survive guest verification, retry and written quotation",
+        "result": "success"
       }
     ],
     "W18": [
@@ -2182,6 +4126,38 @@
         "line": 363,
         "witness": "PASS ACADEMIC Q10 W18 named software qualification and accepted obligation",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 474,
+        "witness": "SCENARIO WITNESS Q10 W18 O04: exact approved software capacity, no identities in feasibility, pending offer withdrawal and preserved accepted obligation",
+        "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 475,
+        "witness": "PASS ACADEMIC Q10 W18 named software qualification and accepted obligation",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 362,
+        "witness": "SCENARIO WITNESS Q10 W18 O04: exact approved software capacity, no identities in feasibility, pending offer withdrawal and preserved accepted obligation",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 363,
+        "witness": "PASS ACADEMIC Q10 W18 named software qualification and accepted obligation",
+        "result": "success"
       }
     ],
     "O04": [
@@ -2200,6 +4176,22 @@
         "line": 362,
         "witness": "SCENARIO WITNESS Q10 W18 O04: exact approved software capacity, no identities in feasibility, pending offer withdrawal and preserved accepted obligation",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 474,
+        "witness": "SCENARIO WITNESS Q10 W18 O04: exact approved software capacity, no identities in feasibility, pending offer withdrawal and preserved accepted obligation",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 362,
+        "witness": "SCENARIO WITNESS Q10 W18 O04: exact approved software capacity, no identities in feasibility, pending offer withdrawal and preserved accepted obligation",
+        "result": "success"
       }
     ],
     "C03": [
@@ -2218,6 +4210,22 @@
         "line": 388,
         "witness": "SCENARIO WITNESS C03 C04: case-insensitive duplicate username and all four weak password conditions denied with no account or verification email",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 520,
+        "witness": "SCENARIO WITNESS C03 C04: case-insensitive duplicate username and all four weak password conditions denied with no account or verification email",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 388,
+        "witness": "SCENARIO WITNESS C03 C04: case-insensitive duplicate username and all four weak password conditions denied with no account or verification email",
+        "result": "success"
       }
     ],
     "C04": [
@@ -2236,6 +4244,22 @@
         "line": 388,
         "witness": "SCENARIO WITNESS C03 C04: case-insensitive duplicate username and all four weak password conditions denied with no account or verification email",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 520,
+        "witness": "SCENARIO WITNESS C03 C04: case-insensitive duplicate username and all four weak password conditions denied with no account or verification email",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 388,
+        "witness": "SCENARIO WITNESS C03 C04: case-insensitive duplicate username and all four weak password conditions denied with no account or verification email",
+        "result": "success"
       }
     ],
     "V10": [
@@ -2254,6 +4278,22 @@
         "line": 392,
         "witness": "SCENARIO WITNESS V10: abandoning a filled but unsubmitted guest enquiry creates no case or email",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 524,
+        "witness": "SCENARIO WITNESS V10: abandoning a filled but unsubmitted guest enquiry creates no case or email",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 392,
+        "witness": "SCENARIO WITNESS V10: abandoning a filled but unsubmitted guest enquiry creates no case or email",
+        "result": "success"
       }
     ],
     "U18": [
@@ -2272,6 +4312,22 @@
         "line": 442,
         "witness": "SCENARIO WITNESS U18: actual verified guest complaint, confidential allocation, original report and versioned independent outcome, one real isolated email; unauthorized and stale operations denied",
         "result": "failure"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 574,
+        "witness": "SCENARIO WITNESS U18: actual verified guest complaint, confidential allocation, original report and versioned independent outcome, one real isolated email; unauthorized and stale operations denied",
+        "result": "success"
+      },
+      {
+        "run": 47001569992,
+        "job": 143895347868,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 442,
+        "witness": "SCENARIO WITNESS U18: actual verified guest complaint, confidential allocation, original report and versioned independent outcome, one real isolated email; unauthorized and stale operations denied",
+        "result": "success"
       }
     ],
     "X01": [
@@ -2282,6 +4338,14 @@
         "line": 335,
         "witness": "PASS ACADEMIC Distributed production abuse limits are atomic, shared, private and fail closed",
         "result": "failure"
+      },
+      {
+        "run": 47001562133,
+        "job": 143895322808,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 218,
+        "witness": "IPS_TARGETED_AUTH_PASS: actual isolated company, five roles, incorrect password rejected, 13th genuine login passed, 3 responsive Root views without additional login, 14th denied, revoked session denied, shared Mongo-backed production limiter unchanged",
+        "result": "success"
       }
     ],
     "X10": [
@@ -2289,6 +4353,14 @@
         "run": 46961007744,
         "job": 143748697240,
         "source": "c5c25359d78d0ce58f80b1cf0cbcd8b01d0ecd5e",
+        "line": 235,
+        "witness": "PASS IPS_GENUINE_AV_CLEAN_AND_EICAR: actual authenticated academic upload, private GridFS readback and blocked signature",
+        "result": "success"
+      },
+      {
+        "run": 47001570012,
+        "job": 143895348066,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
         "line": 235,
         "witness": "PASS IPS_GENUINE_AV_CLEAN_AND_EICAR: actual authenticated academic upload, private GridFS readback and blocked signature",
         "result": "success"
@@ -2310,6 +4382,14 @@
         "line": 858,
         "witness": "IPS_ACADEMIC_INDEPENDENT_RESTORE_GREEN restored roles, academic deliverable and Root-only supplier file SHA-256, indices, audit and privacy boundaries",
         "result": "success"
+      },
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 1040,
+        "witness": "IPS_ACADEMIC_INDEPENDENT_RESTORE_GREEN restored roles, academic deliverable and Root-only supplier file SHA-256, indices, audit and privacy boundaries",
+        "result": "success"
       }
     ],
     "R01": [
@@ -2320,6 +4400,14 @@
         "line": 548,
         "witness": "PASS ACADEMIC CHROME Nyoro Root Administration governs students, specialists, academic queues, quality and finance",
         "result": "failure"
+      },
+      {
+        "run": 47001562133,
+        "job": 143895322808,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 215,
+        "witness": "PASS actual authenticated Root viewport 768",
+        "result": "success"
       }
     ],
     "R05": [
@@ -2510,6 +4598,106 @@
         "line": 356,
         "witness": "PASS ACADEMIC One-use Telegram bot linking verifies private chat ownership and safely queues private updates",
         "result": "failure"
+      }
+    ],
+    "T08": [
+      {
+        "run": 47001570012,
+        "job": 143895348066,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 237,
+        "witness": "IPS_GENUINE_CLAMAV_CI_GREEN: real engine, clean readback, EICAR rejection, scanner outage; fictional database only, not production scanner admission",
+        "result": "success"
+      }
+    ],
+    "T15": [
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 309,
+        "witness": "IPS_ENCRYPTED_MONGO_BACKUP_GREEN 9 checks; 2 MiB binary, authenticate-before-release, wrong-key and tamper emit zero plaintext, no overwrite or plaintext file",
+        "result": "success"
+      }
+    ],
+    "T16": [
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 309,
+        "witness": "IPS_ENCRYPTED_MONGO_BACKUP_GREEN 9 checks; 2 MiB binary, authenticate-before-release, wrong-key and tamper emit zero plaintext, no overwrite or plaintext file",
+        "result": "success"
+      }
+    ],
+    "T24": [
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 314,
+        "witness": "IPS_OFFSITE_BACKUP_RUNNER_GREEN 11 synthetic provider checks",
+        "result": "success"
+      }
+    ],
+    "T01": [
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 762,
+        "witness": "IPS_ACADEMIC_IMAGE_REVIEW_GREEN five signed academic roles, private thesis deliverable, scoped personnel and disabled payments.",
+        "result": "success"
+      }
+    ],
+    "T10": [
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 499,
+        "witness": "IPS_ACADEMIC_MONGO_DELIVERY_LEASE_GREEN 9 stale-success, stale-failure, atomic parallel claims and owner-only settlements",
+        "result": "success"
+      }
+    ],
+    "T11": [
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 499,
+        "witness": "IPS_ACADEMIC_MONGO_DELIVERY_LEASE_GREEN 9 stale-success, stale-failure, atomic parallel claims and owner-only settlements",
+        "result": "success"
+      }
+    ],
+    "T21": [
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 277,
+        "witness": "IPS_SYNTHETIC_REVIEW_ATLAS_BOUNDARY_PASS 13 real guard checks",
+        "result": "success"
+      }
+    ],
+    "T22": [
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 287,
+        "witness": "IPS_ACADEMIC_ISOLATED_REAL_PROVIDER_STAGING_GREEN 11 positive and negative runtime assertions",
+        "result": "success"
+      }
+    ],
+    "T23": [
+      {
+        "run": 47001569974,
+        "job": 143895347529,
+        "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+        "line": 304,
+        "witness": "IPS_LEGACY_MIGRATION_BOUNDARY_GREEN 17 checks; no fake academic migration, no passwords, no accidental disclosure",
+        "result": "success"
       }
     ]
   },

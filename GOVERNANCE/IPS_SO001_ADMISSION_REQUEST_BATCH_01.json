@@ -1,0 +1,814 @@
+{
+  "authority": "constructor request for independent assessment; not signed and not admitted",
+  "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+  "registerBlob": "9bf11745fde8de80204d51660ea65671e8c21615",
+  "reviewScope": "Actual source assertion ranges inspected. Verify artifacts and independent prerequisites; no owner inspection witnessed. Signed decisions remain external to constructor checkout.",
+  "runs": [
+    {
+      "run": 47001562133,
+      "job": 143895322808,
+      "sha": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+      "result": "success",
+      "type": "targeted actual Chrome/Mongo Root auth"
+    },
+    {
+      "run": 47001569974,
+      "job": 143895347529,
+      "sha": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+      "result": "success",
+      "type": "complete Linux MongoDB, Chrome 53, connected tour 15, restore",
+      "artifact": "15669138223",
+      "digest": "8e5d88eaa3102863841b317124838304837001d76752ac4e3065dbb1d5e7efe2"
+    },
+    {
+      "run": 47001570012,
+      "job": 143895348066,
+      "sha": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+      "result": "success",
+      "type": "real ClamAV clean/EICAR/outage"
+    },
+    {
+      "run": 47001569992,
+      "job": 143895347868,
+      "sha": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+      "result": "success",
+      "type": "native Windows Edge full qualification",
+      "artifact": "15669403675",
+      "digest": "786ddad06efdd00bab20d80f5d01f22930ea3f70ac3be999bd6ed8eaaea69c57"
+    }
+  ],
+  "scenarios": [
+    {
+      "scenarioId": "X01",
+      "scenario": "Authentication abuse and legitimate access",
+      "batch": "targeted",
+      "environment": "isolated fictional academic company, no real payments",
+      "roles": "All five authentic roles; Root signed mobile session",
+      "prerequisites": "Real isolated Mongo, actual passwords, 13-attempt window",
+      "observedPositiveAndNegative": "Wrong password denied; 13th login passes, 3 authorized viewports without login POST; 14th rejected; revoked session denied; shared Mongo atomic limit",
+      "sourceAssertionRanges": [
+        "verify-auth-session-budget.mjs:26-61",
+        "responsive-root-session.mjs:4-20"
+      ],
+      "sourceBlobs": {
+        "lifecycle": "7db9807829bf65794f9c08d1873ec811b952a3ea",
+        "browser": "5890f2d8e554cc6f4841788e4bd0b11908e61f91"
+      },
+      "latestEvidence": [
+        {
+          "run": 47001562133,
+          "job": 143895322808,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 218,
+          "witness": "IPS_TARGETED_AUTH_PASS: actual isolated company, five roles, incorrect password rejected, 13th genuine login passed, 3 responsive Root views without additional login, 14th denied, revoked session denied, shared Mongo-backed production limiter unchanged",
+          "result": "success"
+        }
+      ],
+      "ownerInspection": "not witnessed; cannot admit",
+      "independentArtifactInspection": "required; GitHub digest reported, not independently rehashed",
+      "decision": "REQUEST_INDEPENDENT_ASSESSMENT"
+    },
+    {
+      "scenarioId": "V11",
+      "scenario": "Guest supporting document",
+      "batch": "intake",
+      "environment": "isolated fictional academic company, no real payments",
+      "roles": "Verified guest, Root, unrelated Student",
+      "prerequisites": "One-use guest grant and original quotation",
+      "observedPositiveAndNegative": "Recovery rotates link; scanner rejects flagged bytes; same-request retry one file; checksum/readback; outsider 403; stale scope/offer 409; no duplicate quote",
+      "sourceAssertionRanges": [
+        "verify-lifecycle.mjs:733-777",
+        "verify-browser.mjs:337-367"
+      ],
+      "sourceBlobs": {
+        "lifecycle": "7db9807829bf65794f9c08d1873ec811b952a3ea",
+        "browser": "5890f2d8e554cc6f4841788e4bd0b11908e61f91"
+      },
+      "latestEvidence": [
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 359,
+          "witness": "SCENARIO WITNESS V11: verified private guest supporting instructions, recovery, scanner rejection, idempotency, exact readback, unrelated Student denial and fresh scope review; no duplicate enquiry",
+          "result": "success"
+        },
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 526,
+          "witness": "SCENARIO WITNESS V11: verified guest browser supporting document, same enquiry, fresh scope version",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 247,
+          "witness": "SCENARIO WITNESS V11: verified private guest supporting instructions, recovery, scanner rejection, idempotency, exact readback, unrelated Student denial and fresh scope review; no duplicate enquiry",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 394,
+          "witness": "SCENARIO WITNESS V11: verified guest browser supporting document, same enquiry, fresh scope version",
+          "result": "success"
+        },
+        {
+          "run": 47001570012,
+          "job": 143895348066,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 236,
+          "witness": "PASS IPS_GENUINE_AV_GUEST_REFERENCE: verified private guest upload, exact authorized readback, unrelated account denied and EICAR blocked",
+          "result": "success"
+        }
+      ],
+      "ownerInspection": "not witnessed; cannot admit",
+      "independentArtifactInspection": "required; GitHub digest reported, not independently rehashed",
+      "decision": "REQUEST_INDEPENDENT_ASSESSMENT"
+    },
+    {
+      "scenarioId": "Q06",
+      "scenario": "Combined academic service request",
+      "batch": "intake",
+      "environment": "isolated fictional academic company, no real payments",
+      "roles": "Student, verified guest, Root, unrelated Student",
+      "prerequisites": "Permitted two-service scope and explicit written offer version",
+      "observedPositiveAndNegative": "Retains service IDs through offer and unpaid commission; rejects unrelated read and premature allocation; browser verifies combined offer after guest verification",
+      "sourceAssertionRanges": [
+        "verify-lifecycle.mjs:3371-3422",
+        "verify-browser.mjs:337-405"
+      ],
+      "sourceBlobs": {
+        "lifecycle": "7db9807829bf65794f9c08d1873ec811b952a3ea",
+        "browser": "5890f2d8e554cc6f4841788e4bd0b11908e61f91"
+      },
+      "latestEvidence": [
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 472,
+          "witness": "SCENARIO WITNESS Q06: combined catalogue scope is durable, retry-bound, accepted explicitly, and carried into the unpaid commission",
+          "result": "success"
+        },
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 473,
+          "witness": "PASS ACADEMIC Q06 combined academic service scope, consent and commission projection",
+          "result": "success"
+        },
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 527,
+          "witness": "SCENARIO WITNESS Q06 Q10: browser selected combined scope and named software survive guest verification, retry and written quotation",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 360,
+          "witness": "SCENARIO WITNESS Q06: combined catalogue scope is durable, retry-bound, accepted explicitly, and carried into the unpaid commission",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 361,
+          "witness": "PASS ACADEMIC Q06 combined academic service scope, consent and commission projection",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 395,
+          "witness": "SCENARIO WITNESS Q06 Q10: browser selected combined scope and named software survive guest verification, retry and written quotation",
+          "result": "success"
+        }
+      ],
+      "ownerInspection": "not witnessed; cannot admit",
+      "independentArtifactInspection": "required; GitHub digest reported, not independently rehashed",
+      "decision": "REQUEST_INDEPENDENT_ASSESSMENT"
+    },
+    {
+      "scenarioId": "Q10",
+      "scenario": "Named Specialist tool capacity",
+      "batch": "intake",
+      "environment": "isolated fictional academic company, no real payments",
+      "roles": "Student, Client Relations manager, Specialist Network/Root and Specialist",
+      "prerequisites": "Approved exact named tools and current offer version",
+      "observedPositiveAndNegative": "Unqualified or stale offers rejected, unrelated manager approval 403, eligible tools required and accepted obligation preserved; browser retains named tools",
+      "sourceAssertionRanges": [
+        "verify-lifecycle.mjs:3425-3464",
+        "verify-browser.mjs:367-405"
+      ],
+      "sourceBlobs": {
+        "lifecycle": "7db9807829bf65794f9c08d1873ec811b952a3ea",
+        "browser": "5890f2d8e554cc6f4841788e4bd0b11908e61f91"
+      },
+      "latestEvidence": [
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 474,
+          "witness": "SCENARIO WITNESS Q10 W18 O04: exact approved software capacity, no identities in feasibility, pending offer withdrawal and preserved accepted obligation",
+          "result": "success"
+        },
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 475,
+          "witness": "PASS ACADEMIC Q10 W18 named software qualification and accepted obligation",
+          "result": "success"
+        },
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 527,
+          "witness": "SCENARIO WITNESS Q06 Q10: browser selected combined scope and named software survive guest verification, retry and written quotation",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 362,
+          "witness": "SCENARIO WITNESS Q10 W18 O04: exact approved software capacity, no identities in feasibility, pending offer withdrawal and preserved accepted obligation",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 363,
+          "witness": "PASS ACADEMIC Q10 W18 named software qualification and accepted obligation",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 395,
+          "witness": "SCENARIO WITNESS Q06 Q10: browser selected combined scope and named software survive guest verification, retry and written quotation",
+          "result": "success"
+        }
+      ],
+      "ownerInspection": "not witnessed; cannot admit",
+      "independentArtifactInspection": "required; GitHub digest reported, not independently rehashed",
+      "decision": "REQUEST_INDEPENDENT_ASSESSMENT"
+    },
+    {
+      "scenarioId": "W15",
+      "scenario": "Specialist non-response escalation",
+      "batch": "delivery",
+      "environment": "isolated fictional academic company, no real payments",
+      "roles": "Academic Delivery/Root and assigned Specialist",
+      "prerequisites": "Accepted current assignment version and documented follow-up",
+      "observedPositiveAndNegative": "Creates one durable progress alert; unauthorized Student, Specialist, unrelated manager denied; stale version denied; accepted assignment/deadline unchanged",
+      "sourceAssertionRanges": [
+        "verify-lifecycle.mjs:2698-2720",
+        "verify-browser.mjs:1037-1055"
+      ],
+      "sourceBlobs": {
+        "lifecycle": "7db9807829bf65794f9c08d1873ec811b952a3ea",
+        "browser": "5890f2d8e554cc6f4841788e4bd0b11908e61f91"
+      },
+      "latestEvidence": [
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 433,
+          "witness": "SCENARIO WITNESS W15: documented IPS non-response escalation creates one durable review alert; stale and unauthorized attempts denied; accepted assignment and terms preserved",
+          "result": "success"
+        },
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 560,
+          "witness": "SCENARIO WITNESS W15: browser records documented non-response concern on exact live accepted assignment before accountable replacement",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 321,
+          "witness": "SCENARIO WITNESS W15: documented IPS non-response escalation creates one durable review alert; stale and unauthorized attempts denied; accepted assignment and terms preserved",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 428,
+          "witness": "SCENARIO WITNESS W15: browser records documented non-response concern on exact live accepted assignment before accountable replacement",
+          "result": "success"
+        }
+      ],
+      "ownerInspection": "not witnessed; cannot admit",
+      "independentArtifactInspection": "required; GitHub digest reported, not independently rehashed",
+      "decision": "REQUEST_INDEPENDENT_ASSESSMENT"
+    },
+    {
+      "scenarioId": "QA04",
+      "scenario": "Referencing correction",
+      "batch": "quality",
+      "environment": "isolated fictional academic company, no real payments",
+      "roles": "Specialist and QA/Root-supervised exception",
+      "prerequisites": "Exact original draft, explicit referencing_style finding",
+      "observedPositiveAndNegative": "Blocks premature release; corrected artifact and explicit resolution bind original finding, rejected draft inaccessible to client; browser selects referencing and formatting findings",
+      "sourceAssertionRanges": [
+        "verify-lifecycle.mjs:1228-1238,1270-1313",
+        "verify-browser.mjs:904-944"
+      ],
+      "sourceBlobs": {
+        "lifecycle": "7db9807829bf65794f9c08d1873ec811b952a3ea",
+        "browser": "5890f2d8e554cc6f4841788e4bd0b11908e61f91"
+      },
+      "latestEvidence": [
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 378,
+          "witness": "SCENARIO WITNESS QA04: human-reviewed referencing_style finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
+          "result": "success"
+        },
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 557,
+          "witness": "SCENARIO WITNESS QA04 QA09: browser records concrete findings, blocks both premature and unconfirmed approval, preserves earlier exact artifact and reviews corrected version; Root-supervised exception remains labelled",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 266,
+          "witness": "SCENARIO WITNESS QA04: human-reviewed referencing_style finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 425,
+          "witness": "SCENARIO WITNESS QA04 QA09: browser records concrete findings, blocks both premature and unconfirmed approval, preserves earlier exact artifact and reviews corrected version; Root-supervised exception remains labelled",
+          "result": "success"
+        }
+      ],
+      "ownerInspection": "not witnessed; cannot admit",
+      "independentArtifactInspection": "required; GitHub digest reported, not independently rehashed",
+      "decision": "REQUEST_INDEPENDENT_ASSESSMENT"
+    },
+    {
+      "scenarioId": "QA09",
+      "scenario": "Formatting correction",
+      "batch": "quality",
+      "environment": "isolated fictional academic company, no real payments",
+      "roles": "Specialist and QA/Root-supervised exception",
+      "prerequisites": "Exact original draft, document_formatting finding",
+      "observedPositiveAndNegative": "Blocks premature and unconfirmed approval, persists finding and exact corrected artifact, old rejected draft denied, truthful Root-supervised label",
+      "sourceAssertionRanges": [
+        "verify-lifecycle.mjs:1228-1238,1270-1313",
+        "verify-browser.mjs:904-944"
+      ],
+      "sourceBlobs": {
+        "lifecycle": "7db9807829bf65794f9c08d1873ec811b952a3ea",
+        "browser": "5890f2d8e554cc6f4841788e4bd0b11908e61f91"
+      },
+      "latestEvidence": [
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 383,
+          "witness": "SCENARIO WITNESS QA09: human-reviewed document_formatting finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
+          "result": "success"
+        },
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 557,
+          "witness": "SCENARIO WITNESS QA04 QA09: browser records concrete findings, blocks both premature and unconfirmed approval, preserves earlier exact artifact and reviews corrected version; Root-supervised exception remains labelled",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 271,
+          "witness": "SCENARIO WITNESS QA09: human-reviewed document_formatting finding bound to original private draft; release blocked until exact corrected artifact and explicit resolution; historical decision retained",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 425,
+          "witness": "SCENARIO WITNESS QA04 QA09: browser records concrete findings, blocks both premature and unconfirmed approval, preserves earlier exact artifact and reviews corrected version; Root-supervised exception remains labelled",
+          "result": "success"
+        }
+      ],
+      "ownerInspection": "not witnessed; cannot admit",
+      "independentArtifactInspection": "required; GitHub digest reported, not independently rehashed",
+      "decision": "REQUEST_INDEPENDENT_ASSESSMENT"
+    },
+    {
+      "scenarioId": "QA10",
+      "scenario": "Contested QA judgment",
+      "batch": "quality",
+      "environment": "isolated fictional academic company, no real payments",
+      "roles": "Assigned Specialist, independent QA manager, original reviewer",
+      "prerequisites": "Original returned private draft and contested finding",
+      "observedPositiveAndNegative": "Independent reviewer scoped read; original reviewer denied; unrelated Student denied; exact artifact hash; documented referral without release or reversal",
+      "sourceAssertionRanges": [
+        "verify-lifecycle.mjs:1228-1269",
+        "verify-browser.mjs:647-665"
+      ],
+      "sourceBlobs": {
+        "lifecycle": "7db9807829bf65794f9c08d1873ec811b952a3ea",
+        "browser": "5890f2d8e554cc6f4841788e4bd0b11908e61f91"
+      },
+      "latestEvidence": [
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 376,
+          "witness": "SCENARIO WITNESS QA10: exact original contested judgment and private draft routed to independent QA manager; original reviewer denied, actual artifact read, reasoned referral recorded without release or reversal",
+          "result": "success"
+        },
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 544,
+          "witness": "SCENARIO WITNESS QA10: Specialist browser contests exact historical QA finding; no automatic release or access expansion",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 264,
+          "witness": "SCENARIO WITNESS QA10: exact original contested judgment and private draft routed to independent QA manager; original reviewer denied, actual artifact read, reasoned referral recorded without release or reversal",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 412,
+          "witness": "SCENARIO WITNESS QA10: Specialist browser contests exact historical QA finding; no automatic release or access expansion",
+          "result": "success"
+        }
+      ],
+      "ownerInspection": "not witnessed; cannot admit",
+      "independentArtifactInspection": "required; GitHub digest reported, not independently rehashed",
+      "decision": "REQUEST_INDEPENDENT_ASSESSMENT"
+    },
+    {
+      "scenarioId": "U02",
+      "scenario": "Assigned-job access problem",
+      "batch": "support",
+      "environment": "isolated fictional academic company, no real payments",
+      "roles": "Assigned Specialist, scoped support staff, unrelated user",
+      "prerequisites": "Existing accepted assignment and linked support case",
+      "observedPositiveAndNegative": "Confirms real current access without granting new authority; unrelated actor denied; revoked assignment remains denied; browser returns to workroom",
+      "sourceAssertionRanges": [
+        "verify-lifecycle.mjs:1540-1569",
+        "verify-browser.mjs:625-643"
+      ],
+      "sourceBlobs": {
+        "lifecycle": "7db9807829bf65794f9c08d1873ec811b952a3ea",
+        "browser": "5890f2d8e554cc6f4841788e4bd0b11908e61f91"
+      },
+      "latestEvidence": [
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 398,
+          "witness": "SCENARIO WITNESS U02: accepted Specialist record and actual access verified; revoked assignment remains denied despite historical support; authorized restoration fixture readback",
+          "result": "success"
+        },
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 542,
+          "witness": "SCENARIO WITNESS U02: Specialist browser reports and checks actual current assignment, returning to the authorized workroom",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 286,
+          "witness": "SCENARIO WITNESS U02: accepted Specialist record and actual access verified; revoked assignment remains denied despite historical support; authorized restoration fixture readback",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 410,
+          "witness": "SCENARIO WITNESS U02: Specialist browser reports and checks actual current assignment, returning to the authorized workroom",
+          "result": "success"
+        }
+      ],
+      "ownerInspection": "not witnessed; cannot admit",
+      "independentArtifactInspection": "required; GitHub digest reported, not independently rehashed",
+      "decision": "REQUEST_INDEPENDENT_ASSESSMENT"
+    },
+    {
+      "scenarioId": "U03",
+      "scenario": "Private document download issue",
+      "batch": "support",
+      "environment": "isolated fictional academic company, no real payments",
+      "roles": "Authorized Student, support and unrelated Student",
+      "prerequisites": "Exact previously approved artifact and GridFS storage",
+      "observedPositiveAndNegative": "Corruption/missing storage diagnosed honestly, exact restored bytes match SHA-256, unrelated account denied, browser returns to authorized file",
+      "sourceAssertionRanges": [
+        "verify-lifecycle.mjs:2193-2225",
+        "verify-browser.mjs:552-573"
+      ],
+      "sourceBlobs": {
+        "lifecycle": "7db9807829bf65794f9c08d1873ec811b952a3ea",
+        "browser": "5890f2d8e554cc6f4841788e4bd0b11908e61f91"
+      },
+      "latestEvidence": [
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 422,
+          "witness": "SCENARIO WITNESS U03: exact authorized GridFS download checked before and after QA, corruption and missing storage fail honestly, original bytes verified after restoration; unrelated account denied",
+          "result": "success"
+        },
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 436,
+          "witness": "SCENARIO WITNESS C20 U03: exact persisted retained-format academic job and original delivered bytes remain accessible only to authorized account",
+          "result": "success"
+        },
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 535,
+          "witness": "SCENARIO WITNESS U03: browser links actual file, verifies original storage integrity, and returns to authorized download",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 310,
+          "witness": "SCENARIO WITNESS U03: exact authorized GridFS download checked before and after QA, corruption and missing storage fail honestly, original bytes verified after restoration; unrelated account denied",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 324,
+          "witness": "SCENARIO WITNESS C20 U03: exact persisted retained-format academic job and original delivered bytes remain accessible only to authorized account",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 403,
+          "witness": "SCENARIO WITNESS U03: browser links actual file, verifies original storage integrity, and returns to authorized download",
+          "result": "success"
+        }
+      ],
+      "ownerInspection": "not witnessed; cannot admit",
+      "independentArtifactInspection": "required; GitHub digest reported, not independently rehashed",
+      "decision": "REQUEST_INDEPENDENT_ASSESSMENT"
+    },
+    {
+      "scenarioId": "U11",
+      "scenario": "Quality dispute routing",
+      "batch": "support",
+      "environment": "isolated fictional academic company, no real payments",
+      "roles": "Student, independent QA and original reviewer",
+      "prerequisites": "Completed commission and exact released artifact",
+      "observedPositiveAndNegative": "Independent scoped access, original reviewer and outsiders denied, exact file hash and review confirmation required, no commission change",
+      "sourceAssertionRanges": [
+        "verify-lifecycle.mjs:1490-1522",
+        "verify-browser.mjs:576-591"
+      ],
+      "sourceBlobs": {
+        "lifecycle": "7db9807829bf65794f9c08d1873ec811b952a3ea",
+        "browser": "5890f2d8e554cc6f4841788e4bd0b11908e61f91"
+      },
+      "latestEvidence": [
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 395,
+          "witness": "SCENARIO WITNESS U11: exact historical release routed to unimplicated QA, original reviewer and unrelated users denied, narrow document read, reasoned outcome, commission unchanged",
+          "result": "success"
+        },
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 537,
+          "witness": "SCENARIO WITNESS U11: browser links the exact released artifact to independent QA without opening a new commission",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 283,
+          "witness": "SCENARIO WITNESS U11: exact historical release routed to unimplicated QA, original reviewer and unrelated users denied, narrow document read, reasoned outcome, commission unchanged",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 405,
+          "witness": "SCENARIO WITNESS U11: browser links the exact released artifact to independent QA without opening a new commission",
+          "result": "success"
+        }
+      ],
+      "ownerInspection": "not witnessed; cannot admit",
+      "independentArtifactInspection": "required; GitHub digest reported, not independently rehashed",
+      "decision": "REQUEST_INDEPENDENT_ASSESSMENT"
+    },
+    {
+      "scenarioId": "U06",
+      "scenario": "Independent employee complaint",
+      "batch": "complaints",
+      "environment": "isolated fictional academic company, no real payments",
+      "roles": "Student, implicated employee, Root and Governance reviewer",
+      "prerequisites": "Original confidential case and closed prior interaction",
+      "observedPositiveAndNegative": "Same case retained, implicated employee and unrelated staff excluded, independent conflict-checked assignment and written outcome, complainant cannot decide",
+      "sourceAssertionRanges": [
+        "verify-lifecycle.mjs:1443-1488",
+        "verify-browser.mjs:1288-1314"
+      ],
+      "sourceBlobs": {
+        "lifecycle": "7db9807829bf65794f9c08d1873ec811b952a3ea",
+        "browser": "5890f2d8e554cc6f4841788e4bd0b11908e61f91"
+      },
+      "latestEvidence": [
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 393,
+          "witness": "SCENARIO WITNESS U06 U07 U08 U17: confidential complaint route, independent allocation, conflict exclusion, prior evidence and outcome preserved across escalation/reopen; separate Specialist and employee reports",
+          "result": "success"
+        },
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 572,
+          "witness": "SCENARIO WITNESS U06 U17: same confidential complaint, prior employee excluded, root allocated independent governance reviewer, written conclusion",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 281,
+          "witness": "SCENARIO WITNESS U06 U07 U08 U17: confidential complaint route, independent allocation, conflict exclusion, prior evidence and outcome preserved across escalation/reopen; separate Specialist and employee reports",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 440,
+          "witness": "SCENARIO WITNESS U06 U17: same confidential complaint, prior employee excluded, root allocated independent governance reviewer, written conclusion",
+          "result": "success"
+        }
+      ],
+      "ownerInspection": "not witnessed; cannot admit",
+      "independentArtifactInspection": "required; GitHub digest reported, not independently rehashed",
+      "decision": "REQUEST_INDEPENDENT_ASSESSMENT"
+    },
+    {
+      "scenarioId": "U17",
+      "scenario": "Higher-level escalation",
+      "batch": "complaints",
+      "environment": "isolated fictional academic company, no real payments",
+      "roles": "Student, Root, independent Governance reviewer",
+      "prerequisites": "Prior closed support case and retained original replies",
+      "observedPositiveAndNegative": "Escalation reopens same record, preserves previous outcome/history, conflict checks, independent outcome and later reopen retaining reviewer",
+      "sourceAssertionRanges": [
+        "verify-lifecycle.mjs:1443-1488",
+        "verify-browser.mjs:1288-1314"
+      ],
+      "sourceBlobs": {
+        "lifecycle": "7db9807829bf65794f9c08d1873ec811b952a3ea",
+        "browser": "5890f2d8e554cc6f4841788e4bd0b11908e61f91"
+      },
+      "latestEvidence": [
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 393,
+          "witness": "SCENARIO WITNESS U06 U07 U08 U17: confidential complaint route, independent allocation, conflict exclusion, prior evidence and outcome preserved across escalation/reopen; separate Specialist and employee reports",
+          "result": "success"
+        },
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 572,
+          "witness": "SCENARIO WITNESS U06 U17: same confidential complaint, prior employee excluded, root allocated independent governance reviewer, written conclusion",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 281,
+          "witness": "SCENARIO WITNESS U06 U07 U08 U17: confidential complaint route, independent allocation, conflict exclusion, prior evidence and outcome preserved across escalation/reopen; separate Specialist and employee reports",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 440,
+          "witness": "SCENARIO WITNESS U06 U17: same confidential complaint, prior employee excluded, root allocated independent governance reviewer, written conclusion",
+          "result": "success"
+        }
+      ],
+      "ownerInspection": "not witnessed; cannot admit",
+      "independentArtifactInspection": "required; GitHub digest reported, not independently rehashed",
+      "decision": "REQUEST_INDEPENDENT_ASSESSMENT"
+    },
+    {
+      "scenarioId": "U18",
+      "scenario": "Serious public complaint",
+      "batch": "complaints",
+      "environment": "isolated fictional academic company, no real payments",
+      "roles": "Verified guest, independent Governance reviewer, unauthorized staff/manager",
+      "prerequisites": "Original complaint, verification, independent allocation",
+      "observedPositiveAndNegative": "Unassigned/implicated actors denied, stale outcome rejected, exact original retained, independent recorded outcome and one isolated written delivery",
+      "sourceAssertionRanges": [
+        "verify-browser.mjs:1315-1360",
+        "verify-browser.mjs:1315-1360"
+      ],
+      "sourceBlobs": {
+        "lifecycle": "7db9807829bf65794f9c08d1873ec811b952a3ea",
+        "browser": "5890f2d8e554cc6f4841788e4bd0b11908e61f91"
+      },
+      "latestEvidence": [
+        {
+          "run": 47001569974,
+          "job": 143895347529,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 574,
+          "witness": "SCENARIO WITNESS U18: actual verified guest complaint, confidential allocation, original report and versioned independent outcome, one real isolated email; unauthorized and stale operations denied",
+          "result": "success"
+        },
+        {
+          "run": 47001569992,
+          "job": 143895347868,
+          "source": "44e4e45c26fcbcdded822a3fa8aa97743c24d7d7",
+          "line": 442,
+          "witness": "SCENARIO WITNESS U18: actual verified guest complaint, confidential allocation, original report and versioned independent outcome, one real isolated email; unauthorized and stale operations denied",
+          "result": "success"
+        }
+      ],
+      "ownerInspection": "not witnessed; cannot admit",
+      "independentArtifactInspection": "required; GitHub digest reported, not independently rehashed",
+      "decision": "REQUEST_INDEPENDENT_ASSESSMENT"
+    }
+  ]
+}
