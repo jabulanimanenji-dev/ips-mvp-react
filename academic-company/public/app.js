@@ -459,7 +459,7 @@ function departmentsForRole(a){
   ['quotes','Enquiries'],['students','Students'],['specialists','Specialists'],
   ['commissions','Academic jobs'],['quality','Quality review'],['root-students','Student workspace'],
   ['root-specialists','Specialist workspace'],['workforce','Team & managers'],
-  ['finance','Finance'],['support','Support'],['audit','Audit'],['reports','Reports']];
+  ['finance','Finance'],['support','Support'],['audit','Audit'],['policies','Policy register'],['reports','Reports']];
  const t=[['overview','Overview'],['inbox','Inbox & messages'],['notifications',a.department==='communications'?'Updates & delivery':'Updates'],['queues','My queue']];
  if(['client_relations','specialist_network','governance'].includes(a.department))t.push(['contacts','Public contacts']);
  t.push(['support','Support']);
@@ -468,7 +468,7 @@ function departmentsForRole(a){
  if(a.department==='specialist_network')t.push(['specialists','Specialists']);
  if(a.department==='quality_assurance')t.push(['quality','Quality review']);
  if(a.department==='finance')t.push(['finance','Finance']);
- if(a.department==='governance'&&a.role==='manager')t.push(['audit','Audit']);
+ if(a.department==='governance'&&a.role==='manager')t.push(['audit','Audit'],['policies','Policy register']);
  if(a.role==='manager')t.push(['workforce','My team']);
  return t;
 }
@@ -614,8 +614,13 @@ async function loadTab(activeEpoch){
      b('Manage Specialists','tab-specialists')+b('Team','tab-workforce')+'</div>')+
     panel('Company reports','Compare department workload, overdue responsibilities and completed academic jobs.',
      '<div class="case-actions">'+b('Open Reports','tab-reports','','primary')+'</div>'):'')+'</div>';
+ }else if(tab==='policies'&&!rootAssisted){
+  html=await policyRegisterView(a);
  }else if(tab==='reports'&&a.role==='root'&&!rootAssisted){
-  const report=await api('/administration/reports?days='+state.reportDays);
+  const [report,capacity]=await Promise.all([
+   api('/administration/reports?days='+state.reportDays),
+   api('/administration/report-capacity?days='+state.reportDays).catch(()=>null)
+  ]);
   const utc=value=>new Date(value).toISOString().replace('T',' ').slice(0,16)+' UTC';
   const days=[7,30,90].map(d=>'<button type="button" class="small '+(d===report.days?'primary':'quiet')+
    '" data-action="report-period" data-id="'+d+'" aria-pressed="'+(d===report.days)+'">Last '+d+' days</button>').join('');
@@ -638,7 +643,33 @@ async function loadTab(activeEpoch){
     summary('Student and Specialist Support',report.support.total,'open support cases',{count:report.support.overdue,label:'open and unchanged for more than 4 hours'},'Ordinary and confidential support are combined as counts only.'),
     panel('Communications','Failed, suppressed or uncertain written delivery that needs attention.',
      '<p><strong>'+e(report.communications.deliveryExceptions)+'</strong> delivery exceptions</p>')
-   ].join('')+'</div>';
+   ].join('')+'</div>'+(
+    capacity?panel('Demand, staffing and storage planning',
+     'Measured activity for two equal reporting periods. This is a planning view, not a staffing promise or infrastructure forecast.',
+     '<p data-ips-capacity-status="ready" class="subtle">Prior: '+e(utc(capacity.priorStart))+' to '+e(utc(capacity.currentStart))+
+     ' · Current: '+e(utc(capacity.currentStart))+' to '+e(utc(capacity.asOf))+'</p>'+
+     '<p><strong>'+e(capacity.demand.current)+'</strong> enquiries in the current period; <strong>'+e(capacity.demand.prior)+
+     '</strong> in the prior period. Includes guest requests and requests not yet accepted.</p>'+
+     (capacity.demand.unclassifiedCurrent||capacity.demand.unclassifiedPrior?
+      '<p>Enquiries without a recognised service: '+e(capacity.demand.unclassifiedCurrent)+' current; '+e(capacity.demand.unclassifiedPrior)+' prior.</p>':'')+
+     '<p><strong>'+e(capacity.specialistPool.openSlots)+'</strong> open declared slots across <strong>'+
+     e(capacity.specialistPool.withOpenSlots)+'</strong> eligible Specialists. Run the existing case feasibility check before offering work.</p>'+
+     '<details><summary>Compare demand and declared availability by service</summary>'+
+     '<p class="subtle">Service rows overlap. A request can cover more than one service and a Specialist can be eligible for several. Do not add rows together.</p>'+
+     '<ul>'+capacity.byService.map(s=>'<li><strong>'+e(s.name||s.id)+'</strong>: '+e(s.requests)+' current and '+
+      e(s.previousRequests)+' prior enquiries; '+e(s.openSlots)+' declared slots across '+e(s.specialistsWithOpenSlots)+' Specialists.</li>').join('')+
+     '</ul></details><p><strong>'+e(capacity.storage.files)+'</strong> stored files; <strong>'+e(capacity.storage.logicalBytes)+
+     '</strong> logical bytes. Retained files uploaded in the current period: '+e(capacity.storage.retainedUploads.current.bytes)+
+     ' bytes; prior period: '+e(capacity.storage.retainedUploads.prior.bytes)+' bytes.</p>'+
+     (!capacity.storage.unmeasuredFiles&&capacity.storage.retainedUploads.current.bytes>0&&
+      Number.isSafeInteger(capacity.storage.logicalBytes+capacity.storage.retainedUploads.current.bytes)?
+      '<p><strong>Planning example:</strong> If the same retained upload volume is added in the next '+
+       e(capacity.days)+' days and nothing is removed, logical storage would be '+
+       e(capacity.storage.logicalBytes+capacity.storage.retainedUploads.current.bytes)+' bytes.</p>':'')+
+     (capacity.storage.unmeasuredFiles?'<p>'+e(capacity.storage.unmeasuredFiles)+' files have no valid length and are excluded.</p>':'')+
+     '<p class="subtle">Logical file bytes exclude deleted files, database overhead and backups. No provider quota, net growth or time-to-full is inferred.</p>'):
+    panel('Demand, staffing and storage planning','Indicators are currently unavailable. Queue and delivery reports above are still available.','')
+   );
  }else if(tab==='inbox'){
   const lookup=new URLSearchParams({page:String(state.inboxPage),
    pageSize:'50',search:state.inboxQuery});
@@ -1177,6 +1208,48 @@ function retentionPlanPanel(item,actor){
    (!held&&isRoot?field('Eligibility review date in UTC, if scheduling','reviewDate','date','',false)+
     '<label class="field"><input type="checkbox" name="policyChecked"> For a scheduled review, I checked this date against approved policy evidence.</label>':''),
    'Record retention plan change'):''));
+}
+async function policyRegisterView(actor){
+ const apiPath='/administration/policies';
+ const draftForm=(key,version)=>form('company-policy-draft',
+  (key?'<input type="hidden" name="key" value="'+e(key)+'">':field('Policy reference','key','text','lowercase-with-hyphens'))+
+  '<input type="hidden" name="expectedVersion" value="'+e(version)+'">'+
+  field('Draft title','title')+textarea('Exact proposed text','body','Write the internal policy text')+
+  textarea('Reason for the proposed change','reason','Explain the operating purpose'),'File new draft');
+ if(!state.opened.startsWith('POL:')){
+  const result=await api(apiPath);
+  return panel('Internal policy versions','Review and record written decisions without changing site content, permissions, retention, or any live setting.',
+   result.policies.length?'<div class="small-list">'+result.policies.map(x=>record(x.title,
+    x.key+' · Version '+x.version+(x.draftPending?' · Draft pending':'')+
+    (x.currentApprovedVersion?' · Last approved v'+x.currentApprovedVersion:''),x.key,'',
+    b('Open policy','open-company-policy',x.key,'primary'))).join('')+'</div>'+
+    (result.total>result.policies.length?'<p>Only the first '+e(result.policies.length)+' policies are listed.</p>':''):
+    empty('No policy versions have been filed in this environment.'))+
+   panel('Propose an internal policy','Never put client files, secrets, or private case information in a policy draft.',draftForm('',0));
+ }
+ const {policy}=await api(apiPath+'/'+encodeURIComponent(state.opened.slice(4)));
+ const latest=policy.entries.at(-1), pending=!latest.decision;
+ const decisionForm=pending&&actor.role==='root'?form('company-policy-decision',
+  '<input type="hidden" name="policyKey" value="'+e(policy.key)+'"><input type="hidden" name="version" value="'+e(latest.version)+
+  '"><input type="hidden" name="sourceSha256" value="'+e(latest.sourceSha256)+'">'+
+  options('Decision','decision',[['','Choose a decision'],['approve','Approve this exact internal version'],['return','Return without approval']])+
+  textarea('Reason for the decision','reason','Record the written approval or return reason')+
+  '<label class="field"><input type="checkbox" name="reviewedExactText" required> I reviewed the exact version shown above.</label>',
+  'Record policy decision'):'';
+ return '<div class="case-actions">'+b('← Back to policy register','close-case')+'</div>'+
+  panel(latest.title,'Reference '+policy.key+' · Version '+latest.version+
+   (pending?' · Awaiting review':' · '+latest.decision)+
+   (policy.currentApprovedVersion?' · Last approved version '+policy.currentApprovedVersion:' · No approved version'),
+   '<div class="policy-version-text">'+e(latest.body)+'</div><p><strong>Draft rationale:</strong> '+e(latest.reason)+
+   '</p><p class="subtle policy-hash">Exact text SHA-256: '+e(latest.sourceSha256)+'</p>'+decisionForm)+
+  panel('Version history','Earlier drafts and decisions remain visible to authorized governance roles.',
+   '<div class="small-list">'+[...policy.entries].reverse().map(v=>{
+    const d=policy.decisions.find(y=>y.version===v.version);
+    return '<details><summary>Version '+e(v.version)+' · '+e(v.title)+' · '+e(v.decision||'pending')+
+     '</summary><div class="policy-version-text">'+e(v.body)+'</div><p>Proposed rationale: '+e(v.reason)+
+     '</p>'+(d?'<p>Decision rationale: '+e(d.reason)+'</p>':'')+'<p class="subtle policy-hash">SHA-256: '+e(v.sourceSha256)+'</p></details>';
+   }).join('')+'</div>')+
+  (!pending?panel('Propose the next version','The approved version stays on record until a separate exact new version is approved.',draftForm(policy.key,latest.version)):'');
 }
 function directCompose(id,people){
  const p=people.find(x=>x.id===id);if(!p)return '';
@@ -2274,6 +2347,18 @@ async function submit(name,formNode){
   await api('/finance/disputes',{method:'POST',body:{commissionId:data.commissionId,reason:data.reason}});
   return 'Your private billing concern was sent to IPS Finance.';
  }
+ if(name==='company-policy-draft'){
+  const r=await api('/administration/policies',{method:'POST',
+   body:{key:data.key,title:data.title,body:data.body,reason:data.reason,expectedVersion:Number(data.expectedVersion)}});
+  state.opened='POL:'+r.policy.key;
+  return 'Internal policy draft filed. Nothing was activated or published.';
+ }
+ if(name==='company-policy-decision'){
+  await api('/administration/policies/'+encodeURIComponent(data.policyKey)+'/decision',{method:'POST',
+   body:{version:Number(data.version),sourceSha256:data.sourceSha256,decision:data.decision,
+    reason:data.reason,reviewedExactText:data.reviewedExactText==='on'}});
+  return 'Internal policy decision saved. Nothing was activated or published.';
+ }
  if(name==='direct-message'){
   await api('/operations/direct-message',{method:'POST',operator:true,body:data});
   return 'Private message sent to this IPS account.';
@@ -2703,6 +2788,8 @@ document.addEventListener('click',async ev=>{
  // Back inside a case closes that case and returns to its SAME worklist.
  // Global Back remains the explicit browser-history navigation control.
  if(act==='close-case'){state.opened='';state.message='';state.error='';render();return}
+ if(act==='open-company-policy'){remember();state.opened='POL:'+id;render();return}
+
  if(['report-period','report-refresh'].includes(act)){
   if(state.account?.role!=='root'||state.rootLens||state.tab!=='reports')return;
   if(act==='report-period'){

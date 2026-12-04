@@ -57,8 +57,14 @@ try{
  const seed=run('scripts/seed-review.mjs');let seedLogs='';
  for(const stream of [seed.stdout,seed.stderr])stream.on('data',d=>seedLogs=(seedLogs+String(d)).slice(-1100));
  assert.equal(await new Promise(resolve=>seed.once('close',resolve)),0,'Fictional seeding failed: '+seedLogs);
- const chrome=process.env.IPS_TOUR_BROWSER_EXECUTABLE;
- browser=await chromium.launch({...(chrome?{executablePath:chrome}:{channel:'chrome'}),headless:true,args:['--no-sandbox']});
+ const executablePath=process.env.IPS_TOUR_BROWSER_EXECUTABLE;
+ const channel=process.env.IPS_TOUR_BROWSER_CHANNEL??'chrome';
+ assert.ok(['chrome','msedge'].includes(channel),'Choose Chrome or native Microsoft Edge');
+ if(channel==='msedge'){
+  assert.equal(process.platform,'win32','Native Edge proof requires Windows');
+  assert.equal(executablePath,undefined,'An arbitrary executable cannot be relabelled as Microsoft Edge');
+ }
+ browser=await chromium.launch({...(executablePath?{executablePath}:{channel}),headless:true,args:['--no-sandbox']});
  const expected={connected:21,corrections:19,support:7,accounts:2,administration:17,privacy:6,workforce:5,guest:6,onboarding:8,finance:26,incidents:9,'account-security':4,full:116};
  const validate=async(chapter)=>{
   const context=await browser.newContext({acceptDownloads:true});

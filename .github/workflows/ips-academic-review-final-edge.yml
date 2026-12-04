@@ -1,0 +1,77 @@
+name: IPS Academic Services — Consolidated Review Windows Edge
+
+on:
+  push:
+    branches:
+      - review/ips-document-corrections-20261204
+    paths:
+      - '.github/workflows/ips-academic-review-final-edge.yml'
+
+concurrency:
+  group: ips-academic-review-final-edge
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  real-windows-edge-company:
+    # Never run against protected branches or use live service credentials.
+    if: github.ref == 'refs/heads/review/ips-document-corrections-20261204'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      MONGOMS_VERSION: '7.0.14'
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+    defaults:
+      run:
+        working-directory: academic-company
+        shell: pwsh
+    steps:
+      - name: Checkout actual source
+        uses: actions/checkout@v4
+      - name: Confirm exact source
+        run: |
+          $actual = git rev-parse HEAD
+          if ($actual -ne $env:GITHUB_SHA) { throw 'Incorrect review revision' }
+      - name: Use Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install actual IPS application dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Install isolated Windows MongoDB and Playwright without a video-recorder download
+        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund mongodb-memory-server-core@10.3.0 playwright@1.56.1
+      - name: Require installed real Microsoft Edge
+        run: |
+          $paths = @(
+            'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe',
+            'C:\Program Files\Microsoft\Edge\Application\msedge.exe'
+          )
+          $edge = $paths | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $edge) { throw 'Microsoft Edge absent from GitHub Windows runner' }
+          Write-Host "IPS_WINDOWS_EDGE_VERIFIED $edge"
+      - name: Check real operating scripts for syntax errors
+        run: |
+          node --check scripts/qualify-windows-edge.mjs
+          node --check scripts/verify-lifecycle.mjs
+          node --check scripts/verify-browser.mjs
+          node --check public/academic-tour-core.js
+          node --check public/academic-tour-stages.js
+          node --check public/academic-tour.js
+      - name: Install Playwright video recorder for source-bound Edge evidence
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '0'
+        run: npx playwright install ffmpeg
+      - name: Qualify actual IPS MongoDB 7 lifecycle and Edge visual role journeys
+        env:
+          IPS_ACADEMIC_VIDEO_PROOF: 'true'
+        run: node scripts/qualify-windows-edge.mjs
+      - name: Upload source-bound Windows Edge videos, screenshots and outcomes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ips-academic-autonomous-windows-edge-proof
+          path: academic-company/academic-browser-evidence/
+          if-no-files-found: error
+          retention-days: 14

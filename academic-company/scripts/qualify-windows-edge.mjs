@@ -15,7 +15,9 @@ const stages=[
   {name:'Real MongoDB academic business, security and recovery lifecycle',
    script:'scripts/verify-lifecycle.mjs',timeout:12*60*1000},
   {name:'Real Microsoft Edge visual Student, Specialist, staff, Manager and Nyoro journeys',
-   script:'scripts/verify-browser.mjs',timeout:12*60*1000}
+   script:'scripts/verify-browser.mjs',timeout:12*60*1000},
+  {name:'Full manually started company tour on native Microsoft Edge',
+   script:'scripts/verify-company-tour-chapters.mjs',timeout:12*60*1000,freshDatabase:true}
 ];
 let mongod;
 function portListening(port){
@@ -40,6 +42,8 @@ async function runStage({name,script,timeout}){
  const env={...process.env,
   NODE_ENV:'test',
   IPS_BROWSER_CHANNEL:script.includes('browser')?'msedge':'chrome',
+  IPS_TOUR_BROWSER_CHANNEL:'msedge',IPS_TOUR_TEST_CHAPTERS:'full',IPS_TOUR_TEST_PACE:'fast',
+  IPS_TOUR_EVIDENCE_DIRECTORY:'academic-browser-evidence/manual-tour',
   PLAYWRIGHT_BROWSERS_PATH:process.env.PLAYWRIGHT_BROWSERS_PATH||undefined,
   IPS_ACADEMIC_MODE:'evaluation',
   MONGODB_URI:'mongodb://127.0.0.1:27017/ips_academic_sandbox'};
@@ -63,20 +67,31 @@ async function runStage({name,script,timeout}){
  await portReleased(18122);
  console.log('IPS_WINDOWS_EDGE_PASS: '+name);
 }
-try{
- if(await portListening(27017))
-  throw Error('Refusing to use an existing MongoDB on port 27017; this job requires its own disposable database');
+async function newIsolatedMongo(){
+ await portReleased(27017);
  console.log('IPS_WINDOWS_EDGE_BOOT MongoDB '+version+', loopback only; no external databases or tokens');
- mongod=await MongoMemoryServer.create({
+ const instance=await MongoMemoryServer.create({
   instance:{port:27017,ip:'127.0.0.1',storageEngine:'wiredTiger',
    dbName:'ips_academic_sandbox'},
   binary:{version,downloadDir:process.env.MONGOMS_DOWNLOAD_DIR||undefined},
   spawn:{detached:false}
  });
- const uri=mongod.getUri('ips_academic_sandbox');
+ const uri=instance.getUri('ips_academic_sandbox');
  assert.equal(new URL(uri).hostname,'127.0.0.1','MongoDB test must be localhost only');
  assert.equal(new URL(uri).port,'27017');
- for(const stage of stages)await runStage(stage);
+ return instance;
+}
+try{
+ if(await portListening(27017))
+  throw Error('Refusing to use an existing MongoDB on port 27017; this job requires its own disposable database');
+ mongod=await newIsolatedMongo();
+ for(const stage of stages){
+  if(stage.freshDatabase){
+   await mongod.stop();mongod=undefined;
+   mongod=await newIsolatedMongo();
+  }
+  await runStage(stage);
+ }
  console.log('IPS_WINDOWS_EDGE_FULL_COMPANY_QA_GREEN: genuine MongoDB 7 and real Microsoft Edge browser, no FFmpeg/recording prerequisite');
 }catch(error){
  console.error('IPS_WINDOWS_EDGE_FULL_COMPANY_QA_FAIL',error?.stack||String(error));

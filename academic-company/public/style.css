@@ -337,3 +337,5 @@ input::placeholder,textarea::placeholder{color:#a9b8c1}
 
 /* Private operating report: readable even when the workspace is narrow. */
 .report-total strong{font-size:clamp(1.5rem,3vw,2.4rem);color:#e1bd7c;line-height:1}
+
+.policy-version-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}.policy-hash{overflow-wrap:anywhere}

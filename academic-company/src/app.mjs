@@ -17,6 +17,7 @@ import {registerAcademicRoutes} from './routes-academic.mjs';
 import {registerAssignmentOfferRoutes} from './routes-assignment-offers.mjs';
 import {registerPublicContactRoutes} from './routes-public-contact.mjs';
 import {registerSupportRoutes,beginCompanyAutomation} from './routes-support.mjs';
+import {registerCompanyPolicyRoutes} from './routes-company-policy.mjs';
 import {registerOperationsRoutes} from './routes-operations.mjs';
 import {registerTelegramRoutes,telegramConfigured} from './routes-telegram.mjs';
 import {registerFinanceRoutes} from './routes-finance.mjs';
@@ -84,6 +85,8 @@ const db={
  accounts:raw.collection('academic_accounts'),
  rootCredentials:raw.collection('academic_root_credentials'),
  quotes:raw.collection('academic_quotations'),
+ documentInventory:raw.collection('academic_document_blobs.files'),
+ companyPolicies:raw.collection('academic_company_policies'),
  projects:raw.collection('academic_commissions'),
  files:raw.collection('academic_private_files'),
  messages:raw.collection('academic_case_messages'),
@@ -120,6 +123,7 @@ await Promise.all([
  db.rootCredentials.createIndex({id:1},{unique:true}),
  db.accounts.createIndex({usernameKey:1},{unique:true,partialFilterExpression:{usernameKey:{$type:'string'}}}),
  db.quotes.createIndex({studentId:1,createdAt:-1}),
+ db.quotes.createIndex({createdAt:1}),
  db.quotes.createIndex({contactEmail:1}),
   db.quotes.createIndex({'guestVerificationDelivery.status':1,'guestVerificationDelivery.nextAttemptAt':1}),
   db.quotes.createIndex({'guestReferenceDelivery.status':1,'guestReferenceDelivery.nextAttemptAt':1}),
@@ -613,6 +617,7 @@ registerAcademicRoutes(ctx);
 registerAssignmentOfferRoutes(ctx);
 registerPublicContactRoutes(ctx);
 registerSupportRoutes(ctx);
+registerCompanyPolicyRoutes(ctx);
 registerOperationsRoutes(ctx);
 registerTelegramRoutes(ctx);
 registerFinanceRoutes(ctx);

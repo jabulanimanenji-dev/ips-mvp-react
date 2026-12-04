@@ -318,12 +318,16 @@ function workspaces(c,roles,wantAdmin){
   if(r.role==='root'?admin.some(x=>!keys.has(x)):keys.size!==1||!keys.has(dept))throw Error('Queue authority does not match the authenticated scope');
   if(r.role==='root'){
    for(const tab of ['students','specialists','workforce','finance','audit'])await c.tab(tab);
+   await c.tab('policies');
+   const {policies}=await c.api('/administration/policies');
+   if(!Array.isArray(policies))throw Error('Root policy register did not load.');
+
   }else{
    for(const tab of ['inbox','notifications',...(staffAreas[dept]||[]),'support',...(r.role==='manager'?['workforce',...(dept==='governance'?['audit']:[])]:[])])await c.tab(tab);
    if(document.querySelector('.sidebar button[data-tab="root-students"],.sidebar button[data-tab="root-specialists"],.sidebar button[data-tab="reports"]'))throw Error('Employee exposed Root-only controls');
   }
  }));
- if(wantAdmin)stages.splice(1,0,stage('Nyoro reviews current department counts and filters completed jobs','Nyoro Root',async()=>{
+ if(wantAdmin)stages.splice(1,0,stage('Nyoro reviews workload, completed jobs and capacity indicators','Nyoro Root',async()=>{
   await c.go('root');
   await c.tab('reports');
   const select=days=>'button[data-action="report-period"][data-id="'+days+'"]';
@@ -334,6 +338,12 @@ function workspaces(c,roles,wantAdmin){
    typeof report.quality?.overdue!=='number'||typeof report.support?.total!=='number'||
    document.querySelector('.report-total strong')?.textContent!==String(report.completedInPeriod))
    throw Error('Reports did not load accountable aggregate records.');
+  const capacity=await c.api('/administration/report-capacity?days=7');
+  if(capacity.days!==7||!Number.isInteger(capacity.demand?.current)||
+   !Number.isInteger(capacity.specialistPool?.openSlots)||!Number.isInteger(capacity.storage?.logicalBytes)||
+   !document.querySelector('[data-ips-capacity-status="ready"]'))
+   throw Error('Root capacity indicators did not load in Reports.');
+
   await c.click(select(30));
   await c.wait(()=>document.querySelector(select(30))?.getAttribute('aria-pressed')==='true');
  }));

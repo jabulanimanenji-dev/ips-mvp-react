@@ -7,6 +7,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright';
 import mongoose from 'mongoose';
 import {hashPassword} from '../src/security.mjs';
+import {SPECIALIST_AGREEMENT_VERSION} from '../src/specialist-agreement.mjs';
 
 const origin='http://127.0.0.1:18122', dbName='ips_academic_sandbox';
 const env={...process.env,NODE_ENV:'test',IPS_ACADEMIC_MODE:'evaluation',
@@ -58,7 +59,9 @@ try{
  const manager=fixture('EMP-REPORTS-MANAGER','Fictional Reports Manager','manager','client_relations');
  const staff=fixture('EMP-REPORTS-STAFF','Fictional Reports Staff','staff','client_relations',manager.id);
  const specialist={...fixture('SPC-REPORTS','Fictional Reports Specialist','specialist',''),approved:true};
- await accounts.insertMany([student,manager,staff,specialist]);
+ await accounts.insertMany([student,manager,staff,{...specialist,
+  specialistAgreementVersion:SPECIALIST_AGREEMENT_VERSION,availabilityStatus:'available',
+  expertise:['academic-editing','thesis-dissertation'],maxConcurrentCases:5,activeAssignments:3}]);
  const ago=days=>new Date(stamp.getTime()-days*86400000);
  const marker='PRIVATE REPORTING SUBJECT SHOULD NEVER APPEAR';
  const job=(key,status,extra={})=>({id:'IPS-A-REPORT-'+key,quoteId:'IPS-Q-REPORT-'+key,
@@ -81,7 +84,10 @@ try{
   byteLength:bytes.length,blobId:upload.id});
  await con.db.collection('academic_quotations').insertMany(Array.from({length:53},(_,i)=>({
   id:'IPS-Q-REPORTS-'+i,status:'received',subject:marker,studentId:student.id,
-  createdAt:i<52?ago(1):stamp,updatedAt:stamp,synthetic:true})));
+  createdAt:i<52?ago(1):stamp,updatedAt:stamp,synthetic:true,
+  serviceId:'academic-editing',...(i===0?{serviceIds:['academic-editing','thesis-dissertation']}: {})})));
+ await con.db.collection('academic_quotations').insertOne({id:'IPS-Q-REPORT-PRIOR',status:'clarify',
+  studentId:student.id,subject:marker,serviceId:'thesis-dissertation',createdAt:ago(10),updatedAt:stamp,synthetic:true});
  await con.db.collection('academic_support_cases').insertOne({id:'IPS-S-REPORT-FIXTURE',ownerId:student.id,
   subject:marker,status:'open',updatedAt:ago(1),createdAt:ago(1),synthetic:true});
  const executablePath=process.env.IPS_TOUR_BROWSER_EXECUTABLE;
@@ -89,14 +95,31 @@ try{
  const [rc,sc,mc,ac,xc,gc]=await Promise.all(Array.from({length:6},()=>browser.newContext()));
  const rp=await signIn(rc,env.ROOT_EMAIL,env.ROOT_PASSWORD),sp=await signIn(sc,student.email,pw);
  const m=await signIn(mc,manager.email,pw),a=await signIn(ac,staff.email,pw),x=await signIn(xc,specialist.email,pw);
- const path='/administration/reports';
+ const path='/administration/reports',capacityPath='/administration/report-capacity';
  await call(gc,path,401);
+ await call(gc,capacityPath,401);
  for(const [ctx,page] of [[sc,sp],[mc,m],[ac,a],[xc,x]]){
   await call(ctx,path+'?days=90',403);
+  await call(ctx,capacityPath+'?days=90',403);
   assert.equal(await page.locator('[data-tab=reports]').count(),0);
  }
  await call(rc,path+'?days=1',400);
  await call(rc,path+'?days=7&days=30',400);
+ await call(rc,capacityPath+'?days=0',400);
+ await call(rc,capacityPath+'?days=7&days=30',400);
+ const recent=await call(rc,capacityPath+'?days=7',200);
+ const service=id=>recent.byService.find(x=>x.id===id);
+ assert.deepEqual(recent.demand,{current:53,prior:1,unclassifiedCurrent:0,unclassifiedPrior:0});
+ assert.deepEqual(recent.specialistPool,{withOpenSlots:1,openSlots:1});
+ assert.deepEqual([service('academic-editing').requests,service('thesis-dissertation').requests,
+  service('thesis-dissertation').previousRequests,service('thesis-dissertation').openSlots],[53,1,1,1]);
+ assert.equal(recent.storage.logicalBytes,bytes.length);
+ assert.equal(recent.storage.retainedUploads.current.bytes,bytes.length);
+ const capacityText=JSON.stringify(recent);
+ for(const privateValue of [marker,specialist.name,student.id,student.email,'reporting-demo.txt'])
+  assert.ok(!capacityText.includes(privateValue));
+ const capacityHeaders=(await rc.request.get(origin+'/api'+capacityPath)).headers();
+ assert.match(capacityHeaders['cache-control'],/private/);assert.match(capacityHeaders['cache-control'],/no-store/);
  const by=(days)=>call(rc,path+'?days='+days,200);
  for(const [day,count] of [[7,1],[30,2],[90,3]]){
   const report=await by(day);
@@ -117,6 +140,11 @@ try{
  await count.getByText('1',{exact:true}).waitFor();
  assert.equal(await seven.getAttribute('aria-pressed'),'true');
  assert.equal(await seven.evaluate(el=>document.activeElement===el),true);
+ await rp.getByRole('heading',{name:'Demand, staffing and storage planning'}).waitFor();
+ await rp.getByText('Compare demand and declared availability by service',{exact:true}).click();
+ await rp.getByText('Thesis & Dissertation Guidance',{exact:true}).last().waitFor();
+ await rp.getByText('Logical file bytes exclude deleted files',{exact:false}).waitFor();
+ await rp.getByText('Planning example:',{exact:true}).waitFor();
  await rp.screenshot({path:join(out,'01-nyoro-report-before-student-acceptance.png')});
  await sp.locator('.sidebar [data-tab=commissions]').click();
  await sp.locator('[data-action=commission-open][data-id="'+waiting.id+'"]').click();
@@ -143,7 +171,7 @@ try{
  await writeFile(join(out,'reports-result.json'),JSON.stringify({
   source:env.RENDER_GIT_COMMIT,windowsDays:[7,30,90],initialCounts:[1,2,3],afterActualFictionalStudentAcceptance:[2,3,4],
   wholeQueue:53,overdueIntake:52,authorized:'Nyoro Root only', nonRootDenied:['Guest','Student','Specialist','Manager','Staff'],
-  currentCase:waiting.id,historicalUndatedExcluded:1,keptPrivate:true,mobileWidth:390,paymentChanged:false
+  currentCase:waiting.id,historicalUndatedExcluded:1,keptPrivate:true,mobileWidth:390,paymentChanged:false,operatingCapacity:recent
  },null,2)+String.fromCharCode(10));
  console.log('IPS_ROOT_REPORTS_GREEN: real MongoDB counts, three periods, 53-record queue, fresh authenticated Student acceptance, Root-only scope, keyboard and mobile.');
 }catch(error){console.error(logs);throw error}

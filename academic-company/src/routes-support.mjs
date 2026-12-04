@@ -1,3 +1,4 @@
+import {collectOperatingCapacity} from './operating-capacity.mjs';
 import {isIncident,incidentState,openIncident,incidentFence,incidentContainment,incidentDecision} from './security-incident.mjs';
 import {deliveryExceptionStates} from './communication-identity.mjs';
 import {currentDeliveryAuthority} from './communication-consent.mjs';
@@ -465,6 +466,15 @@ export function registerSupportRoutes(ctx){
   const p=await db.notifications.updateOne({id:req.params.id,accountId:req.actor.id},{$set:{read:true}});
   if(!p.matchedCount)return res.status(404).json({error:'Notification not found.'});
   res.json({success:true});
+ }));
+ // Capacity indicators are isolated from the basic Reports request.
+ app.get('/api/administration/report-capacity',wrap(async(req,res)=>{
+  res.setHeader('Cache-Control','private, no-store');
+  if(!authorize(req,res,['root']))return;
+  const requested=req.query.days??'30';
+  if(typeof requested!=='string'||!['7','30','90'].includes(requested))
+   return res.status(400).json({error:'Choose a report period of 7, 30 or 90 days.'});
+  res.json(await collectOperatingCapacity(db,now(),Number(requested)));
  }));
  // Reports contain only aggregate counts, never case names, identities or messages.
  app.get('/api/administration/reports',wrap(async(req,res)=>{
