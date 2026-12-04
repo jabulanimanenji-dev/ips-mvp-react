@@ -1,6 +1,7 @@
 /* Owner-launched evidence chapters. Each business write happens through the real
  * review UI, on a fresh fictional case or ticket. No live provider calls. */
 import {guestIntake,specialistIntake} from './academic-tour-intake.js';
+import {financeStages} from './academic-tour-finance.js';
 import {createTourStages} from './academic-tour-stages.js';
 
 const stage=(label,actor,run,witnesses=[])=>({label,actor,run,witnesses});
@@ -14,7 +15,8 @@ export const chapters=Object.freeze([
  {id:'privacy',label:'6 · Privacy request & retention review',summary:'Student requests a review, Governance records the retention decision, and Specialist cannot see it. No records are deleted.'},
  {id:'workforce',label:'7 · Department transfer & role changes',summary:'Root governs a new fictional employee through suspension, transfer, promotion, reactivation and audited closure.'},
  {id:'guest',label:'8 · Guest enquiry, document & offer',summary:'No account required: verify a fictional enquiry, attach supporting work, review and revise an offer, then close without payment.'},
- {id:'onboarding',label:'9 · Specialist application & recovery',summary:'Apply and sign the agreement, verify email, recover pending access and complete document review before Specialist workspace access.'}
+ {id:'onboarding',label:'9 · Specialist application & recovery',summary:'Apply and sign the agreement, verify email, recover pending access and complete document review before Specialist workspace access.'},
+ {id:'finance',label:'10 · Billing concerns & Specialist work',summary:'Work records, written Finance decisions and truthful billing without payments, receipts or payouts.'}
 ]);
 
 function corrections(c){
@@ -261,6 +263,21 @@ export function createChapterStages(id,c,roles){
  if(id==='workforce')return workforce(c,roles);
  if(id==='guest')return guestIntake(c);
  if(id==='onboarding')return specialistIntake(c);
+ if(id==='finance')return [...createTourStages(c),...financeStages(c)];
  if(id==='accounts'||id==='administration')return workspaces(c,roles,id==='administration');
  throw Error('Unknown IPS tour chapter');
+}
+
+// The continuous review reuses the same completed academic case for Finance.
+export function createCompleteReviewPlan(createContext,roles){
+ const chaptersById=new Map(chapters.map(c=>[c.id,c]));
+ const order=['guest','onboarding','connected','finance','corrections','support','privacy','workforce','accounts','administration'];
+ let caseContext;
+ return order.flatMap(id=>{
+  const ctx=id==='finance'?caseContext:createContext();
+  if(id==='connected')caseContext=ctx;
+  let stages=id==='finance'?financeStages(ctx):createChapterStages(id,ctx,roles);
+  return stages.map((s,i)=>({...s,ctx,chapterId:id,chapter:chaptersById.get(id).label,
+   chapterStep:i+1,chapterTotal:stages.length}));
+ });
 }

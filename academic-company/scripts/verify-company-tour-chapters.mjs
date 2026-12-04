@@ -59,7 +59,7 @@ try{
  assert.equal(await new Promise(resolve=>seed.once('close',resolve)),0,'Fictional seeding failed: '+seedLogs);
  const chrome=process.env.IPS_TOUR_BROWSER_EXECUTABLE;
  browser=await chromium.launch({...(chrome?{executablePath:chrome}:{channel:'chrome'}),headless:true,args:['--no-sandbox']});
- const expected={connected:15,corrections:19,support:6,accounts:2,administration:15,privacy:3,workforce:5,guest:6,onboarding:6};
+ const expected={connected:15,corrections:19,support:6,accounts:2,administration:15,privacy:3,workforce:5,guest:6,onboarding:6,finance:21,full:84};
  const validate=async(chapter)=>{
   const context=await browser.newContext({acceptDownloads:true});
   const page=await context.newPage();const writes=[];
@@ -70,7 +70,7 @@ try{
   try{
    await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
    await page.getByRole('button',{name:'Company tour',exact:true}).click();
-   await page.locator('#ips-tour-select').selectOption(chapter);
+   if(chapter!=='full')await page.locator('#ips-tour-select').selectOption(chapter);
    if(process.env.IPS_TOUR_TRACE==='true')await page.evaluate(()=>{
     let last='';const trace=()=>{const status=document.querySelector('#ips-tour-state')?.textContent,
      step=document.querySelector('#ips-tour-chapter')?.textContent;const next=status+' '+step;
@@ -79,9 +79,19 @@ try{
    });
    await page.waitForFunction(()=>document.querySelector('#ips-tour-state')?.textContent?.startsWith('IDLE'),null,{timeout:10000});
    assert.deepEqual(writes,[],'Loading and selecting a chapter must not start a tour');
-   await page.locator('#ips-company-tour [data-tour-control="start"]').click();
+   const launch=page.locator('#ips-company-tour [data-tour-control="'+(chapter==='full'?'full':'start')+'"]');
+   await launch.evaluate(el=>el.click());
+   assert.equal(await page.locator('#ips-tour-state').innerText(),'IDLE','A synthetic click must not start a tour');
+   assert.deepEqual(writes,[],'Synthetic initiation cannot write business records');
+   assert.equal(await page.locator('#ips-tour-decision').isVisible(),false);
+   await launch.click();
    assert.equal(await page.locator('#ips-tour-select').isEnabled(),false,'A running chapter must not be swappable');
-   await page.waitForFunction(()=>/^(COMPLETE|FAILED|STOPPED)/.test(document.querySelector('#ips-tour-state')?.textContent||''),null,{timeout:260000});
+   if(chapter==='full'){
+    const pause=page.getByRole('button',{name:'Pause',exact:true});await pause.click();
+    assert.equal(await page.locator('#ips-tour-state').innerText(),'PAUSED');
+    await page.getByRole('button',{name:'Resume',exact:true}).click();
+   }
+   await page.waitForFunction(()=>/^(COMPLETE|FAILED|STOPPED)/.test(document.querySelector('#ips-tour-state')?.textContent||''),null,{timeout:chapter==='full'?1020000:285000});
    const status=await page.locator('#ips-tour-state').innerText();
    assert.equal(status,'COMPLETE',chapter+': '+status);
    const acquired=page.waitForEvent('download');
@@ -93,6 +103,27 @@ try{
    assert.equal(result.passed,expected[chapter]);
    assert.equal(result.totalStages,expected[chapter]);
    assert.equal(result.manualStart,true);
+   assert.equal(result.fullAvailableSequence,chapter==='full');
+   assert.equal(result.companyOwnerAccepted,false);
+   assert.equal(result.unverifiedBrowserDemoFeedback,null);
+   if(chapter==='full'){
+    assert.equal(result.completedChapters.length,10);
+    assert.deepEqual(result.results.map(x=>x.step),Array.from({length:84},(_,i)=>i+1));
+    assert.equal(result.results.at(-1).chapterId,'home-recovery');
+    const connected=result.results.find(x=>x.chapterId==='connected'&&x.commissionId);
+    assert.ok(connected);
+    assert.ok(result.results.filter(x=>x.chapterId==='finance').every(x=>x.commissionId===connected.commissionId));
+    assert.ok(await page.locator('#app main.public-site .hero').isVisible());
+    assert.equal((await context.request.get(origin+'/api/session')).status(),401);
+    const reject=page.getByRole('button',{name:'Flag changes needed'});
+    await reject.evaluate(el=>el.click());
+    assert.equal(await reject.isEnabled(),true,'Synthetic feedback cannot record an outcome');
+    await reject.click();
+    await page.getByText('Changes flagged. Saved in this browser; included in the exported evidence.').waitFor();
+    assert.equal(await page.getByRole('button',{name:'Accept demo sequence'}).isEnabled(),false);
+    const saved=await page.evaluate(key=>JSON.parse(localStorage.getItem('ips-2026-public-demo-review:'+key)),env.RENDER_GIT_COMMIT);
+    assert.equal(saved.verifiedOwner,false);assert.equal(saved.runId,result.runId);
+   }
    assert.equal(result.entire409ScenarioRegisterAccepted,false);
    assert.equal(result.realResendVerified,false);
    assert.equal(result.realTelegramVerified,false);
@@ -127,7 +158,7 @@ try{
   }catch(err){await page.screenshot({path:join(output,chapter+'-failure.png')}).catch(()=>{});throw err}
   finally{await context.close()}
  };
- const chosen=(process.env.IPS_TOUR_TEST_CHAPTERS||'corrections,support,accounts,administration,privacy,workforce,guest,onboarding').split(',');
+ const chosen=(process.env.IPS_TOUR_TEST_CHAPTERS||'corrections,support,accounts,administration,privacy,workforce,guest,onboarding,finance').split(',');
  assert.ok(chosen.every(c=>Object.hasOwn(expected,c)));assert.equal(new Set(chosen).size,chosen.length);
  const results=await Promise.allSettled(chosen.map(validate));
  for(let i=0;i<results.length;i++)if(results[i].status==='rejected'){

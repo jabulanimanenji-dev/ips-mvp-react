@@ -67,7 +67,9 @@ app.use((req,res,next)=>{
  }
  next();
 });
-await mongoose.connect(env.MONGODB_URI,{dbName:config.dbName,serverSelectionTimeoutMS:12000});
+// A reachable socket that has stopped answering is not a ready database.
+await mongoose.connect(env.MONGODB_URI,{dbName:config.dbName,serverSelectionTimeoutMS:12000,
+ socketTimeoutMS:12000,waitQueueTimeoutMS:8000});
 const raw=mongoose.connection.db;
 if(config.production){
  const controls=await raw.collection('academic_release_controls')
@@ -389,29 +391,29 @@ async function notifyQuotation(q,message,kind='quotation'){
     read:false,createdAt:now()}},{upsert:true});
  }
 }
-async function resolveActor(req){
+async function resolveActor(req,signal){
  const token=security.read(req);
  if(!token)return null;
  if(token.role==='root'){
   if(token.id!==rootEmail)return null;
   const root=await db.rootCredentials.findOne({id:rootEmail,sessionVersion:token.version},
-   {projection:{id:1}});
+   {projection:{id:1},signal});
   return root?{id:rootEmail,email:rootEmail,name:'Nyoro',role:'root',status:'active',
    verified:true,department:'',approved:true}:null;
  }
- const row=await db.accounts.findOne({id:token.id,status:'active',verified:true,sessionVersion:token.version});
+ const row=await db.accounts.findOne({id:token.id,status:'active',verified:true,sessionVersion:token.version},{signal});
  if(!row||row.reviewWorkforceOnly===true||token.role!==row.role||!['student','specialist','manager','staff'].includes(row.role))return null;
  if(row.role==='specialist'&&row.approved!==true)return null;
  // A permanently departed or missing reporting manager cannot authorize a
  // late staff relationship. Temporary suspension remains a Root coverage issue.
  if(row.role==='staff'&&!await db.accounts.findOne({id:row.managerId,role:'manager',
-   department:row.department,verified:true,status:{$in:['active','suspended']}},{projection:{id:1}}))return null;
+   department:row.department,verified:true,status:{$in:['active','suspended']}},{projection:{id:1},signal}))return null;
  const actor=publicAccount(row);
  // Resolve team authority afresh on every authenticated request. The scope
  // is server-only and non-enumerable so it never leaks into /api/session.
  if(row.role==='manager'){
   const team=await db.accounts.find({role:'staff',managerId:row.id,department:row.department},
-   {projection:{id:1,_id:0}}).toArray();
+   {projection:{id:1,_id:0},signal}).toArray();
   Object.defineProperty(actor,'managedStaffIds',{value:team.map(x=>x.id),enumerable:false});
  }
  return actor;
@@ -427,9 +429,18 @@ function department(req,res,allowed){
  if(!allowed.includes(req.actor.department)){res.status(403).json({error:'Another IPS department is responsible for this action.'});return false}
  return true;
 }
+const databaseUnavailable=e=>new Set(['TimeoutError','AbortError','MongoNetworkError','MongoNetworkTimeoutError',
+ 'MongoServerSelectionError','MongoServerClosedError','MongoNotConnectedError','WaitQueueTimeoutError',
+ 'MongoPoolClearedError','MongoOperationTimeoutError']).has(e?.name);
+const retryAfterDatabase=res=>res.set('Retry-After','5').status(503).json({
+ error:'IPS could not confirm database access. Check the current record before retrying.'
+});
 function wrap(handler){return async(req,res)=>{try{await handler(req,res)}catch(e){
  console.error('IPS Academic Services operation failed',e?.name||'Error');
- if(!res.headersSent)res.status(500).json({error:'IPS could not confirm the operation. Reload the current record before retrying.'});
+ if(!res.headersSent){
+  if(databaseUnavailable(e))return retryAfterDatabase(res);
+  res.status(500).json({error:'IPS could not confirm the operation. Reload the current record before retrying.'});
+ }
 }}}
 const inspectAcademicUpload=buffer=>inspectAcademicFile(buffer,{env,sandbox:config.sandbox});
 const ctx={app,db,documentBucket,inspectAcademicUpload,env,config,security,throttle,sendEmail,sendTelegram,rootEmail,notify,notifyQuotation,audit,authorize,department,wrap,now,uid};
@@ -476,7 +487,11 @@ app.post('/api/review/enter',wrap(async(req,res)=>{
  return res.json({fictionalOnly:true,account:publicAccount(a)});
 }));
 app.get('/api/health',wrap(async(_req,res)=>{
- const databaseReady=mongoose.connection.readyState===1;
+  let databaseReady=false;
+ if(mongoose.connection.readyState===1){
+  try{const health=await raw.command({ping:1},{signal:AbortSignal.timeout(3500)});databaseReady=health.ok===1}
+  catch{databaseReady=false}
+ }
  return res.status(databaseReady?200:503).json({
  ready:databaseReady,
  product:'IPS Academic Services',identity:'academic-services-only',release:'academic-company-2026-v1',
@@ -501,7 +516,8 @@ app.get('/api/catalogue',(_req,res)=>res.json({
 app.use('/api',async(req,res,next)=>{
  if(req.path==='/health'||req.path==='/catalogue')return next();
  try{
-  req.actor=await resolveActor(req);
+  const signal=AbortSignal.timeout(6500);
+  req.actor=await resolveActor(req,signal);
   const targetId=String(req.get('X-IPS-Root-Workspace-Target')||'');
   if(!targetId)return next();
   if(req.actor?.role!=='root')return res.status(403).json({error:'Only Nyoro Root Admin can open assisted academic workspaces.'});
@@ -528,14 +544,17 @@ app.use('/api',async(req,res,next)=>{
   if(!permittedRead&&!rootOfficialMessage&&!evaluationAction)
    return res.status(403).json({error:'Root can inspect and coordinate here. Identity, consent, personal settings and client acceptance cannot be forged.'});
   const target=await db.accounts.findOne({id:targetId,role:{$in:['student','specialist']},
-   verified:true,status:'active',...(targetId.startsWith('SPC')?{approved:true}:{})});
+   verified:true,status:'active',...(targetId.startsWith('SPC')?{approved:true}:{})},{signal});
   if(!target)return res.status(404).json({error:'Selected academic workspace is inactive or unavailable.'});
   if(evaluationAction&&target.synthetic!==true)return res.status(403).json({error:'Assisted Student/Specialist simulations require fictional review identities.'});
   req.rootOperatorId=rootEmail;
   req.actor={...publicAccount(target),rootAssistedBy:rootEmail,rootEvaluation:config.sandbox&&target.synthetic===true};
   if(rootOfficialMessage)req.rootOfficialMessage=true;
   next();
- }catch{res.status(503).json({error:'Root workspace authorization could not be verified.'})}
+ }catch(e){
+  if(databaseUnavailable(e))return retryAfterDatabase(res);
+  res.status(503).json({error:'This workspace authorization could not be verified.'});
+ }
 });
 // The fictional commissioning route must be AFTER the real /api authentication
 // middleware. Mounting it earlier leaves req.actor unset and always returns 401.

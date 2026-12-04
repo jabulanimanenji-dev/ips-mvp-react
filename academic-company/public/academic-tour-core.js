@@ -17,7 +17,7 @@ export function createTourContext(roles,control) {
  };
  ctx.api=async(path,body)=>{
   await control.gate();const res=await fetch('/api'+path,{method:body===undefined?'GET':'POST',
-   credentials:'same-origin',cache:'no-store',
+   credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(16000),
    headers:body===undefined?{}:{'Content-Type':'application/json'},
    body:body===undefined?undefined:JSON.stringify(body)});
   const data=await res.json().catch(()=>({}));
@@ -31,7 +31,7 @@ export function createTourContext(roles,control) {
      /^\/administration\/people\/EMP-TOUR-WORKFORCE-[A-F0-9]{18}\/(?:history|workforce-change)$/.test(path)))
    throw Error('Unsupported denial demonstration');
   await control.gate();
-  const res=await fetch('/api'+path,{credentials:'same-origin',cache:'no-store'});
+  const res=await fetch('/api'+path,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(12000)});
   if(res.status!==expected)throw Error('Expected HTTP '+expected+' from isolated record; got '+res.status);
  };
  ctx.beforeAction=async()=>{await ctx.wait(()=>document.getElementById('app')?.dataset.ipsBusy!=='true',30000,'previous application action to settle');await control.gate()};
@@ -49,7 +49,8 @@ export function createTourContext(roles,control) {
   // detach the original button before .click(), especially over cloud latency.
   const node=await ctx.wait(()=>document.querySelector(selector));
   node.scrollIntoView({block:'center'});
-  await sleep(220);
+  node.classList.add('ips-tour-target');
+  try{await sleep(control.visibleDelay?.()||220)}finally{node.classList.remove('ips-tour-target')}
   const live=await ctx.wait(()=>{
    const fresh=document.querySelector(selector);
    return fresh?.isConnected&&!fresh.disabled?fresh:false;
@@ -70,8 +71,13 @@ export function createTourContext(roles,control) {
  ctx.submitForm=async(resolve,values={},prepare,expected='real form')=>{
   await ctx.beforeAction();
   const first=await ctx.wait(resolve,20000,expected);
-  for(const [name,value] of Object.entries(values))ctx.set(first,name,value);
-  await sleep(500);await ctx.beforeAction();
+  first.scrollIntoView({block:'center'});
+  first.classList.add('ips-tour-target');
+  try{
+   for(const [name,value] of Object.entries(values))ctx.set(first,name,value);
+   await sleep((control.visibleDelay?.()||220)+280);
+  }finally{first.classList.remove('ips-tour-target')}
+  await ctx.beforeAction();
   // Reacquire the exact live form after the final pause and any asynchronous render.
   // The actual requestSubmit executes once, only on the current form.
   await ctx.wait(async()=>{

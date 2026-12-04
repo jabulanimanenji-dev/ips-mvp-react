@@ -554,7 +554,7 @@ function filterWorklist(reset=false){
  if(prev)prev.disabled=state.workPage===0;
  if(next)next.disabled=state.workPage>=pages-1;
 }
-const record=(heading,desc,id,stage,buttons='')=>'<article class="record"><div><h3>'+e(heading)+'</h3><p>'+e(short(desc))+'</p><small class="subtle">'+e(id)+'</small></div><aside>'+stat(stage)+buttons+'</aside></article>';
+const record=(heading,desc,id,stage,buttons='',decision='')=>'<article class="record"><div><h3>'+e(heading)+'</h3><p>'+e(short(desc))+'</p>'+(decision?'<p class="record-decision pre-wrap"><strong>Finance decision:</strong> '+e(decision)+'</p>':'')+'<small class="subtle">'+e(id)+'</small></div><aside>'+stat(stage)+buttons+'</aside></article>';
 async function loadTab(activeEpoch){
  const a=state.rootLens?.account||state.account,tab=state.tab;
  const target=root.querySelector('#workbody');if(!target)return;
@@ -925,7 +925,7 @@ async function loadTab(activeEpoch){
     empty('Accepted academic quotations will appear here. You have no issued invoices or receipts.'))+
    panel('Written billing concerns','Contact IPS privately about a billing record.',
     disputes.disputes.length?'<div class="small-list">'+disputes.disputes.map(d=>
-     record('Billing concern',d.reason,d.id,d.status)).join('')+'</div>':'')+
+     record('Billing concern',d.reason,d.id,d.status,'',d.decisionNote)).join('')+'</div>':'')+
    (result.records.length&&!rootAssisted?
     panel('Open a billing concern','No payments are currently processed, so there are no refunds to initiate.',
     form('billing-dispute',
@@ -938,7 +938,7 @@ async function loadTab(activeEpoch){
   html=panel('Specialist work records','Record genuine work against an assigned academic commission. Finance will review it; no payout is available.',
    logs.logs.length?'<div class="small-list">'+logs.logs.map(log=>
     record('Time record · '+e(log.minutes)+' minutes',log.summary+' · '+log.workDate,
-     log.id,log.status)).join('')+'</div>':empty('No time records submitted.'))+
+     log.id,log.status,'',log.decisionNote)).join('')+'</div>':empty('No time records submitted.'))+
     (!rootAssisted&&active.length?
      panel('Submit work time','Submissions are auditable, and repeated requests are idempotent.',
       form('work-log',

@@ -8,7 +8,7 @@ export function createTourStages(c) {
  stage('Student submits one actual academic enquiry','Student',async()=>{
   await c.go('student');
   await c.click('[data-nav="quote"]');
-  c.subject='[IPS-TOUR] Editorial research '+Date.now().toString(36).toUpperCase();
+  c.subject='[IPS-TOUR] Editorial research '+crypto.randomUUID().slice(0,12).toUpperCase();
   await c.submit('student-quote',{
    serviceId:'academic-editing',academicLevel:'Undergraduate',
    subject:c.subject,deadline:c.date(45),

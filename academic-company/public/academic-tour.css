@@ -36,3 +36,11 @@
 #ips-company-tour label[for="ips-tour-select"]{display:block;color:#f3dfb2;font-weight:650;margin-top:8px}
 #ips-tour-select{display:block;width:100%;margin:4px 0;padding:6px;color:#f5f4ed;background:#20384d;border:1px solid #77909e;border-radius:6px;font:inherit}
 #ips-company-tour :is(button,select):focus-visible{outline:2px solid #ffe6a1;outline-offset:3px}
+/* A visible moment on the real control, rather than a synthetic screen. */
+.ips-tour-target{outline:2px solid #e8ca85!important;outline-offset:3px;scroll-margin-block:50px}
+#ips-company-tour summary{cursor:pointer;color:#f3dfb2}
+#ips-company-tour [data-tour-control=full]{width:100%;margin:2px 0}
+#ips-company-tour #ips-tour-decision{border-top:1px solid #b7975b;padding-top:6px;margin-top:8px}
+#ips-company-tour.running #ips-tour-select,#ips-company-tour.running label[for=ips-tour-select],
+#ips-company-tour.running [data-tour-control=full],#ips-company-tour.running [data-tour-control=start]{display:none}
+@media(min-width:1200px){body.ips-tour-expanded .hero,body.ips-tour-expanded main.auth{padding-right:390px}}
