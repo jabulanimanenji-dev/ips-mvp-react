@@ -2475,6 +2475,50 @@ try{
   const history=await db.collection('academic_support_cases').findOne({id:downloadSupport.id});
   assert.deepEqual(history.diagnosisHistory.map(x=>x.code),['document_access_unavailable','document_download_ready','document_integrity_mismatch','document_storage_unavailable','document_download_ready']);
   console.log('SCENARIO WITNESS U03: exact authorized GridFS download checked before and after QA, corruption and missing storage fail honestly, original bytes verified after restoration; unrelated account denied');
+  const releaseBefore=await db.collection('academic_commissions').findOne({id:secondCommissionId});
+  const storedChunks=db.collection('academic_document_blobs.chunks');
+  const chunksByN=await storedChunks.find({files_id:record.blobId}).sort({n:1}).toArray();
+  const urlExact=url+'/api/academic/files/'+record.id;
+  const responseFor=(cookie)=>fetch(urlExact,{headers:{Cookie:cookie},signal:AbortSignal.timeout(20000)});
+  const removeTemporarily=async(chunk,fn)=>{
+   assert.equal((await storedChunks.deleteOne({_id:chunk._id,files_id:record.blobId})).deletedCount,1);
+   try{return await fn();}
+   finally{await storedChunks.insertOne(chunk);}
+  };
+  // Do not change the academic file, commission, blob pointer or digest.
+  // Remove only an isolated test storage segment, then replace the exact BSON bytes.
+  await removeTemporarily(chunksByN[0],async()=>{
+   const down=await responseFor(studentCookie);
+   assert.equal(down.status,503);
+   assert.equal(down.headers.get('content-disposition'),null,'Do not present a storage error as a valid downloadable attachment');
+   assert.equal((await down.json()).error,'Private academic document storage is unavailable.');
+   assert.equal((await responseFor(otherCookie)).status,403);
+   assert.equal((await call(diagnose,withAuth(rootCookie,{}))).data.diagnosis.code,'document_storage_unavailable');
+   if(browserCase)await browserCase.privateDownloadInterrupted({origin:url,student:studentCookie,employee:staffCookie,
+    commissionId:secondCommissionId,fileId:record.id,caseId:downloadSupport.id,partial:false});
+   else{
+    await call('/support/'+downloadSupport.id+'/claim',withAuth(staffCookie,{}));
+    assert.equal((await call(diagnose,withAuth(staffCookie,{}))).data.diagnosis.code,'document_storage_unavailable');
+   }
+  });
+  await removeTemporarily(chunksByN.at(-1),async()=>{
+   const interrupted=await responseFor(studentCookie);
+   if(interrupted.status===200)await assert.rejects(interrupted.arrayBuffer());
+   else{assert.equal(interrupted.status,503);assert.equal(interrupted.headers.get('content-disposition'),null);await interrupted.json();}
+   if(browserCase)await browserCase.privateDownloadInterrupted({origin:url,student:studentCookie,
+    commissionId:secondCommissionId,fileId:record.id,partial:true});
+  });
+  if(browserCase)await browserCase.privateDownloadRestored({origin:url,student:studentCookie,employee:staffCookie,
+   commissionId:secondCommissionId,fileId:record.id,caseId:downloadSupport.id,filename:record.filename,checksum,length:bytes.length});
+  const after=await responseFor(studentCookie);
+  assert.equal(after.status,200);assert.deepEqual(Buffer.from(await after.arrayBuffer()),bytes);
+  assert.equal((await responseFor(otherCookie)).status,403);
+  const repro=await privateFiles.findOne({id:record.id});
+  for(const key of ['id','blobId','sha256','byteLength','filename'])assert.deepEqual(repro[key],record[key]);
+  const releaseAfter=await db.collection('academic_commissions').findOne({id:secondCommissionId});
+  for(const key of ['status','paymentStatus','releasedFileId','releasedFileHistory','studentId','specialistId','revisionCount'])assert.deepEqual(releaseBefore[key],releaseAfter[key]);
+  console.log('SCENARIO WITNESS T09 D04: isolated GridFS first/last segment interruptions, no successful partial download, accountable Support diagnosis, byte-for-byte original restoration and unchanged access/commission/payment.');
+
  });
  await assertCheck('Nyoro Root receives one-use recovery email, revokes old sessions and remains non-deletable',async()=>{
   const rootMail=vars.ROOT_EMAIL,firstSession=rootCookie;

@@ -2,6 +2,7 @@
 // One case, one visible conversation and document tray; Root can intervene without
 // copying an account's password, signing as a client or exposing private vendor details.
 import crypto from 'node:crypto';
+import {sendPrivateDocument} from './private-document-read.mjs';
 import express from 'express';
 import {publicDocument,normalizeFilename,validEmail,email} from './security.mjs';
 import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
@@ -75,17 +76,6 @@ export function registerOperationsRoutes(ctx){
    writer.end(buffer);
   });
   return {blobId,byteLength:buffer.length,sha256};
- };
- const streamPrivateBlob=(res,file)=>{
-  if(file.blobId){
-   if(Number.isSafeInteger(file.byteLength))res.set('Content-Length',file.byteLength);
-   const reader=documentBucket.openDownloadStream(file.blobId);
-   reader.on('error',()=>{
-    if(!res.headersSent)res.status(503).json({error:'Private academic document storage is unavailable.'});
-    else res.destroy();
-   });
-   reader.pipe(res);
-  }else res.send(Buffer.from(file.fileData?.buffer||file.fileData));
  };
  const verifyScan=async(res,buffer)=>{
   const result=await inspectAcademicUpload(buffer);
@@ -494,7 +484,7 @@ export function registerOperationsRoutes(ctx){
   res.set('Content-Type',file.mime).set('Content-Disposition','attachment; filename="'+file.filename+'"')
    .set('Cache-Control','private,no-store').set('X-Content-Type-Options','nosniff')
    .set('X-Content-SHA256',file.sha256);
-  streamPrivateBlob(res,file);
+  sendPrivateDocument(res,documentBucket,file);
  }));
  // De-identified research material is not a general case attachment. Keep
  // it out of standard lists, support links, and external supplier channels.
@@ -581,7 +571,7 @@ export function registerOperationsRoutes(ctx){
   await audit(req.actor,'academic_research_reference_download_authorized',p.id,{fileId:f.id,sha256:f.sha256});
   res.set('Content-Type','text/plain; charset=utf-8').set('Content-Disposition','attachment; filename="'+f.filename+'"')
    .set('Cache-Control','private,no-store').set('X-Content-Type-Options','nosniff').set('X-Content-SHA256',f.sha256);
-  streamPrivateBlob(res,f);
+  sendPrivateDocument(res,documentBucket,f);
  }));
  app.post('/api/operations/:id/upload-reference-binary',
   express.raw({type:'application/octet-stream',limit:'21mb'}),wrap(async(req,res)=>{

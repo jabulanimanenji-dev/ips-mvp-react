@@ -1,5 +1,6 @@
 // IPS Academic Services: genuine scoped academic enquiries, cases, commissions and QA.
 import crypto from 'node:crypto';
+import {sendPrivateDocument} from './private-document-read.mjs';
 import express from 'express';
 import {PRIVACY_NOTICE_VERSION,ACADEMIC_INTEGRITY_VERSION,email,validEmail,validUsername,publicDocument,normalizeFilename,validToken,strongToken} from './security.mjs';
 import {guestReferenceEligibility,guestReferenceAccess,guestReferenceSummary} from './guest-reference.mjs';
@@ -956,17 +957,7 @@ export function registerAcademicRoutes(ctx){
   res.setHeader('Content-Disposition','attachment; filename="'+file.filename+'"');
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('X-Content-SHA256',file.sha256);
-  if(file.blobId){
-   if(Number.isSafeInteger(file.byteLength))res.setHeader('Content-Length',file.byteLength);
-   const stream=documentBucket.openDownloadStream(file.blobId);
-   stream.on('error',()=>{
-    if(!res.headersSent)res.status(503).json({error:'Private academic document storage is unavailable.'});
-    else res.destroy();
-   });
-   stream.pipe(res);
-   return;
-  }
-  res.send(Buffer.from(file.fileData?.buffer||file.fileData));
+  sendPrivateDocument(res,documentBucket,file);
  }));
  // Written central relay: clients and specialists send to IPS; the company forwards deliberately.
  const messageFilter=(a,p)=>a.role==='root'||adminOf(a,p)?{}:

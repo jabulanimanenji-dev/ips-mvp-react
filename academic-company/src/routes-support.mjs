@@ -4,6 +4,7 @@ import {recoverChallengeDeliveries} from './challenge-delivery.mjs';
 // Central IPS communications, support ownership, academic queues and safe automation.
 import {publicDocument} from './security.mjs';
 import crypto from 'node:crypto';
+import {sendPrivateDocument} from './private-document-read.mjs';
 import {contextCategories,establishSupportContext,diagnoseSupport,checkStoredDocument,disputedQualityArtifact} from './support-context.mjs';
 import {reviewCategories,artifactReview,ordinarySupport,independentSupport,excluded,reviewActor,reviewDepartment,supportFilter,canSeeSupport,reviewFence,priorParticipants,supportView} from './support-review.mjs';
 import {reconcileResendDelivery} from './routes-resend-webhook.mjs';
@@ -167,12 +168,7 @@ export function registerSupportRoutes(ctx){
   res.setHeader('Cache-Control','private,no-store');res.setHeader('Content-Type',file.mime);
   res.setHeader('Content-Disposition','attachment; filename="'+file.filename.replace(/[^A-Za-z0-9_.-]/g,'_')+'"');
   res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Content-SHA256',file.sha256);
-  if(file.blobId){
-   if(Number.isSafeInteger(file.byteLength))res.setHeader('Content-Length',file.byteLength);
-   const stream=ctx.documentBucket.openDownloadStream(file.blobId);
-   stream.on('error',()=>{if(!res.headersSent)res.status(503).json({error:'Private disputed release storage is unavailable.'});else res.destroy()});
-   stream.pipe(res);
-  }else res.send(Buffer.isBuffer(file.fileData)?file.fileData:Buffer.from(file.fileData?.buffer||file.fileData));
+  sendPrivateDocument(res,ctx.documentBucket,file);
  }));
  // A linked support diagnosis is performed against the real reporting account,
  // its current case permissions and the actual private storage, never the

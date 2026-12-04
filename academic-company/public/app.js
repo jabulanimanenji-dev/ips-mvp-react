@@ -1215,6 +1215,41 @@ function canRecover(a,p){return p.verified&&p.status==='active'&&
 function canApprove(a,p){return p.role==='specialist'&&p.status==='pending_review'&&p.verified&&
  (a.role==='root'||(a.role==='manager'&&a.department==='specialist_network'))}
 function canSuspend(a,p){return p.status==='active'&&(a.role==='root'||(a.role==='manager'&&p.role==='staff'&&p.managerId===a.id))}
+const privateFileLink=(href,file,label='Download ↓')=>'<a href="'+e(href)+'" download="'+e(file.filename)+'" data-ips-private-download="'+e(file.sha256||'')+'">'+e(label)+'</a>';
+async function downloadPrivateFile(link){
+ if(link.getAttribute('aria-busy')==='true')return;
+ const parent=link.closest('.file-item')||link.parentElement;
+ let note=parent.querySelector('[data-private-download-status]');
+ if(!note){note=document.createElement('span');note.dataset.privateDownloadStatus='';parent.append(note);}
+ link.setAttribute('aria-busy','true');
+ note.className='subtle';note.setAttribute('role','status');note.textContent='Checking the private document…';
+ const lens=state.rootLens,accountId=state.account?.id;
+ try{
+  const response=await fetch(link.href,{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(20000),
+   headers:lens?{'X-IPS-Root-Workspace-Target':lens.account.id}:{}});
+  if(response.status===401||response.status===403||response.status===404)
+   throw Error('This private download is not available to your current account. Sign in with the authorized account or contact IPS.');
+  if(!response.ok||!response.headers.get('Content-Disposition')?.startsWith('attachment;'))
+   throw Error('Private document storage is currently unavailable. No file was saved. Retry here or use Report download issue if it continues.');
+  const bytes=await response.arrayBuffer();
+  const expected=link.dataset.ipsPrivateDownload;
+  if(/^[a-f0-9]{64}$/i.test(expected)){
+   const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+   if(digest!==expected.toLowerCase())
+    throw Error('The private document could not be verified. No file was saved. Use Report download issue to contact IPS.');
+  }
+  if(!link.isConnected||state.rootLens!==lens||state.account?.id!==accountId)return;
+  const url=URL.createObjectURL(new Blob([bytes],{type:response.headers.get('Content-Type')||'application/octet-stream'}));
+  const save=document.createElement('a');save.href=url;save.download=link.download;document.body.append(save);
+  save.click();save.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+  note.textContent='Private download started.';
+ }catch(error){
+  if(!link.isConnected)return;
+  note.className='notice error';note.setAttribute('role','alert');
+  note.textContent=error instanceof Error&&/^(This private |Private document |The private document )/.test(error.message)?error.message:
+   'Private document download was interrupted. No file was saved. Retry here or use Report download issue if it continues.';
+ }finally{link.removeAttribute('aria-busy');}
+}
 async function quoteDetail(q,a){
  if(!q)return '';
  const [d,docs]=await Promise.all([
@@ -1231,8 +1266,7 @@ async function quoteDetail(q,a){
   textarea('Write a reply','body','Ask a question or reply in writing'),'Send message');
  const docRows=(docs.files||[]).map(f=>'<article class="file-item"><div><strong>'+
   e(f.filename)+'</strong><small>'+e(f.audience==='internal'?'Internal IPS document':'Academic enquiry document')+
-  ' · '+date(f.createdAt)+'</small></div><a href="/api/academic/quote-files/'+
-  encodeURIComponent(f.id)+'" download>Download ↓</a>'+
+  ' · '+date(f.createdAt)+'</small></div>'+privateFileLink('/api/academic/quote-files/'+encodeURIComponent(f.id),f)+
   (a.role==='student'&&!state.rootLens?b('Report download issue','support-context','quote::'+q.id+'::document_download::'+f.id,'small'):'')+'</article>').join('');
  const docsPanel=panel('Supporting documents','Attach your instructions, institution guidelines or reference drafts before the quotation is agreed.',
   '<div class="file-tray">'+(docRows||empty('No supporting documents yet.'))+'</div>'+
@@ -1515,7 +1549,7 @@ async function commissionDetail(p,a){
  const fileRows=(fileData.files||[]).map(f=>'<article class="file-item"><div><strong>'+e(f.filename)+
    '</strong><small>'+e((f.purpose||'academic file').replaceAll('_',' '))+' · Uploaded '+date(f.createdAt)+
    ' · '+e(f.sha256?.slice(0,12)||'')+'</small></div>'+
-   '<a href="/api/academic/files/'+encodeURIComponent(f.id)+'" download>Download ↓</a>'+
+   privateFileLink('/api/academic/files/'+encodeURIComponent(f.id),f)+
    ((student||specialist)&&!assisted?b('Report download issue','support-context','commission::'+p.id+'::document_download::'+f.id,'small'):'')+
    (student&&!assisted&&[p.releasedFileId,...(p.releasedFileHistory||[])].includes(f.id)?b('Dispute quality','support-context','commission::'+p.id+'::quality_dispute::'+f.id,'small'):'')+
    (student&&!assisted&&[p.releasedFileId,...(p.releasedFileHistory||[])].includes(f.id)?b('Report an authorship concern','support-context','commission::'+p.id+'::authorship_dispute::'+f.id,'small'):'')+
@@ -2380,6 +2414,8 @@ document.addEventListener('change',async ev=>{
  try{await openRootLens(select.value)}catch(err){state.error=err.message;render()}
 });
 document.addEventListener('click',async ev=>{
+ const privateLink=ev.target.closest('a[data-ips-private-download]');
+ if(privateLink){ev.preventDefault();await downloadPrivateFile(privateLink);return;}
  const route=ev.target.closest('[data-nav]'),tab=ev.target.closest('[data-tab]'),action=ev.target.closest('[data-action]'),category=ev.target.closest('[data-category]');
  if(category){remember();state.category=category.dataset.category;services();return}
  if(route){ev.preventDefault();const tokenParams=new URLSearchParams(location.hash.slice(1));

@@ -148,6 +148,8 @@ input::placeholder,textarea::placeholder{color:#a9b8c1}
 .file-item strong{font-size:13px;display:block}
 .file-item small{font-size:11px;color:#aac1cc}
 .file-item a{font-size:12px}
+.file-item:has([data-private-download-status]){flex-wrap:wrap}
+.file-item [data-private-download-status]{flex:0 0 100%;min-width:0;margin:0;box-sizing:border-box;overflow-wrap:anywhere}
 .toolbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 22px}
 .toolbar .back-btn{padding:5px 10px;min-height:35px;background:transparent;color:#dbdddf}
 .directory-toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:15px}

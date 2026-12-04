@@ -1,7 +1,8 @@
 // Source-bound browser checks for the same fictional cases as the database suite.
 // Called only when the isolated verifier explicitly enables browser evidence.
 import assert from 'node:assert/strict';
-import {mkdir} from 'node:fs/promises';
+import {mkdir,readFile} from 'node:fs/promises';
+import crypto from 'node:crypto';
 import {join} from 'node:path';
 import {chromium} from 'playwright';
 const out=process.env.IPS_CASE_BROWSER_PROOF;
@@ -163,5 +164,60 @@ export async function overdueSupportProof({origin,employee,root,unrelated,caseId
   await snap(p,p.getByText(reply,{exact:true}),'U14-same-case-follow-up.png');
  });
  console.log('BROWSER WITNESS U14: Root opens and acknowledges the worker alert, Client Relations opens the same overdue ticket and replies, unrelated Governance cannot see it.');
+}
+
+async function supportView(p,caseId){
+ await sidebar(p,'Support');await p.locator(idSel('support-open',caseId)).click();
+ await p.getByRole('heading',{name:'Support case '+caseId,exact:true}).waitFor();
+}
+const fileDownload=(p,id)=>p.locator('a[data-ips-private-download][href="/api/academic/files/'+id+'"]');
+export async function privateDownloadInterrupted({origin,student,employee,commissionId,fileId,caseId,partial}){
+ await view(origin,student,async p=>{
+  await jobView(p,commissionId,'student');
+  let saved=false;p.on('download',()=>{saved=true;});
+  await fileDownload(p,fileId).click();
+  const alert=p.getByText(partial?/Private document (?:download was interrupted|storage is currently unavailable)/:/Private document storage is currently unavailable/).filter({visible:true});
+  await alert.waitFor();assert.equal(saved,false);
+  await snap(p,alert,partial?'D04-student-partial-interruption.png':'T09-student-storage-unavailable.png');
+ });
+ if(!employee)return;
+ await view(origin,employee,async p=>{
+  await supportView(p,caseId);
+  await p.getByRole('button',{name:'Take responsibility',exact:true}).click();
+  await p.getByText('You are now responsible for this support request.',{exact:true}).waitFor();
+  await p.getByRole('button',{name:'Check linked record',exact:true}).click();
+  await p.getByText('Linked academic record checked. No access permissions or contract terms were changed.',{exact:true}).waitFor();
+  const diagnosis=p.getByText(/The private storage read could not be completed/);
+  await diagnosis.waitFor();
+  await snap(p,diagnosis,'T09-accountable-client-relations.png');
+ });
+}
+export async function privateDownloadRestored({origin,student,employee,commissionId,fileId,caseId,filename,checksum,length}){
+ await view(origin,employee,async p=>{
+  await supportView(p,caseId);
+  await p.getByRole('button',{name:'Check linked record',exact:true}).click();
+  await p.getByText('Linked academic record checked. No access permissions or contract terms were changed.',{exact:true}).waitFor();
+  const recovered=p.getByText(/stored bytes match the recorded SHA-256/);await recovered.waitFor();
+  await snap(p,recovered,'D04-support-confirms-original-bytes.png');
+  const note='The original verified academic file is available again. Please retry the original download on the linked workroom.';
+  const form=p.locator('form[data-form=support-reply]');
+  await form.locator('textarea[name=message]').fill(note);
+  await form.getByRole('button',{name:'Send secure reply'}).click();
+  await p.getByText(note,{exact:true}).waitFor();
+ });
+ await view(origin,student,async p=>{
+  await supportView(p,caseId);
+  await p.getByText(/The original verified academic file is available again/).waitFor();
+  await p.getByRole('button',{name:'Return to linked record',exact:true}).click();
+  const pending=p.waitForEvent('download');await fileDownload(p,fileId).click();
+  const saved=await pending;
+  assert.equal(saved.suggestedFilename(),filename);
+  const actual=await readFile(await saved.path());
+  assert.equal(actual.length,length);
+  assert.equal(crypto.createHash('sha256').update(actual).digest('hex'),checksum);
+  const started=p.getByText('Private download started.',{exact:true});
+  await started.waitFor();await snap(p,started,'D04-student-original-download-confirmed.png');
+ });
+ console.log('BROWSER WITNESS T09 D04: Student sees no-file-saved error, accountable staff diagnoses and writes, Student returns to the same record and downloads exact original bytes.');
 }
 export const closeCaseBrowser=()=>browser.close();
