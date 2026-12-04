@@ -30,6 +30,7 @@ workdir="$(mktemp -d /tmp/ips-academic-backup.XXXXXXXX)" || die "Cannot allocate
 chmod 700 "$workdir"
 trap 'rm -rf -- "$workdir"' EXIT
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
+captured_at="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
 nonce="$(node -e "process.stdout.write(require('node:crypto').randomBytes(8).toString('hex'))")"
 archive="$workdir/academic-encrypted.aesgcm"
 readback="$workdir/offsite-readback.aesgcm"
@@ -62,5 +63,12 @@ aws s3api get-object --bucket "$IPS_BACKUP_S3_BUCKET" --key "$object" \
  die "Offsite ciphertext did not survive independent read-back"
 node "$root/scripts/encrypted-mongo-archive.mjs" decrypt "$readback" >/dev/null ||
  die "Offsite ciphertext authentication failed"
+# The monitor directory is optional, pre-existing, private to the backup
+# account and external to the web root. No scheduler is enabled by this runner.
+if [ -n "${IPS_BACKUP_RECEIPT_DIR:-}" ]; then
+  node "$root/scripts/backup-readiness.mjs" record "$IPS_BACKUP_RECEIPT_DIR" "$captured_at" \
+    "$IPS_ACADEMIC_SOURCE_COMMIT" "$sha" "$bytes" ||
+    die "Verified encrypted backup exists but the private readiness receipt failed"
+fi
 printf 'IPS_OFFSITE_BACKUP_VERIFIED source=%s object=%s bytes=%s sha256=%s\n' \
  "$IPS_ACADEMIC_SOURCE_COMMIT" "$object" "$bytes" "$sha"
