@@ -24,6 +24,14 @@ export function createTourContext(roles,control) {
   if(!res.ok)throw Error(data.error||'IPS returned '+res.status);
   return data;
  };
+ // Negative demonstrations are read-only and use only a fictional reference
+ // created by this run. A network error is never a successful denial.
+ ctx.expectDenied=async(path,expected=403)=>{
+  if(!/^\/(?:academic\/files|support)\/[^/?#]+$/.test(path))throw Error('Unsupported denial demonstration');
+  await control.gate();
+  const res=await fetch('/api'+path,{credentials:'same-origin',cache:'no-store'});
+  if(res.status!==expected)throw Error('Expected HTTP '+expected+' from isolated record; got '+res.status);
+ };
  ctx.beforeAction=async()=>{await ctx.wait(()=>document.getElementById('app')?.dataset.ipsBusy!=='true',30000,'previous application action to settle');await control.gate()};
  ctx.clickNode=async(resolve,expected='live control')=>{
   await ctx.beforeAction();

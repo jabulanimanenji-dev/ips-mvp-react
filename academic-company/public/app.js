@@ -124,7 +124,7 @@ const selectService=()=>state.catalogue.services.map(s=>[s.id,s.title]);
 const chooseLevel=()=>[['','Select your academic level'],...state.catalogue.levels.map(x=>[x,x])];
 const privacyCheck='<div class="field full"><details class="consent-summary"><summary>How IPS uses this information</summary><p>IPS uses your verified email, private request and correspondence to coordinate legitimate academic support, protect access and reply in writing. Authorized personnel see only the cases they need. You can request access or correction through Contact IPS. The full Privacy page explains retention limitations and external services.</p></details><label class="check"><input type="checkbox" name="privacyConsent" required> I agree to IPS processing this information for the stated purpose and understand I can request a privacy review.</label></div>';
 const integrityCheck='<div class="field full"><details class="consent-summary"><summary>What academic integrity means here</summary><p>IPS provides tutoring, permitted analysis, editing and research guidance. We do not invent evidence or citations, guarantee grades or supply work misrepresented as independently student-authored. Your institution’s rules apply.</p></details><label class="check"><input type="checkbox" name="integrityAcknowledged" required> I confirm that my request is legitimate academic assistance and will not misrepresent authorship.</label></div>';
-async function api(endpoint,{method='GET',body,operator=false}={}){
+async function api(endpoint,{method='GET',body,operator=false,signal}={}){
  const assistedRead=method==='GET'&&(
   /^\/operations\/direct-message$/.test(endpoint)||
   /^\/operations\/direct-message\/[^/]+\/thread$/.test(endpoint)||
@@ -134,7 +134,7 @@ async function api(endpoint,{method='GET',body,operator=false}={}){
   /^\/operations\/inbox$/.test(endpoint)||
   /^\/operations\/[^/]+\/(?:files|upload)$/.test(endpoint)||assistedRead;
  const assisted=!!(state.rootLens&&!operator&&assistedEndpoint);
- const response=await fetch('/api'+endpoint,{method,credentials:'same-origin',cache:'no-store',
+ const response=await fetch('/api'+endpoint,{method,credentials:'same-origin',cache:'no-store',signal,
   headers:{...(body?{'Content-Type':'application/json'}:{}),
    ...(assisted?{'X-IPS-Root-Workspace-Target':state.rootLens.account.id}:{})},
   body:body?JSON.stringify(body):undefined});
@@ -1471,6 +1471,7 @@ async function commissionDetail(p,a){
  const upload=(canReference||canDeliver)?panel('Upload a document',
   'Private PDF, DOCX or TXT references and Specialist deliverables · up to 20 MB per document.',
   form('case-upload','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
+   '<input type="hidden" name="previousPendingFileId" value="'+e(p.pendingFileId||'')+'">'+
    options('File type','purpose',purposes)+
    field('Choose file','upload','file','','true'),'Upload document')):'';
  const timeline=['Academic scope and quotation','Commission/payment verification',
@@ -1729,14 +1730,30 @@ async function uploadAcademicReferenceBinary(endpoint,file,audience='student',ex
  if(!result.ok)throw Error(response.error||'IPS could not store the private academic document.');
  return response;
 }
-async function uploadAcademicBinary(commissionId,file){
+async function uploadAcademicBinary(commissionId,file,previousPendingFileId=''){
  if(!file||file.size<12||file.size>20*1024*1024)
   throw Error('Choose a genuine PDF, DOCX or TXT document under 20 MB.');
  const ext=file.name.split('.').pop()?.toLowerCase()||'';
  const types={pdf:'application/pdf',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   txt:'text/plain'};
  if(!types[ext])throw Error('Use PDF, DOCX or TXT for academic deliverables.');
- const res=await fetch('/api/academic/commissions/'+encodeURIComponent(commissionId)+'/submission-binary',{
+ const path='/academic/commissions/'+encodeURIComponent(commissionId);
+ const confirmLostReceipt=async()=>{
+  try{
+   const {commission}=await api(path,{signal:AbortSignal.timeout(6000)});
+   if(commission?.id!==commissionId||commission.status!=='qa_pending'||
+      !commission.pendingFileId||commission.pendingFileId===previousPendingFileId)return null;
+   const {files}=await api(path+'/files',{signal:AbortSignal.timeout(6000)});
+   const stored=files?.find(x=>x.id===commission.pendingFileId&&x.filename===file.name&&x.byteLength===file.size);
+   if(!stored?.sha256)return null;
+   const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())))
+    .map(x=>x.toString(16).padStart(2,'0')).join('');
+   return digest===stored.sha256?{submissionId:stored.id,checksum:digest,receiptRecovered:true}:null;
+  }catch{return null}
+ };
+ let res,result;
+ try{
+ res=await fetch('/api'+path+'/submission-binary',{
   method:'POST',credentials:'same-origin',cache:'no-store',
   headers:{'Content-Type':'application/octet-stream',
    'X-IPS-File-Name':encodeURIComponent(file.name),
@@ -1745,7 +1762,15 @@ async function uploadAcademicBinary(commissionId,file){
     {'X-IPS-Root-Workspace-Target':state.rootLens.account.id}:{})},
   body:file
  });
- const result=await res.json().catch(()=>({}));
+ result=await res.json();
+ if(res.ok&&!result.submissionId)throw Error('Incomplete upload receipt');
+ }catch{
+  // An interrupted response can follow a committed upload. Confirm the
+  // exact bytes in the authorized workroom instead of resending blindly.
+  const recovered=await confirmLostReceipt();
+  if(recovered)return recovered;
+  throw Error('Connection interrupted. IPS could not confirm this upload. Your file selection is still here. If the connection is back, check the job’s files before retrying.');
+ }
  if(!res.ok)throw Error(result.error||'IPS could not safely store your academic document.');
  return result;
 }
@@ -1870,8 +1895,9 @@ async function submit(name,formNode){
   if(data.purpose==='deliverable'&&
    (state.account?.role==='specialist'||state.rootLens?.account?.role==='specialist')){
    const file=formNode.querySelector('input[name=upload]')?.files?.[0];
-   await uploadAcademicBinary(data.commissionId,file);
-   return 'Document securely submitted for independent IPS quality review.';
+   const saved=await uploadAcademicBinary(data.commissionId,file,data.previousPendingFileId);
+   return saved.receiptRecovered?'Connection recovered. IPS confirmed your exact file is already awaiting quality review; no duplicate was sent.':
+    'Document securely submitted for independent IPS quality review.';
   }
   const payload=await filePayload(formNode);
   const operator=!!state.rootLens&&!state.isEvaluation;
@@ -2203,7 +2229,7 @@ document.addEventListener('submit',async ev=>{
  catch(ex){state.error=ex.message}
  finally{setBusy(false)}
  // Do not discard an academic brief or its retry identity on a failed submission.
- if(state.error&&['guest-quote','student-quote','guest-reference-upload','support','open-academic-reference','quality'].includes(formNode.dataset.form)&&formNode.isConnected){
+ if(state.error&&['guest-quote','student-quote','guest-reference-upload','support','open-academic-reference','quality','case-upload'].includes(formNode.dataset.form)&&formNode.isConnected){
   if(btn)btn.disabled=false;
   let notice=formNode.querySelector('[data-intake-error]');
   if(!notice){notice=document.createElement('div');notice.className='notice error';notice.setAttribute('role','alert');notice.dataset.intakeError='';formNode.prepend(notice)}

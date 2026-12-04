@@ -1,0 +1,194 @@
+/* Owner-launched evidence chapters. Each business write happens through the real
+ * review UI, on a fresh fictional case or ticket. No live provider calls. */
+import {createTourStages} from './academic-tour-stages.js';
+
+const stage=(label,actor,run,witnesses=[])=>({label,actor,run,witnesses});
+const begin='A fictional editorial note on citation checking, clarity and proper attribution. The Student remains the original author. ';
+export const chapters=Object.freeze([
+ {id:'connected',label:'1 · Full academic job',summary:'One job from Student enquiry through written offer, Specialist, QA, revision and closure.'},
+ {id:'corrections',label:'2 · Document mistakes & recovery',summary:'A new job: withdraw a bad draft, recall a wrong release, deny stale access, re-release and close.'},
+ {id:'support',label:'3 · Support & independent complaint',summary:'One Student request through Staff reply, closure, reopening, restricted Governance review and outcome.'},
+ {id:'accounts',label:'4 · Student & Specialist workspaces',summary:'Open each real authenticated workspace and verify its available inbox, jobs, files, records, support and privacy pages.'},
+ {id:'administration',label:'5 · Root, Managers & Staff',summary:'Open Nyoro and all 14 department roles; verify visible authority, loaded queues and department isolation.'},
+ {id:'privacy',label:'6 · Privacy request & retention review',summary:'Student requests a review, Governance records the retention decision, and Specialist cannot see it. No records are deleted.'}
+]);
+
+function corrections(c){
+ const core=createTourStages(c);
+ const casePath=()=>'/academic/commissions/'+encodeURIComponent(c.commissionId);
+ const filePath=id=>'/academic/files/'+encodeURIComponent(id);
+ const finishQA=async(note)=>{
+  await c.go('manager-quality_assurance');await c.openCase('quality');
+  await c.submit('quality',{decision:'approve',note});await c.case('client_delivery');
+ };
+ return [
+  ...core.slice(0,8),
+  stage('Specialist withdraws the exact mistaken pending draft','Specialist',async()=>{
+   const before=await c.case('qa_pending');c.withdrawnDraft=before.pendingFileId;
+   if(!c.withdrawnDraft)throw Error('Missing pending draft identity');
+   await c.click('details:has(form[data-form="withdraw-draft"]) > summary');
+   await c.submit('withdraw-draft',{confirmed:true,reason:'Fictional correction: this exact pending file was uploaded by mistake.'});
+   const after=await c.case('correction_requested');
+   if(after.pendingFileId||after.revisionCount!==before.revisionCount)throw Error('Draft withdrawal did not preserve the agreed revision allowance');
+   await c.go('student');await c.expectDenied(filePath(c.withdrawnDraft));
+  },['W07']),
+  stage('Specialist submits different private bytes for independent review','Specialist',async()=>{
+   await c.go('specialist');await c.openCase();
+   await c.attach('ips-tour-replacement-draft.txt',begin+'This replaces the withdrawn draft before QA.');
+   const now=await c.case('qa_pending');if(!now.pendingFileId||now.pendingFileId===c.withdrawnDraft)throw Error('Replacement draft was not independently stored');
+  },['W07']),
+  ...core.slice(8,10),
+  stage('Nyoro recalls an active wrong release; Student download is revoked','Nyoro Root → Student',async()=>{
+   const before=await c.case('client_delivery');c.recalledFile=before.releasedFileId;
+   if(!c.recalledFile||c.recalledFile!==c.releasedFiles.at(-1))throw Error('Recall must reference the confirmed downloaded artifact');
+   await c.go('root');await c.openCase();
+   await c.click('details:has(form[data-form="recall-delivery"]) > summary');
+   await c.submit('recall-delivery',{confirmed:true,reason:'Fictional quality incident: recall the wrong release and obtain fresh QA.'});
+   const after=await c.case('correction_requested');
+   if(after.releasedFileId||after.revisionCount!==before.revisionCount||after.paymentStatus!==before.paymentStatus)
+    throw Error('Recall did not remove the exact release and preserve contract state');
+   await c.go('student');await c.openCase();
+   await c.wait(()=>[...document.querySelectorAll('h2,h3')].some(h=>h.textContent.includes('A delivery is being corrected')));
+   await c.expectDenied(filePath(c.recalledFile));
+   const d=await c.api(casePath()+'/files');if(d.files.some(f=>f.id===c.recalledFile))throw Error('Recalled file still appears in Student records');
+  },['D05']),
+  stage('Specialist replaces the recalled file; QA and Student verify new bytes','Specialist → QA Manager → Student',async()=>{
+   await c.go('specialist');await c.openCase();
+   await c.attach('ips-tour-replacement-release.txt',begin+'This independently reviewed release replaces the recalled incorrect file.');
+   const p=await c.case('qa_pending');if(!p.pendingFileId||p.pendingFileId===c.recalledFile)throw Error('Recalled bytes reused as replacement');
+   await finishQA('Independent fictional QA verified the new correct deliverable and confirmed the original release remains withdrawn.');
+   await c.go('student');await c.openCase();await c.fileVisible();await c.expectDenied(filePath(c.recalledFile));
+  },['D05']),
+  ...core.slice(10)
+ ];
+}
+
+function support(c){
+ const byId=()=>'/support/'+encodeURIComponent(c.supportId);
+ const ticket=async(check,label)=>c.wait(async()=>{const t=(await c.api(byId())).ticket;return t?.id===c.supportId&&check(t)?t:false},20000,label);
+ const open=async()=>{
+  await c.tab('support');await c.record(c.supportId,'support-open');
+  await c.wait(()=>[...document.querySelectorAll('h2,h3')].some(h=>h.textContent.includes(c.supportId)),20000,'exact support conversation '+c.supportId);
+ };
+ const answered='Fictional IPS response: the private workspace preserves written academic support and all corresponding records.';
+ const outcome='Fictional independent review: the original written record and responses were inspected. No misconduct finding is asserted; the verified owner can ask for further support.';
+ return [
+  stage('Student opens a new private support request','Student',async()=>{
+   await c.go('student');await c.tab('support');c.supportSubject='[IPS TOUR] Written assistance '+crypto.randomUUID().slice(0,12);
+   await c.submit('support',{category:'academic_service',subject:c.supportSubject,message:'Fictional Student requests help locating the academic workroom before reviewing the case.'});
+   const t=await c.wait(async()=>(await c.api('/support')).tickets.find(v=>v.subject===c.supportSubject&&v.ownerId===c.accountId&&v.status==='open'));
+   c.supportId=t.id;
+  }),
+  stage('Client Relations Staff replies and assumes recorded responsibility','Client Relations Staff',async()=>{
+   await c.go('staff');await open();await c.submit('support-reply',{message:answered});
+   await ticket(t=>t.assignedTo===c.accountId&&t.replies.some(r=>r.message===answered),'first reply and ownership');
+   c.priorSupportStaff=c.accountId;
+   await c.click('button[data-action="support-close"][data-id="'+c.supportId+'"]');
+   await ticket(t=>t.status==='closed','ordinary support closure');
+  }),
+  stage('Student reads the reply and reopens the same record','Student',async()=>{
+   await c.go('student');await open();
+   await ticket(t=>t.status==='closed'&&t.replies.some(r=>r.message===answered),'closed case with original reply');
+   await c.submit('support-reopen',{reason:'Fictional follow-up: I still need the same request reviewed and do not want a duplicate case.'});
+   await ticket(t=>t.status==='open'&&t.replies.some(r=>r.message.startsWith('Reopening request:')),'same reopened case');
+  }),
+  stage('Student requests independent review; original Staff loses access','Student → Client Relations Staff',async()=>{
+   await c.submit('support-escalate',{category:'higher_level_review',reason:'Fictional Student asks for an independent review of the unresolved original conversation.'});
+   await ticket(t=>t.independentReview?.category==='higher_level_review','restricted escalation of the same record');
+   await c.go('staff');await c.expectDenied(byId(),404);
+  },['U17']),
+  stage('Nyoro appoints the independent Governance Manager','Nyoro Root',async()=>{
+   await c.go('root');await open();
+   const f=await c.wait(()=>document.querySelector('form[data-form="support-assign"]'));
+   const assigned='EMP-MANAGER-GOVERNANCE-2026';
+   if([...f.elements.assigneeId.options].some(o=>o.value===c.priorSupportStaff))throw Error('Original handler can be selected as investigator');
+   await c.submit('support-assign',{assigneeId:assigned,reason:'Fictional conflict check: allocate to Governance, independently of Client Relations Staff.',conflictChecked:true});
+   await ticket(t=>t.assignedTo===assigned&&t.status==='open','independent reviewer recorded');
+  },['U17']),
+  stage('Governance closes the independent review; Student sees the written outcome','Governance Manager → Student',async()=>{
+   await c.go('manager-governance');await open();await c.submit('support-review-resolve',{outcome});
+   await ticket(t=>t.status==='closed'&&t.replies.some(r=>r.message.includes(outcome)),'independent resolution persisted');
+   await c.go('student');await open();
+   await ticket(t=>t.status==='closed'&&t.replies.some(r=>r.message===answered)&&t.replies.some(r=>r.message.includes(outcome)),'Student sees original reply and independent outcome');
+  },['U17'])
+ ];
+}
+
+function privacy(c){
+ const summary='Fictional retention assessment: retain the academic case and its audit history pending a final authorized decision. No record was removed.';
+ const profile=()=>c.api('/profile/privacy-requests');
+ const contact=async(predicate,label)=>c.wait(async()=>{
+  const {case:item}=await c.api('/administration/public-contacts/'+encodeURIComponent(c.privacyId));
+  return item?.id===c.privacyId&&predicate(item)?item:false;
+ },20000,label);
+ return [
+  stage('Verified Student submits a private retention request without duplicate email verification','Student',async()=>{
+   await c.go('student');await c.tab('profile');
+   const prior=new Set((await profile()).requests.map(x=>x.reference));
+   c.privacyDetails='Fictional IPS privacy exercise '+crypto.randomUUID().slice(0,12)+': review the retention of account records without automatic deletion.';
+   await c.submit('privacy-request',{type:'erasure',details:c.privacyDetails});
+   const notice=await c.wait(()=>[...document.querySelectorAll('.notice.success')]
+    .map(x=>x.textContent.match(/Your verified privacy request (IPS-CONT-[A-Z0-9]+) is now/))
+    .find(Boolean),20000,'source-owned privacy request reference');
+   c.privacyId=notice[1];
+   if(prior.has(c.privacyId))throw Error('Prior privacy request reused instead of a new rehearsal');
+   const data=await profile();
+   if(!data.noAutomaticDeletion||!data.requests.some(x=>x.reference===c.privacyId&&x.type==='erasure'&&x.status==='open'))throw Error('Unproven privacy request or deletion control');
+  }),
+  stage('Governance claims that exact request and records review, not deletion','Governance Manager',async()=>{
+   await c.go('manager-governance');await c.tab('contacts');await c.record(c.privacyId,'contact-open');
+   const initial=await contact(i=>i.message===c.privacyDetails&&i.rightType==='erasure'&&i.accountRequest===true,'verified request and no deletion');
+   if(initial.assignedTo&&initial.assignedTo!==c.accountId)throw Error('New fictional request has an unexpected owner');
+   if(!initial.assignedTo)await c.click('button[data-action="contact-claim"][data-id="'+c.privacyId+'"]');
+   await contact(i=>i.assignedTo===c.accountId,'accountable Governance owner');
+   await c.submit('privacy-review',{decision:'retention_assessment',summary,evidence:'FICTIONAL-RETENTION-REVIEW-'+c.privacyId});
+   await contact(i=>i.privacyReview?.decision==='retention_assessment'&&i.privacyReview?.summary===summary&&
+     i.privacyReview?.automaticErasure===false&&i.privacyReview?.disposalAuthorized===false,'reasoned retention decision and no disposal authority');
+  }),
+  stage('Specialist cannot see the Student’s request; Student reads the outcome','Specialist → Student',async()=>{
+   await c.go('specialist');await c.tab('profile');
+   if((await profile()).requests.some(x=>x.reference===c.privacyId))throw Error('Cross-account privacy request leakage');
+   await c.go('student');await c.tab('profile');
+   const witnessed=(await profile()).requests.find(x=>x.reference===c.privacyId);
+   if(witnessed?.review?.summary!==summary||(await c.api('/session')).account.role!=='student')throw Error('Student could not read the retention decision from the still-active account');
+   await c.wait(()=>document.querySelector('#workbody')?.textContent.includes(summary),15000,'written outcome in the private profile');
+  })
+ ];
+}
+
+const staffAreas={client_relations:['contacts','quotes','students'],academic_delivery:['commissions'],specialist_network:['contacts','specialists'],communications:[],quality_assurance:['quality'],finance:['finance'],governance:['contacts']};
+function workspaces(c,roles,wantAdmin){
+ const clients={student:['quotes','commissions','inbox','notifications','billing','support','profile'],specialist:['commissions','inbox','notifications','worklogs','support','profile']};
+ const admin=['client_relations','academic_delivery','specialist_network','communications','quality_assurance','finance','governance'];
+ const selected=roles.filter(r=>wantAdmin?['root','staff','manager'].includes(r.role):['student','specialist'].includes(r.role));
+ const expectedCount=wantAdmin?15:2;
+ if(selected.length!==expectedCount)throw Error('Incomplete published fictional role set');
+ return selected.map(r=>stage(r.label+' authenticates and loads its scoped work pages',r.label,async()=>{
+  await c.go(r.key||r.role);
+  if(clients[r.role]){
+   for(const tab of clients[r.role])await c.tab(tab);
+   if(document.querySelector('.sidebar button[data-tab="queues"],.sidebar button[data-tab="workforce"]'))throw Error('Private role exposes company controls');
+   return;
+  }
+  await c.tab('queues');
+  const {queues}=await c.api('/administration/queues');
+  const dept=r.department||'client_relations';
+  const keys=new Set(queues.map(q=>q.department));
+  if(r.role==='root'?admin.some(x=>!keys.has(x)):keys.size!==1||!keys.has(dept))throw Error('Queue authority does not match the authenticated scope');
+  if(r.role==='root'){
+   for(const tab of ['students','specialists','workforce','finance','audit'])await c.tab(tab);
+  }else{
+   for(const tab of ['inbox','notifications',...(staffAreas[dept]||[]),'support',...(r.role==='manager'?['workforce',...(dept==='governance'?['audit']:[])]:[])])await c.tab(tab);
+   if(document.querySelector('.sidebar button[data-tab="root-students"],.sidebar button[data-tab="root-specialists"]'))throw Error('Employee exposed Root-only controls');
+  }
+ }));
+}
+
+export function createChapterStages(id,c,roles){
+ if(id==='connected')return createTourStages(c);
+ if(id==='corrections')return corrections(c);
+ if(id==='support')return support(c);
+ if(id==='privacy')return privacy(c);
+ if(id==='accounts'||id==='administration')return workspaces(c,roles,id==='administration');
+ throw Error('Unknown IPS tour chapter');
+}

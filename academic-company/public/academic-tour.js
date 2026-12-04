@@ -2,7 +2,7 @@
  * Available only on the fictional review; nothing runs without owner Start.
  */
 import {createTourContext} from './academic-tour-core.js';
-import {createTourStages} from './academic-tour-stages.js';
+import {chapters,createChapterStages} from './academic-tour-chapters.js';
 (async()=>{
  let gateData;
  try{
@@ -24,8 +24,11 @@ import {createTourStages} from './academic-tour-stages.js';
  '<button data-tour-control="collapse" aria-label="Collapse or expand company tour">Tour ▴</button></header>'+
  '<p class="tiny">Manual start · Real company workspaces · Fictional test identities, no real payments or external messages</p>'+
  '<div id="ips-tour-state" class="state" role="status">IDLE — not started</div>'+
- '<div class="journey-details"><div id="ips-tour-chapter" class="chapter">Press START FULL TOUR. Nothing runs automatically.</div>'+
- '<div><button class="primary" data-tour-control="start">▶ START FULL TOUR</button>'+
+ '<div class="journey-details"><label for="ips-tour-select">Choose a demo chapter</label>'+
+ '<select id="ips-tour-select">'+chapters.map(c=>'<option value="'+c.id+'">'+c.label+'</option>').join('')+'</select>'+
+ '<p id="ips-tour-scope" class="tiny"></p><p id="ips-tour-suite" class="tiny"></p>'+
+ '<div id="ips-tour-chapter" class="chapter">Press Start chapter. Nothing runs automatically.</div>'+
+ '<div><button class="primary" data-tour-control="start">▶ START CHAPTER</button>'+
  '<button data-tour-control="pause">Pause</button><button data-tour-control="resume">Resume</button>'+
  '<button data-tour-control="stop">Stop</button><button data-tour-control="restart">Restart</button>'+
  '<button data-tour-control="previous">Previous</button><button data-tour-control="next">Next</button></div>'+
@@ -37,6 +40,8 @@ import {createTourStages} from './academic-tour-stages.js';
  const el=id=>dock.querySelector('#'+id);
  const button=act=>dock.querySelector('button[data-tour-control="'+act+'"]');
  let activeRun=false;
+ const chapterSelect=el('ips-tour-select'),finished=new Map();
+ let activeChapter=chapters[0].id;
  let mode='IDLE',stopped=false,paused=false,oneStep=false,accelerate=false;
  let current=-1,view=-1,results=[],ctx=null,stages=[],runId='',failure='';
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -46,10 +51,15 @@ import {createTourStages} from './academic-tour-stages.js';
   if(stopped)throw Error('TOUR_STOPPED_BY_USER');
  }};
  const render=()=>{
+  chapterSelect.disabled=activeRun;
+  if(activeRun)chapterSelect.value=activeChapter;
+  const selected=chapters.find(c=>c.id===chapterSelect.value)||chapters[0];
+  el('ips-tour-scope').textContent=selected.summary;
+  el('ips-tour-suite').textContent=finished.size+'/'+chapters.length+' available chapters completed here. These chapters do not cover the whole company register.';
   el('ips-tour-state').textContent=mode+(failure?' · '+failure:'');
   el('ips-tour-chapter').textContent=view>=0&&results[view]?
    results[view].label+' · '+results[view].status:
-   current>=0?stages[current].label:'Press START FULL TOUR to begin.';
+   current>=0?stages[current].label:'Press Start chapter to begin. Nothing runs automatically.';
   el('ips-tour-count').textContent=results.filter(x=>x.status==='PASS').length+
    '/'+stages.length+' actual stages passed; payment remains deferred';
   el('ips-tour-history').replaceChildren(...results.map((r,i)=>{
@@ -76,11 +86,12 @@ import {createTourStages} from './academic-tour-stages.js';
  const start=async()=>{
   if(activeRun)return;activeRun=true;
   try{
+  activeChapter=chapterSelect.value;
   mode='RUNNING';stopped=false;paused=false;oneStep=false;accelerate=false;
   results=[];failure='';current=-1;view=-1;
   runId='IPS-ACADEMIC-TOUR-'+Date.now().toString(36).toUpperCase();
   ctx=createTourContext(gateData.roles,control);
-  stages=createTourStages(ctx);render();
+  stages=createChapterStages(activeChapter,ctx,gateData.roles);render();
   for(let i=0;i<stages.length;i++){
    try{
     await control.gate();current=i;view=-1;render();
@@ -88,7 +99,8 @@ import {createTourStages} from './academic-tour-stages.js';
     await stages[i].run();await control.gate();
     results.push({step:i+1,label:stages[i].label,actor:stages[i].actor,status:'PASS',
      at:new Date().toISOString(),durationMs:Date.now()-started,
-     quoteId:ctx.quoteId||null,commissionId:ctx.commissionId||null});
+     quoteId:ctx.quoteId||null,commissionId:ctx.commissionId||null,supportId:ctx.supportId||null,
+     witnessedScenarioAspects:stages[i].witnesses||[]});
     view=results.length-1;render();
     if(oneStep){paused=true;oneStep=false;mode='PAUSED';render()}
     await hold();
@@ -103,19 +115,22 @@ import {createTourStages} from './academic-tour-stages.js';
     view=results.length-1;mode='FAILED';render();return;
    }
   }
-  mode='COMPLETE';render();
+  mode='COMPLETE';finished.set(activeChapter,{chapterId:activeChapter,runId,passed:results.length});render();
+  }catch(error){
+   failure=String(error?.message||error).slice(0,320);mode='FAILED';render();
   }finally{
    while(document.getElementById('app')?.dataset.ipsBusy==='true')await sleep(140);
    if(stopped)mode='STOPPED';activeRun=false;render();
   }
  };
  const exportResults=()=>{
-  const evidence={product:'IPS Academic Services',runId,manualStart:true,
+  const evidence={product:'IPS Academic Services',runId,manualStart:true,chapterId:activeChapter,
+   completedChapters:[...finished.values()],
    environment:'ISOLATED_ACADEMIC_REVIEW',sourceCommit:gateData.sourceCommit||null,realApplicationForms:true,
    authenticatedRoleHandoffs:true,actualPaymentsVerified:false,
    fictionalCommissioningOnly:true,realResendVerified:false,
    realTelegramVerified:false,entire409ScenarioRegisterAccepted:false,
-   status:mode,quoteId:ctx?.quoteId||null,commissionId:ctx?.commissionId||null,
+   status:mode,quoteId:ctx?.quoteId||null,commissionId:ctx?.commissionId||null,supportId:ctx?.supportId||null,
    passed:results.filter(x=>x.status==='PASS').length,totalStages:stages.length,
    results:[...results,...stages.slice(results.length).map((s,i)=>({step:results.length+i+1,label:s.label,actor:s.actor,status:'NOT TESTED'}))],generatedAt:new Date().toISOString()};
   const url=URL.createObjectURL(new Blob([JSON.stringify(evidence,null,2)],{type:'application/json'}));
@@ -123,6 +138,10 @@ import {createTourStages} from './academic-tour-stages.js';
   link.download=runId+'-evidence.json';link.click();
   setTimeout(()=>URL.revokeObjectURL(url),2000);
  };
+ chapterSelect.addEventListener('change',()=>{
+  if(activeRun){chapterSelect.value=activeChapter;return}
+  mode='IDLE';current=-1;view=-1;stages=[];results=[];failure='';ctx=null;render();
+ });
  document.addEventListener('ips-academic-tour-toggle',()=>{
   const collapsed=dock.classList.toggle('collapsed');
   document.body.classList.toggle('ips-tour-expanded',!collapsed);

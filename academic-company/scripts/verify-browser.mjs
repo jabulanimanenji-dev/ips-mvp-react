@@ -701,9 +701,25 @@ try{
   await form.locator('input[name=upload]').setInputFiles({
    name:'large-academic-feedback.txt',mimeType:'text/plain',
    buffer:Buffer.alloc(6*1024*1024,65)});
+  const submission=origin+'/api/academic/commissions/'+id+'/submission-binary';
+  // Test both a lost request and a lost acknowledgement after a real commit.
+  // This faults the browser transport only; the business endpoint is genuine.
+  await specialistPage.route(submission,route=>route.abort('connectionreset'),{times:1});
   await form.getByRole('button',{name:'Upload document'}).click();
-  await specialistPage.getByText('Document securely submitted for independent IPS quality review.')
+  await form.getByText('Connection interrupted. IPS could not confirm this upload.',{exact:false}).waitFor();
+  assert.equal(await form.locator('input[name=upload]').evaluate(e=>e.files[0]?.name),'large-academic-feedback.txt');
+  const collection=mongo.db.collection('academic_private_files');
+  assert.equal(await collection.countDocuments({commissionId:id}),0,'An interrupted request must not be reported as saved');
+  let actualStatus=0;
+  await specialistPage.route(submission,async route=>{
+   const real=await route.fetch();actualStatus=real.status();await real.dispose();await route.abort('connectionreset');
+  },{times:1});
+  await form.getByRole('button',{name:'Upload document'}).click();
+  await specialistPage.getByText('Connection recovered. IPS confirmed your exact file is already awaiting quality review; no duplicate was sent.')
    .waitFor({timeout:20000});
+  assert.equal(actualStatus,201,'The lost acknowledgement must follow an actual committed upload');
+  assert.equal(await collection.countDocuments({commissionId:id}),1,'The recovered receipt must not create duplicates');
+  console.log('SCENARIO WITNESS W10: lost request preserves the browser selection; lost receipt confirms exact stored bytes without duplicate submission');
   const stored=await mongo.db.collection('academic_private_files').findOne({
    filename:'large-academic-feedback.txt',blobId:{$exists:true}});
   assert.ok(stored?.blobId);

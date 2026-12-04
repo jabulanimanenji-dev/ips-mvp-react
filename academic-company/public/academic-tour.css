@@ -33,3 +33,6 @@
 /* The owner opens the tour from IPS's real navigation. No floating idle
    button may obscure Student, Specialist, staff or Root touch targets. */
 #ips-company-tour.collapsed{display:none!important}
+#ips-company-tour label[for="ips-tour-select"]{display:block;color:#f3dfb2;font-weight:650;margin-top:8px}
+#ips-tour-select{display:block;width:100%;margin:4px 0;padding:6px;color:#f5f4ed;background:#20384d;border:1px solid #77909e;border-radius:6px;font:inherit}
+#ips-company-tour :is(button,select):focus-visible{outline:2px solid #ffe6a1;outline-offset:3px}
