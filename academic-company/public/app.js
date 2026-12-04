@@ -101,12 +101,12 @@ async function confirmedReviewSession(role,accountId){
  throw Error('IPS could not establish a stable review session. Choose the workspace again.');
 }
 const reviewWorkspaceSelector=()=>state.reviewEntryEnabled&&(state.reviewSwitchOpen||(!state.account&&state.page==='home'))?
- '<section class="review-entry" aria-label="Fictional IPS company workspaces">'+
+ '<section class="review-entry"'+(state.reviewSwitchOpen?' data-workspace-switch':'')+' aria-label="Fictional IPS company workspaces">'+
  '<div class="review-entry-top"><div><span class="kicker">PRIVATE OWNER REVIEW / FICTIONAL DATA</span>'+
  '<h2>Open the functioning IPS company</h2>'+
  '<p>Enter any role directly. All actions operate on the isolated review database; payments and external messages are disabled.</p></div>'+
  (state.account?b('Close role chooser','review-switch'):'')+'</div>'+
- (state.error&&state.page==='home'?'<div class="notice error" role="alert">'+e(state.error)+'</div>':'')+
+ (state.error&&(state.page==='home'||state.reviewSwitchOpen)?'<div class="notice error" role="alert" tabindex="-1" data-review-error>'+e(state.error)+'</div>':'')+
  '<div class="review-entry-grid">'+fictionalReviewRoles.map(([role,label,desc])=>
  '<button type="button" class="review-entry-role" data-action="review-enter" data-id="'+e(role)+'">'+
  '<strong>'+e(label)+'</strong><small>'+e(desc)+'</small></button>').join('')+'</div>'+
@@ -152,7 +152,7 @@ function academicCard(s,i){
 }
 function home(){
  const featured=state.catalogue.services.filter(s=>['thesis-dissertation','statistics','academic-editing','research-methods','references-formatting','literature-reviews'].includes(s.id));
- shell('<main class="public-site">'+(state.message||state.error?'<div class="section">'+flash()+'</div>':'')+
+ shell('<main class="public-site">'+(state.message||(state.error&&!state.reviewEntryEnabled)?'<div class="section">'+flash()+'</div>':'')+
  '<section class="hero"><div class="hero-grid"><div class="hero-copy"><span class="kicker">IPS / ACADEMIC SERVICES</span>'+
  '<h1>Expert guidance for <em>your academic journey.</em></h1>'+
  '<p>Research support, thesis guidance, statistical analysis, academic editing and more. One professional team, one clear process.</p>'+
@@ -452,7 +452,7 @@ function departmentsForRole(a){
  const t=[['overview','Overview'],['inbox','Inbox & messages'],['notifications',a.department==='communications'?'Updates & delivery':'Updates'],['queues','My queue']];
  if(['client_relations','specialist_network','governance'].includes(a.department))t.push(['contacts','Public contacts']);
  t.push(['support','Support']);
- if(a.department==='client_relations')t.push(['quotes','Enquiries'],['students','Students']);
+ if(a.department==='client_relations')t.push(['quotes','Enquiries'],['commissions','Academic jobs'],['students','Students']);
  if(a.department==='academic_delivery')t.push(['commissions','Academic jobs']);
  if(a.department==='specialist_network')t.push(['specialists','Specialists']);
  if(a.department==='quality_assurance')t.push(['quality','Quality review']);
@@ -2463,13 +2463,15 @@ document.addEventListener('click',async ev=>{
    // Never keep showing a previous role after a failed identity transition.
    state.account=null;state.rootLens=null;state.opened='';
    state.page=state.rootEntry?'root-login':'home';
-   state.reviewSwitchOpen=true;state.error=err.message;
+   state.reviewSwitchOpen=true;state.error='Could not open that review workspace. '+err.message+' Choose a workspace to retry.';
   }finally{
    setBusy(false);
    selectedButton.disabled=false;
    selectedButton.removeAttribute('aria-busy');
   }
-  render();return;
+  render();
+  root.querySelector('[data-review-error]')?.focus();
+  return;
  }
 
  if(['directory-prev','directory-next','directory-apply','directory-clear'].includes(act)){

@@ -44,3 +44,8 @@
 #ips-company-tour.running #ips-tour-select,#ips-company-tour.running label[for=ips-tour-select],
 #ips-company-tour.running [data-tour-control=full],#ips-company-tour.running [data-tour-control=start]{display:none}
 @media(min-width:1200px){body.ips-tour-expanded .hero,body.ips-tour-expanded main.auth{padding-right:390px}}
+
+/* A manually opened workspace chooser takes precedence over an idle tour
+   dock. Restore the dock automatically without changing the saved tour state.
+   The active tour retains its controls, including Pause and Stop. */
+body:has(.review-entry[data-workspace-switch]) #ips-company-tour:not(.running){display:none}

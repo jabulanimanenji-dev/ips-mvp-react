@@ -428,6 +428,18 @@ export function registerSupportRoutes(ctx){
     count:await db.support.countDocuments({status:'open',...ordinarySupport,...ownership}),items:support.map(t=>({id:t.id,type:'support',service:'Support',subject:t.subject,ownerId:t.assignedTo||'',
       stage:t.status,createdAt:t.createdAt,
       attention:overdueSince(t.updatedAt,4)?'Unresolved support case requires review.':''}))});
+   if(!root){
+    // Show in-progress client coordination immediately. Keep allocation, QA,
+    // and unpaid commissioning stages in their existing departmental queues.
+    // The same live ownership filter protects both this list and the workroom.
+    const active={status:{$in:['specialist_assigned','root_in_progress','correction_requested',
+      'student_revision_requested','client_delivery','on_hold']},...caseFilter(a)};
+    const [activeCount,coordinated]=await Promise.all([
+     db.projects.countDocuments(active),db.projects.find(active).sort({updatedAt:1,id:1}).limit(50).toArray()]);
+    queues.push({department:'client_relations',name:'Active academic cases in your care',count:activeCount,
+     items:coordinated.map(p=>({id:p.id,service:p.serviceName,subject:p.subject,stage:p.status,
+      ownerId:p.coordinatorId,createdAt:p.updatedAt}))});
+   }
    const decisionFilter={$and:[aging.clientDecision,root?{}:caseFilter(a)]};
    const decisions=await db.projects.find(decisionFilter).sort({updatedAt:1,id:1}).limit(50).toArray();
    queues.push({department:'client_relations',name:'Overdue client delivery decisions',
