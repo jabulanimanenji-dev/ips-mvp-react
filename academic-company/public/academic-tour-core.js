@@ -27,7 +27,9 @@ export function createTourContext(roles,control) {
  // Negative demonstrations are read-only and use only a fictional reference
  // created by this run. A network error is never a successful denial.
  ctx.expectDenied=async(path,expected=403)=>{
-  if(!/^\/(?:academic\/files|support)\/[^/?#]+$/.test(path))throw Error('Unsupported denial demonstration');
+  if(!(/^\/(?:academic\/files|support)\/[^/?#]+$/.test(path)||
+     /^\/administration\/people\/EMP-TOUR-WORKFORCE-[A-F0-9]{18}\/(?:history|workforce-change)$/.test(path)))
+   throw Error('Unsupported denial demonstration');
   await control.gate();
   const res=await fetch('/api'+path,{credentials:'same-origin',cache:'no-store'});
   if(res.status!==expected)throw Error('Expected HTTP '+expected+' from isolated record; got '+res.status);

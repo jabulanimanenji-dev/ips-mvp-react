@@ -2,7 +2,10 @@
 import {activeAssignmentFilter,pendingOfferFilter,withdrawSpecialistOffers} from './specialist-continuity.mjs';
 import {ordinarySupport,independentSupport} from './support-review.mjs';
 import {seriousCategory,seriousPending} from './public-complaint.mjs';
+import {DEPARTMENTS} from './catalogue.mjs';
+import {DEMO_ROLES} from './review-access-gate.mjs';
 const employee=a=>a&&['manager','staff'].includes(a.role);
+const fixedReviewEmployee=a=>a.synthetic===true&&DEMO_ROLES.some(x=>x.id===a.id);
 const canRead=(actor,target)=>actor?.role==='root'||
  actor?.role==='manager'&&(
    target.role==='staff'&&target.managerId===actor.id||
@@ -61,31 +64,40 @@ export function departedCoveragePlan(d,target,record,rootEmail,at){
  return {filter:{id:record.id,...d.filter,[d.field]:target.id},
   update:{$set:set,$push:{[d.history]:{action:'departed_owner_recovery',
    department:target.department,from:target.id,to,by:'system',
-   reason:'Late active responsibility after permanent account departure; returned to governed coverage.',at}}},to};
+   reason:'Late active responsibility outside current workforce authority; returned to governed coverage.',at}}},to};
 }
 export async function recoverDepartedWorkforceBatch(ctx,after='',onIncident=async()=>{}){
  const {db,audit,now,rootEmail}=ctx;
- const rows=await db.accounts.find({role:{$in:['manager','staff']},status:'disabled',
+ const rows=await db.accounts.find({role:{$in:['manager','staff']},$or:[
+  {status:'disabled'},{'formerWorkforceDepartments.0':{$exists:true}},
+  {wasWorkforceManager:true}],
   ...(after?{id:{$gt:after}}:{})}).sort({id:1}).limit(40).toArray();
  for(const target of rows){
   try{
-   for(const d of duties(db,target)){
-    const records=await d.collection.find({...d.filter,[d.field]:target.id},{projection:{id:1,_id:0}})
-     .sort({id:1}).limit(100).toArray();
-    for(const record of records){
-     const plan=departedCoveragePlan(d,target,record,rootEmail,now());
-     const changed=await d.collection.updateOne(plan.filter,plan.update);
-     if(!changed.modifiedCount)continue;
-     await audit({id:'system',role:'system'},'academic_departed_owner_recovered',record.id,
-      {kind:d.key,from:target.id,to:plan.to,department:target.department});
-     await onIncident('workforce_coverage_recovered',record.id,'Late active '+d.key+
-      ' responsibility '+record.id+' was recovered from a departed employee; confirm departmental coverage.');
+   const departedDepartments=new Set([...(target.formerWorkforceDepartments||[]),
+    ...(target.status==='disabled'?[target.department]:[])].filter(d=>Object.hasOwn(DEPARTMENTS,d)));
+   if(target.status!=='disabled')departedDepartments.delete(target.department);
+   for(const department of departedDepartments){
+    const scope={...target,department};
+    for(const d of duties(db,scope)){
+     const records=await d.collection.find({...d.filter,[d.field]:target.id},{projection:{id:1,_id:0}})
+      .sort({id:1}).limit(100).toArray();
+     for(const record of records){
+      const plan=departedCoveragePlan(d,scope,record,rootEmail,now());
+      const changed=await d.collection.updateOne(plan.filter,plan.update);
+      if(!changed.modifiedCount)continue;
+      await audit({id:'system',role:'system'},'academic_departed_owner_recovered',record.id,
+       {kind:d.key,from:target.id,to:plan.to,department});
+      await onIncident('workforce_coverage_recovered',record.id,'Late active '+d.key+
+       ' responsibility '+record.id+' was recovered from an employee without current coverage authority; confirm departmental coverage.');
+     }
     }
    }
-   if(target.role==='manager'&&await db.accounts.countDocuments({role:'staff',
-      managerId:target.id,status:{$ne:'disabled'}}))
+   if((target.role==='manager'||target.wasWorkforceManager)&&
+      await db.accounts.countDocuments({role:'staff',managerId:target.id,status:{$ne:'disabled'},
+       ...(target.role==='manager'&&target.status!=='disabled'?{department:{$ne:target.department}}:{})}))
     await onIncident('workforce_reporting_gap',target.id,
-     'A late reporting relationship references a departed manager. Root must assign an active manager.');
+     'A late reporting relationship references an ineligible manager. Root must assign an active manager.');
   }catch{await onIncident('workforce_recovery_error',target.id,
    'Departed employee coverage reconciliation requires IPS Governance review.');}
  }
@@ -98,6 +110,7 @@ export function registerPeopleGovernanceRoutes(ctx){
   (actor.role==='root'||actor.role==='manager'&&actor.department==='specialist_network');
  const getTarget=async(req,res)=>{
   if(!authorize(req,res,['root','manager']))return null;
+  if(req.params.id===rootEmail){res.status(403).json({error:'Nyoro Root Admin cannot be managed as an employee.'});return null}
   const a=await db.accounts.findOne({id:req.params.id});
   if(!a){res.status(404).json({error:'No company user matches that identity.'});return null}
   if(a.role==='root'||a.id===rootEmail){
@@ -115,7 +128,8 @@ export function registerPeopleGovernanceRoutes(ctx){
     department:target.department||'',managerId:target.managerId||'',
     approved:!!target.approved,verified:!!target.verified},
    history:entries.map(x=>({id:x.id,action:x.action,actorRole:x.actorRole,
-    at:x.at,ref:x.ref})),noPasswordsExposed:true});
+    at:x.at,ref:x.ref,...(req.actor.role==='root'&&x.action==='academic_workforce_authority_changed'?
+     {change:{from:x.details?.from,to:x.details?.to,reason:x.details?.reason,revision:x.details?.revision}}:{})})),noPasswordsExposed:true});
  }));
  app.post('/api/administration/people/:id/revoke-sessions',wrap(async(req,res)=>{
   const target=await getTarget(req,res);if(!target)return;
@@ -152,6 +166,67 @@ export function registerPeopleGovernanceRoutes(ctx){
   await notify(target.id,'IPS Administration updated your reporting manager. Please sign in again.','workforce');
   await notify(manager.id,'A staff member has been assigned to your IPS department team.','workforce');
   res.json({success:true,managerId:manager.id,previousManagerId:previous,sessionsRevoked:true});
+ }));
+ // A staff reporting-line move in the same department is not a departmental
+ // or authority change. The latter requires suspension, reviewed coverage,
+ // a versioned Root decision, and separate explicit reactivation.
+ const workforceShape=a=>({role:a.role,department:a.department,managerId:a.managerId||''});
+ app.get('/api/administration/people/:id/workforce-change',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root']))return;
+  const target=await getTarget(req,res);if(!target)return;
+  if(!employee(target))return res.status(403).json({error:'Only Manager and Staff accounts can change workforce roles.'});
+  if(fixedReviewEmployee(target))return res.json({current:workforceShape(target),revision:0,destinations:[]});
+  const managers=await db.accounts.find({id:{$ne:target.id},role:'manager',verified:true,status:'active',
+   department:{$in:Object.keys(DEPARTMENTS)}},{projection:{id:1,name:1,department:1,_id:0}})
+   .sort({department:1,name:1,id:1}).toArray();
+  res.json({current:workforceShape(target),revision:target.workforceRevision||0,
+   destinations:Object.entries(DEPARTMENTS).flatMap(([department,name])=>[
+    ...(!(target.role==='manager'&&target.department===department)?
+     [{key:'manager:'+department,label:'Manager · '+name}]:[]),
+    ...managers.filter(m=>m.department===department&&!(target.role==='staff'&&
+     target.department===department)).map(m=>({
+     key:'staff:'+department+':'+m.id,label:'Staff · '+name+' · reports to '+m.name}))
+   ])});
+ }));
+ app.post('/api/administration/people/:id/workforce-change',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root']))return;
+  const target=await getTarget(req,res);if(!target)return;
+  if(!employee(target))return res.status(403).json({error:'Only Manager and Staff accounts can change workforce roles.'});
+  if(fixedReviewEmployee(target))return res.status(403).json({error:'Use a separate fictional employee so shared tour roles remain stable.'});
+  const [role,department,managerId='',...invalid]=String(req.body?.destination||'').split(':');
+  const reason=String(req.body?.reason||'').trim();
+  const revision=req.body?.revision;
+  if(invalid.length||!['manager','staff'].includes(role)||!Object.hasOwn(DEPARTMENTS,department)||
+     (role==='staff'?(!managerId||managerId===target.id||managerId.length>100):!!managerId)||
+     !validReason(reason)||req.body?.reviewedCoverage!==true||!Number.isSafeInteger(revision)||revision<0)
+   return res.status(400).json({error:'Choose a verified workforce destination and confirm a written coverage review.'});
+  if(target.status!=='suspended'||!target.verified)
+   return res.status(409).json({error:'Suspend the verified employee before changing department or role.'});
+  if(revision!==(target.workforceRevision||0))
+   return res.status(409).json({error:'The workforce review is stale. Refresh before deciding.'});
+  if(target.role===role&&target.department===department)
+   return res.status(409).json({error:'Use reporting-manager reassignment for same-department reporting-line changes.'});
+  const [counts,reports,manager]=await Promise.all([
+   workload(db,target),
+   target.role==='manager'?db.accounts.countDocuments({role:'staff',managerId:target.id,status:{$ne:'disabled'}}):0,
+   role==='staff'?db.accounts.findOne({id:managerId,role:'manager',department,verified:true,status:'active'}):null
+  ]);
+  if(reports||Object.values(counts).some(Boolean))
+   return res.status(409).json({error:'Transfer active responsibilities and reporting staff before changing authority.',counts,reports});
+  if(role==='staff'&&!manager)
+   return res.status(409).json({error:'Select an active verified manager in the destination department.'});
+  const at=now(),from=workforceShape(target),to={role,department,managerId};
+  const change={from,to,by:req.actor.id,reason,at,revision:revision+1};
+  const result=await db.accounts.updateOne({id:target.id,role:target.role,department:target.department,
+   managerId:target.managerId??{$exists:false},status:'suspended',verified:true,
+   sessionVersion:target.sessionVersion,workforceRevision:target.workforceRevision??{$exists:false}},
+   {$set:{...to,lastWorkforceChange:change,updatedAt:at,
+    ...(from.role==='manager'||to.role==='manager'?{wasWorkforceManager:true}:{})},
+    $inc:{sessionVersion:1,workforceRevision:1},
+    ...(from.department!==to.department?{$addToSet:{formerWorkforceDepartments:from.department}}:{})});
+  if(!result.modifiedCount)return res.status(409).json({error:'Employment state changed. Refresh before deciding.'});
+  await audit(req.actor,'academic_workforce_authority_changed',target.id,change);
+  res.json({success:true,from,to,revision:revision+1,stillSuspended:true,sessionsRevoked:true,recordsPreserved:true});
  }));
  // A manager can cover their own employee with themselves or another member
  // of their active team. Nyoro can choose any active same-department employee.

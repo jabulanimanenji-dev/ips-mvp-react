@@ -2,7 +2,7 @@
 const root=document.getElementById('app');
 // Discard stale asynchronous workroom results after a role, tab or case transition.
 let workEpoch=0;
-const state={account:null,catalogue:null,page:'home',category:'all',registerRole:'student',service:'',tab:'overview',opened:'',
+const state={account:null,catalogue:null,page:'home',category:'all',registerRole:'student',service:'',tab:'overview',opened:'',personDecision:null,
  message:'',error:'',busy:false,workPage:0,backStack:[],linkedCommission:'',isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestVerification:null,guestOfferLink:null,guestOffer:null,guestOfferError:'',guestReferenceLink:null,guestReferenceUpload:null,guestReferenceError:'',supportDraft:null,contactPage:1,contactKind:'general'};
 const setBusy=value=>{state.busy=value;root.dataset.ipsBusy=String(value)};
 setBusy(false);
@@ -1100,6 +1100,8 @@ async function peopleManagementDetail(p,a,people){
  const isManagedStaff=p.role==='staff'&&(a.role==='root'||a.role==='manager'&&p.managerId===a.id);
  const managesWorkforce=isManagedStaff||a.role==='root'&&p.role==='manager';
  const coverage=managesWorkforce?await api('/administration/people/'+encodeURIComponent(p.id)+'/workload'):null;
+ const authority=a.role==='root'&&managesWorkforce&&p.status==='suspended'&&p.verified?
+  await api('/administration/people/'+encodeURIComponent(p.id)+'/workforce-change'):null;
  const specialistContinuity=p.role==='specialist'&&(a.role==='root'||a.role==='manager'&&a.department==='specialist_network')?
   await api('/administration/people/'+encodeURIComponent(p.id)+'/specialist-continuity'):null;
  const reviewer=canApprove(a,p);
@@ -1108,7 +1110,10 @@ async function peopleManagementDetail(p,a,people){
  const managerChoices=people.filter(x=>x.role==='manager'&&x.department===p.department&&
   x.status==='active'&&x.verified&&x.id!==p.managerId).map(x=>[x.id,x.name||x.email]);
  const history=r.history.length?'<div class="small-list">'+r.history.map(h=>
-  record(h.action.replaceAll('_',' '),h.actorRole+' · '+date(h.at),h.id,'recorded')).join('')+
+  record(h.action.replaceAll('_',' '),h.actorRole+' · '+date(h.at),h.id,'recorded')+
+  (h.change?.from&&h.change?.to?'<p class="subtle">'+
+    e(h.change.from.role+' · '+h.change.from.department+' → '+h.change.to.role+' · '+h.change.to.department)+
+    '<br>'+e(h.change.reason)+'</p>':'')).join('')+
   '</div>':empty('No recorded governance actions for this account yet.');
  return panel('Manage IPS person · '+(p.username||p.name||p.id),
   e(p.role)+' · '+e(p.status)+' · '+e(p.department||'Academic account'),
@@ -1143,6 +1148,14 @@ async function peopleManagementDetail(p,a,people){
     reason,'Transfer active responsibilities'):'')+
    (coverage.total&&!coverage.choices.length?'<p>Appoint an eligible same-department replacement before transferring these duties.</p>':'')+
    (coverage.reports?'<p>Reassign reporting staff before permanently offboarding this manager.</p>':'')):'')+
+  (authority?panel('Review department or role change',
+   'Root only. The existing identity and audit record stay intact. The employee stays suspended until a separate reactivation.',
+   coverage.total||coverage.reports?'<p>Transfer active responsibilities and reporting staff before changing authority.</p>':
+   !authority.destinations.length?'<p>No eligible workforce destinations are available.</p>':
+   form('people-workforce-change',id+'<input type="hidden" name="revision" value="'+e(authority.revision)+'">'+
+    options('New workforce authority','destination',[['','Select a role and department'],...authority.destinations.map(x=>[x.key,x.label])])+
+    reason+'<label class="field full"><span><input type="checkbox" required name="reviewedCoverage"> I reviewed active work and reporting coverage.</span></label>',
+    'Record authority change')):'')+
   (specialistContinuity?panel('Specialist availability and continuity',
    'Pause new offers without cancelling accepted work, agreed fees, records or confidential files.',
    '<p><strong>Availability:</strong> '+e(specialistContinuity.availability)+
@@ -1156,6 +1169,8 @@ async function peopleManagementDetail(p,a,people){
     '<p class="subtle">Resolve or transfer accepted work and clear pending offers before permanent departure. Finance records are retained.</p>')):'')+
   '<details class="optional-admin-tools account-security-tools"><summary>Account access and security actions</summary>'+
    '<p>Only use these when needed. IPS records each access or status change; passwords are never shown to staff.</p>'+
+   (a.role==='root'&&managesWorkforce&&p.status==='active'?
+    '<p>To change this employee’s department or role, suspend the account first and review workload coverage.</p>':'')+
    (p.status==='invited'&&managesWorkforce?'<div class="case-actions">'+b('Reissue secure invitation','person-reinvite',p.id,'small')+'</div>':'')+
    (canRecover(a,p)?'<div class="case-actions">'+b('Email password reset link','person-recover',p.id,'small')+'</div>':'')+
    (canSuspend(a,p)?'<div class="case-actions">'+b('Suspend account','person-suspend',p.id,'small danger')+'</div>':'')+
@@ -1167,6 +1182,12 @@ async function peopleManagementDetail(p,a,people){
     form('people-reassign',id+options('New departmental manager','managerId',managerChoices)+reason,
      'Reassign employee'):'')+
   '</details>'+
+  (state.personDecision?.id===p.id?panel(state.personDecision.decision==='suspend'?'Confirm account suspension':'Confirm account reactivation',
+   state.personDecision.decision==='suspend'?'Existing sessions will lose access. The account and its records are retained.':
+    'Only the current reviewed role and department will regain access. Previous sessions remain revoked.',
+   form('people-account-decision',id+'<input type="hidden" name="decision" value="'+e(state.personDecision.decision)+'">',
+    state.personDecision.decision==='suspend'?'Confirm suspension':'Confirm reactivation')+
+    '<div class="case-actions">'+b('Cancel account decision','person-cancel-decision')+'</div>'):'')+
   panel('Recorded account management history','Actions are attributed to authorized IPS personnel.',history));
 }
 function canRecover(a,p){return p.verified&&p.status==='active'&&
@@ -2045,6 +2066,18 @@ async function submit(name,formNode){
   state.opened='';
   return 'The staff reporting manager was changed with old sessions revoked.';
  }
+ if(name==='people-workforce-change'){
+  await api('/administration/people/'+encodeURIComponent(data.personId)+'/workforce-change',
+   {method:'POST',body:{destination:data.destination,revision:Number(data.revision),reason:data.reason,
+    reviewedCoverage:!!formNode.querySelector('[name=reviewedCoverage]:checked')}});
+  return 'Workforce change recorded. The employee is still suspended. Review the new role and reactivate separately.';
+ }
+ if(name==='people-account-decision'){
+  if(state.personDecision?.id!==data.personId||state.personDecision.decision!==data.decision)throw Error('Open the current account decision before confirming.');
+  await api('/administration/people/'+encodeURIComponent(data.personId)+'/decision',
+   {method:'POST',body:{decision:data.decision}});
+  state.personDecision=null;return 'Governed account decision recorded.';
+ }
  if(name==='expertise-change'){
   await api('/specialist/expertise-change',{method:'POST',body:{expertise:data.expertise||[],tools:data.tools,reason:data.reason}});return 'Professional eligibility request recorded for Specialist Network review.';
  }
@@ -2485,16 +2518,16 @@ if(act==='service'){remember();state.service=id;state.page='service';serviceDeta
   }
   else if(act==='person-manage'){
    state.opened='PERSON:'+id;
+   state.personDecision=null;
    state.message='';
   }
-  else if(['person-reinvite','person-recover','person-suspend','person-reactivate'].includes(act)){
-   if(act==='person-suspend'&&!window.confirm(
-     'Suspend this account? The person will lose access until an authorized employee reactivates it.'))return;
-   if(act==='person-reactivate'&&!window.confirm(
-     'Reactivate access for this previously suspended account?'))return;
+  else if(act==='person-cancel-decision')state.personDecision=null;
+  else if(['person-suspend','person-reactivate'].includes(act)){
+   state.personDecision={id,decision:act==='person-reactivate'?'reactivate':'suspend'};
+  }
+  else if(['person-reinvite','person-recover'].includes(act)){
    if(act==='person-reinvite'){const r=await api('/administration/people/'+encodeURIComponent(id)+'/resend-invitation',{method:'POST'});state.message=r.invitationDispatched?'IPS issued a replacement invitation.':'Replacement invitation recorded for delivery.'}
    else if(act==='person-recover'){const r=await api('/administration/people/'+encodeURIComponent(id)+'/send-recovery',{method:'POST'});state.message=r.message}
-   else{const decision=act==='person-reactivate'?'reactivate':'suspend';await api('/administration/people/'+encodeURIComponent(id)+'/decision',{method:'POST',body:{decision}});state.message='Governed account decision recorded.'}
   }
   else if(act==='support-diagnose'){
    const r=await api('/support/'+encodeURIComponent(id)+'/diagnose',{method:'POST'});

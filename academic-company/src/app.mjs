@@ -398,7 +398,7 @@ async function resolveActor(req){
    verified:true,department:'',approved:true}:null;
  }
  const row=await db.accounts.findOne({id:token.id,status:'active',verified:true,sessionVersion:token.version});
- if(!row||token.role!==row.role||!['student','specialist','manager','staff'].includes(row.role))return null;
+ if(!row||row.reviewWorkforceOnly===true||token.role!==row.role||!['student','specialist','manager','staff'].includes(row.role))return null;
  if(row.role==='specialist'&&row.approved!==true)return null;
  // A permanently departed or missing reporting manager cannot authorize a
  // late staff relationship. Temporary suspension remains a Root coverage issue.
@@ -585,6 +585,25 @@ registerOperationsRoutes(ctx);
 registerTelegramRoutes(ctx);
 registerFinanceRoutes(ctx);
 registerPeopleGovernanceRoutes(ctx);
+// Open a fresh, non-login personnel record for the owner-started tour. The
+// tour then performs each decision through the ordinary governed workspace.
+app.post('/api/review/workforce-run',wrap(async(req,res)=>{
+ if(!fictionalReviewEntry)return res.status(404).json({error:'Fictional review operation unavailable.'});
+ if(!authorize(req,res,['root']))return;
+ if(req.get('origin')!==config.origin)return res.status(403).json({error:'Start the rehearsal inside the IPS review workspace.'});
+ if(await throttle.limited(req,'academic-fictional-workforce-run',6))
+  return res.status(429).json({error:'Too many workforce rehearsals in this review window.'});
+ const manager=await db.accounts.findOne({id:'EMP-MANAGER-2026',role:'manager',
+  department:'client_relations',verified:true,status:'active',synthetic:true},{projection:{id:1}});
+ if(!manager)return res.status(503).json({error:'Fictional Client Relations coverage is unavailable.'});
+ const id=uid('EMP-TOUR-WORKFORCE'),at=now();
+ await db.accounts.insertOne({id,name:'Fictional workforce rehearsal '+id.slice(-8),
+  email:id.toLowerCase()+'@example.invalid',role:'staff',department:'client_relations',managerId:manager.id,
+  status:'active',verified:true,approved:false,synthetic:true,reviewWorkforceOnly:true,sessionVersion:1,
+  createdAt:at,updatedAt:at,lastLoginAt:at,contactPreference:'workspace'});
+ await audit(req.actor,'academic_fictional_workforce_rehearsal_opened',id);
+ res.status(201).json({id,fictionalOnly:true,loginAvailable:false});
+}));
 beginCompanyAutomation(ctx);
 const dist=path.join(path.dirname(fileURLToPath(import.meta.url)),'../public');
 app.use(express.static(dist,{index:false,maxAge:0}));

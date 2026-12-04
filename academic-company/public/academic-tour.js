@@ -99,7 +99,7 @@ import {chapters,createChapterStages} from './academic-tour-chapters.js';
     await stages[i].run();await control.gate();
     results.push({step:i+1,label:stages[i].label,actor:stages[i].actor,status:'PASS',
      at:new Date().toISOString(),durationMs:Date.now()-started,
-     quoteId:ctx.quoteId||null,commissionId:ctx.commissionId||null,supportId:ctx.supportId||null,
+     quoteId:ctx.quoteId||null,commissionId:ctx.commissionId||null,supportId:ctx.supportId||null,workforceId:ctx.workforceId||null,
      witnessedScenarioAspects:stages[i].witnesses||[]});
     view=results.length-1;render();
     if(oneStep){paused=true;oneStep=false;mode='PAUSED';render()}
@@ -130,7 +130,7 @@ import {chapters,createChapterStages} from './academic-tour-chapters.js';
    authenticatedRoleHandoffs:true,actualPaymentsVerified:false,
    fictionalCommissioningOnly:true,realResendVerified:false,
    realTelegramVerified:false,entire409ScenarioRegisterAccepted:false,
-   status:mode,quoteId:ctx?.quoteId||null,commissionId:ctx?.commissionId||null,supportId:ctx?.supportId||null,
+   status:mode,quoteId:ctx?.quoteId||null,commissionId:ctx?.commissionId||null,supportId:ctx?.supportId||null,workforceId:ctx?.workforceId||null,
    passed:results.filter(x=>x.status==='PASS').length,totalStages:stages.length,
    results:[...results,...stages.slice(results.length).map((s,i)=>({step:results.length+i+1,label:s.label,actor:s.actor,status:'NOT TESTED'}))],generatedAt:new Date().toISOString()};
   const url=URL.createObjectURL(new Blob([JSON.stringify(evidence,null,2)],{type:'application/json'}));

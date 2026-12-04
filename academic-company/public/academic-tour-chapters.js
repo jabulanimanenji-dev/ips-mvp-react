@@ -10,7 +10,8 @@ export const chapters=Object.freeze([
  {id:'support',label:'3 · Support & independent complaint',summary:'One Student request through Staff reply, closure, reopening, restricted Governance review and outcome.'},
  {id:'accounts',label:'4 · Student & Specialist workspaces',summary:'Open each real authenticated workspace and verify its available inbox, jobs, files, records, support and privacy pages.'},
  {id:'administration',label:'5 · Root, Managers & Staff',summary:'Open Nyoro and all 14 department roles; verify visible authority, loaded queues and department isolation.'},
- {id:'privacy',label:'6 · Privacy request & retention review',summary:'Student requests a review, Governance records the retention decision, and Specialist cannot see it. No records are deleted.'}
+ {id:'privacy',label:'6 · Privacy request & retention review',summary:'Student requests a review, Governance records the retention decision, and Specialist cannot see it. No records are deleted.'},
+ {id:'workforce',label:'7 · Department transfer & role changes',summary:'Root governs a new fictional employee through suspension, transfer, promotion, reactivation and audited closure.'}
 ]);
 
 function corrections(c){
@@ -156,6 +157,71 @@ function privacy(c){
  ];
 }
 
+function workforce(c,roles){
+ const manager=roles.find(r=>r.key==='manager-quality_assurance');
+ const reason='Fictional rehearsal: Nyoro reviewed the receiving department and verified that there are no outstanding responsibilities.';
+ const path=()=>'/administration/people/'+encodeURIComponent(c.workforceId);
+ const person=(pred,label)=>c.wait(async()=>{const r=await c.api(path()+'/history');
+  return r.person?.id===c.workforceId&&pred(r.person,r.history)?r:false;
+ },20000,label);
+ const open=async()=>{
+  await c.tab('workforce');
+  await c.click('button[data-action="person-manage"][data-id="'+c.workforceId+'"]');
+  await c.wait(()=>[...document.querySelectorAll('#workbody h2,#workbody h3')]
+   .some(x=>x.textContent.includes('Manage IPS person')&&x.textContent.includes(c.workforceId.slice(-8))),20000,'exact fictional employee');
+ };
+ const tools=async()=>{
+  const d=await c.wait(()=>document.querySelector('details.account-security-tools'));
+  if(!d.open)await c.click('details.account-security-tools > summary');
+ };
+ const decision=async(name)=>{
+  await tools();await c.click('[data-action="person-'+name+'"][data-id="'+c.workforceId+'"]');
+  await c.submit('people-account-decision');
+ };
+ const move=async(destination,why)=>c.submit('people-workforce-change',{destination,reason:why,reviewedCoverage:true});
+ return [
+  stage('Nyoro opens a fresh fictional Employee record and reviews coverage','Nyoro Root',async()=>{
+   if(!manager)throw Error('Fictional Quality Assurance manager is unavailable');
+   await c.go('root');
+   const setup=await c.api('/review/workforce-run',{});
+   if(!setup.fictionalOnly||setup.loginAvailable!==false||!/^EMP-TOUR-WORKFORCE-[A-F0-9]{18}$/.test(setup.id))
+    throw Error('A fresh non-login fictional employee is required');
+   c.workforceId=setup.id;
+   await open();await person(p=>p.status==='active'&&p.department==='client_relations'&&p.role==='staff','original staff authority');
+   const w=await c.api(path()+'/workload');
+   if(w.total!==0||w.reports!==0)throw Error('Fictional employee is not free of obligations');
+   await decision('suspend');await person(p=>p.status==='suspended','suspended before department change');
+  }),
+  stage('Nyoro transfers Staff to Quality Assurance without restoring access','Nyoro Root',async()=>{
+   await move('staff:quality_assurance:'+manager.id,reason);
+   await person((p,h)=>p.status==='suspended'&&p.department==='quality_assurance'&&p.role==='staff'&&
+     p.managerId===manager.id&&h.some(x=>x.change?.from?.department==='client_relations'&&x.change?.to?.department==='quality_assurance'),
+    'suspended employee with written transfer history');
+  },['H06']),
+  stage('The former Manager loses access; the receiving Manager sees the same record','Client Relations → Quality Assurance',async()=>{
+   await c.go('manager');await c.expectDenied(path()+'/history');await c.expectDenied(path()+'/workforce-change');
+   await c.go('manager-quality_assurance');await open();
+   await person(p=>p.managerId===c.accountId&&p.status==='suspended','receiving manager scope');
+   await c.expectDenied(path()+'/workforce-change');
+  },['H06','H14']),
+  stage('Nyoro records promotion and then explicitly reactivates the new role','Nyoro Root',async()=>{
+   await c.go('root');await open();
+   await move('manager:quality_assurance','Fictional rehearsal: Root authorizes the reviewed Quality Assurance Manager appointment.');
+   await person((p,h)=>p.role==='manager'&&!p.managerId&&p.status==='suspended'&&
+    h.some(x=>x.change?.from?.role==='staff'&&x.change?.to?.role==='manager'),'promotion without implicit activation');
+   await decision('reactivate');
+   await person(p=>p.role==='manager'&&p.status==='active'&&p.department==='quality_assurance','separately activated authority');
+  },['H14']),
+  stage('Nyoro offboards only the rehearsal record and verifies the history stays intact','Nyoro Root',async()=>{
+   await tools();
+   await c.submit('people-offboard',{reason:'Fictional rehearsal complete; retain the written transfer, promotion and activation history.'});
+   await person((p,h)=>p.status==='disabled'&&h.filter(x=>x.action==='academic_workforce_authority_changed').length===2&&
+    h.some(x=>x.action==='academic_employee_offboarded'),'offboarded rehearsal with complete decision history');
+   await open();
+  })
+ ];
+}
+
 const staffAreas={client_relations:['contacts','quotes','students'],academic_delivery:['commissions'],specialist_network:['contacts','specialists'],communications:[],quality_assurance:['quality'],finance:['finance'],governance:['contacts']};
 function workspaces(c,roles,wantAdmin){
  const clients={student:['quotes','commissions','inbox','notifications','billing','support','profile'],specialist:['commissions','inbox','notifications','worklogs','support','profile']};
@@ -189,6 +255,7 @@ export function createChapterStages(id,c,roles){
  if(id==='corrections')return corrections(c);
  if(id==='support')return support(c);
  if(id==='privacy')return privacy(c);
+ if(id==='workforce')return workforce(c,roles);
  if(id==='accounts'||id==='administration')return workspaces(c,roles,id==='administration');
  throw Error('Unknown IPS tour chapter');
 }

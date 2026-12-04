@@ -41,7 +41,7 @@ try{
  assert.equal(await new Promise(resolve=>seed.once('close',resolve)),0,'Fictional seeding failed: '+seedLogs);
  const chrome=process.env.IPS_TOUR_BROWSER_EXECUTABLE;
  browser=await chromium.launch({...(chrome?{executablePath:chrome}:{channel:'chrome'}),headless:true,args:['--no-sandbox']});
- const expected={connected:15,corrections:19,support:6,accounts:2,administration:15,privacy:3};
+ const expected={connected:15,corrections:19,support:6,accounts:2,administration:15,privacy:3,workforce:5};
  const validate=async(chapter)=>{
   const context=await browser.newContext({acceptDownloads:true});
   const page=await context.newPage();const writes=[];
@@ -85,13 +85,19 @@ try{
     assert.ok(result.results.some(s=>s.witnessedScenarioAspects.includes('W07')));
     assert.ok(result.results.some(s=>s.witnessedScenarioAspects.includes('D05')));
    }
+   if(chapter==='workforce'){
+    assert.match(result.workforceId,/^EMP-TOUR-WORKFORCE-[A-F0-9]{18}$/);
+    assert.ok(result.results.every(step=>step.workforceId===result.workforceId));
+    assert.ok(result.results.some(s=>s.witnessedScenarioAspects.includes('H06')));
+    assert.ok(result.results.some(s=>s.witnessedScenarioAspects.includes('H14')));
+   }
    await writeFile(join(output,chapter+'.json'),JSON.stringify(result,null,2)+'\n');
    await page.screenshot({path:join(output,chapter+'.png')});
    console.log('IPS_TOUR_CHAPTER_PASS '+chapter+' '+result.passed+'/'+result.totalStages);
   }catch(err){await page.screenshot({path:join(output,chapter+'-failure.png')}).catch(()=>{});throw err}
   finally{await context.close()}
  };
- const chosen=(process.env.IPS_TOUR_TEST_CHAPTERS||'corrections,support,accounts,administration,privacy').split(',');
+ const chosen=(process.env.IPS_TOUR_TEST_CHAPTERS||'corrections,support,accounts,administration,privacy,workforce').split(',');
  assert.ok(chosen.every(c=>Object.hasOwn(expected,c)));assert.equal(new Set(chosen).size,chosen.length);
  const results=await Promise.allSettled(chosen.map(validate));
  for(let i=0;i<results.length;i++)if(results[i].status==='rejected'){
