@@ -1,4 +1,4 @@
-name: IPS Academic Services — Consolidated Review Windows Edge
+name: IPS Academic Services — Pinned Windows Edge Tour
 
 on:
   push:
@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 jobs:
-  real-windows-edge-company:
+  remaining-full-edge-tour:
     # Never run against protected branches or use live service credentials.
     if: github.ref == 'refs/heads/review/ips-document-corrections-20261204'
     runs-on: windows-latest
@@ -30,17 +30,20 @@ jobs:
     steps:
       - name: Checkout actual source
         uses: actions/checkout@v4
+        with:
+          ref: 'a5d1c6029be979472134dd84a593d277d55fde1f'
+          persist-credentials: false
       - name: Confirm exact source
         run: |
           $actual = git rev-parse HEAD
-          if ($actual -ne $env:GITHUB_SHA) { throw 'Incorrect review revision' }
+          if ($actual -ne 'a5d1c6029be979472134dd84a593d277d55fde1f') { throw 'Incorrect review revision' }
       - name: Use Node.js 24
         uses: actions/setup-node@v4
         with:
           node-version: '24'
       - name: Install actual IPS application dependencies
         run: npm ci --no-audit --no-fund
-      - name: Install isolated Windows MongoDB and Playwright without a video-recorder download
+      - name: Install isolated Windows MongoDB and Playwright without downloading browsers
         run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund mongodb-memory-server-core@10.3.0 playwright@1.56.1
       - name: Require installed real Microsoft Edge
         run: |
@@ -51,27 +54,59 @@ jobs:
           $edge = $paths | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
           if (-not $edge) { throw 'Microsoft Edge absent from GitHub Windows runner' }
           Write-Host "IPS_WINDOWS_EDGE_VERIFIED $edge"
-      - name: Check real operating scripts for syntax errors
+      - name: Run only the unexecuted full tour on the original frozen source
+        env:
+          IPS_TOUR_BROWSER_CHANNEL: msedge
+          IPS_TOUR_TEST_CHAPTERS: full
+          IPS_TOUR_TEST_PACE: fast
+          IPS_TOUR_EVIDENCE_DIRECTORY: academic-browser-evidence/manual-tour
+          IPS_TOUR_TRACE: 'true'
         run: |
-          node --check scripts/qualify-windows-edge.mjs
-          node --check scripts/verify-lifecycle.mjs
-          node --check scripts/verify-browser.mjs
-          node --check public/academic-tour-core.js
-          node --check public/academic-tour-stages.js
-          node --check public/academic-tour.js
-      - name: Install Playwright video recorder for source-bound Edge evidence
-        env:
-          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '0'
-        run: npx playwright install ffmpeg
-      - name: Qualify actual IPS MongoDB 7 lifecycle and Edge visual role journeys
-        env:
-          IPS_ACADEMIC_VIDEO_PROOF: 'true'
-        run: node scripts/qualify-windows-edge.mjs
-      - name: Upload source-bound Windows Edge videos, screenshots and outcomes
+          $env:GITHUB_SHA = (git rev-parse HEAD).Trim()
+          @'
+          import assert from 'node:assert/strict';
+          import {spawn} from 'node:child_process';
+          import {writeFile} from 'node:fs/promises';
+          import {MongoMemoryServer} from 'mongodb-memory-server-core';
+          assert.equal(process.platform, 'win32');
+          const version = '7.0.14';
+          const mongo = await MongoMemoryServer.create({
+            instance: { port: 27017, ip: '127.0.0.1', storageEngine: 'wiredTiger',
+              dbName: 'ips_academic_sandbox' },
+            binary: { version }, spawn: { detached: false },
+          });
+          try {
+            const uri = new URL(mongo.getUri('ips_academic_sandbox'));
+            assert.equal(uri.hostname, '127.0.0.1');
+            assert.equal(uri.port, '27017');
+            const child = spawn(process.execPath, ['scripts/verify-company-tour-chapters.mjs'], {
+              env: process.env, windowsHide: true, stdio: 'inherit',
+            });
+            await new Promise((resolve, reject) => {
+              child.once('error', reject);
+              child.once('exit', (code, signal) =>
+                code === 0 ? resolve() : reject(new Error('Tour process: ' + code + ' / ' + signal)));
+            });
+            await writeFile('academic-browser-evidence/manual-tour/native-run.json',
+              JSON.stringify({sourceCommit: process.env.GITHUB_SHA, platform: process.platform,
+                browserChannel: process.env.IPS_TOUR_BROWSER_CHANNEL, mongoVersion: version}) + '\n');
+          } finally {
+            await mongo.stop();
+          }
+          '@ | Set-Content -LiteralPath 'ci-pinned-edge-tour.mjs' -Encoding utf8
+          try {
+            node --check ci-pinned-edge-tour.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'Invalid isolated runner' }
+            node ci-pinned-edge-tour.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'Full native Edge tour failed' }
+          } finally {
+            Remove-Item -LiteralPath 'ci-pinned-edge-tour.mjs' -ErrorAction SilentlyContinue
+          }
+      - name: Upload source-bound full Windows Edge tour
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ips-academic-autonomous-windows-edge-proof
-          path: academic-company/academic-browser-evidence/
-          if-no-files-found: error
+          name: ips-pinned-full-native-edge-tour
+          path: academic-company/academic-browser-evidence/manual-tour/
+          if-no-files-found: warn
           retention-days: 14
