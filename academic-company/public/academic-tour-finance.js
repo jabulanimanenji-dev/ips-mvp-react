@@ -54,13 +54,39 @@ export function financeStages(c){
    await c.submit('billing-dispute',{commissionId:c.commissionId,reason:issue});
    c.financeDisputeId=(await c.wait(async()=>same((await disputes()).disputes,x=>x.status==='open'&&x.reason===issue))).id;
   },['F01','F02','F09']),
-  stage('Finance resolves the exact concern without charging or refunding anything','Finance Manager',async()=>{
+  stage('Finance Manager starts the written investigation','Finance Manager',async()=>{
    await c.go('manager-finance');await c.tab('finance');
+   await act('finance-dispute-open',c.financeDisputeId);
+   c.financeClaimNote='Fictional Finance reviewed the original agreed quote and documented the question for continuity.';
+   await c.submit('billing-review',{decision:'reviewing',note:c.financeClaimNote});
+   await c.wait(async()=>same((await disputes()).disputes,x=>x.id===c.financeDisputeId&&
+    x.status==='reviewing'&&x.mayReview===true&&x.decisionNote===c.financeClaimNote&&x.assignedTo===c.accountId));
+   c.originalFinanceOwner=c.accountId;
+  },['F09','F18']),
+  stage('Nyoro assigns the obligation to an eligible Finance Continuity Manager','Nyoro Root',async()=>{
+   await c.go('root');await c.tab('finance');
+   await act('finance-handover-open',c.financeDisputeId);
+   const target='EMP-MANAGER-FINANCE-CONTINUITY-2026';
+   const form=await c.wait(()=>document.querySelector('form[data-form="billing-handover"]'));
+   if(form.elements.expectedAssignedTo.value!==c.originalFinanceOwner||![...form.elements.replacementId.options].some(x=>x.value===target))
+    throw Error('The exact review owner and eligible Finance receiver were not present');
+   await c.submit('billing-handover',{replacementId:target,
+    reason:'Fictional review: the receiving Finance Manager must preserve the ongoing written billing investigation.'});
+   const moved=await c.wait(async()=>same((await disputes()).disputes,x=>x.id===c.financeDisputeId&&x.assignedTo===target));
+   if(moved?.assignedTo!==target||moved.decisionNote!==c.financeClaimNote)
+    throw Error('Handover did not preserve the exact investigation note and ownership');
+  },['F18']),
+  stage('The former Manager loses decision authority; the receiver resolves without settlement','Former → Receiving Finance Manager',async()=>{
+   await c.go('manager-finance');await c.tab('finance');
+   const prior=same((await disputes()).disputes,x=>x.id===c.financeDisputeId);
+   if(prior?.mayReview!==false||document.querySelector('[data-action="finance-dispute-open"][data-id="'+c.financeDisputeId+'"]'))
+    throw Error('Former Finance reviewer still has decision authority after handover');
+   await c.go('manager-finance-continuity');await c.tab('finance');
    await act('finance-dispute-open',c.financeDisputeId);
    await c.submit('billing-review',{decision:'resolved_without_settlement',note});
    await c.wait(async()=>same((await disputes()).disputes,x=>x.id===c.financeDisputeId&&
     x.status==='resolved_without_settlement'&&x.decisionNote===note&&x.assignedTo===c.accountId));
-  },['F09']),
+  },['F09','F18']),
   stage('Student reads the written Finance outcome; Specialist sees both decisions and no payout','Student → Specialist',async()=>{
    await c.go('student');await c.tab('billing');await billing();
    if((await disputes()).refundsEnabled!==false)throw Error('A refund tool was enabled in the review');

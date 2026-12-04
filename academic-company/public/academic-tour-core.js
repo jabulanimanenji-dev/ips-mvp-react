@@ -28,6 +28,8 @@ export function createTourContext(roles,control) {
  // created by this run. A network error is never a successful denial.
  ctx.expectDenied=async(path,expected=403)=>{
   if(!(/^\/(?:academic\/files|support)\/[^/?#]+$/.test(path)||
+     /^\/operations\/IPS-A-[A-F0-9]+\/research-data\/IPS-RDATA-[A-F0-9]+$/.test(path)||
+     /^\/support\/IPS-S-[A-F0-9]+\/review-document$/.test(path)||
      /^\/administration\/people\/EMP-TOUR-WORKFORCE-[A-F0-9]{18}\/(?:history|workforce-change)$/.test(path)))
    throw Error('Unsupported denial demonstration');
   await control.gate();

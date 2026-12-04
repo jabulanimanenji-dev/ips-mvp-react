@@ -35,9 +35,9 @@ for(const mutate of mutations){const e=make();mutate(e);expect(e,sandbox,false)}
 expect(make(),{sandbox:false,staging:false,prod:true},false);
 expect(make(),{sandbox:false,staging:true,prod:true},false);
 expect(make(),{sandbox:true,staging:true,prod:true},false);
-assert.equal(DEMO_ROLES.length,17);
-assert.equal(new Set(DEMO_ROLES.map(x=>x.key||x.role)).size,17);
-assert.equal(DEMO_ROLES.filter(x=>x.department&&x.role==='manager').length,6);
+assert.equal(DEMO_ROLES.length,18);
+assert.equal(new Set(DEMO_ROLES.map(x=>x.key||x.role)).size,18);
+assert.equal(DEMO_ROLES.filter(x=>x.department&&x.role==='manager').length,7);
 assert.equal(DEMO_ROLES.filter(x=>x.department&&x.role==='staff').length,6);
 console.log('IPS_REAL_REVIEW_ACCESS_BOUNDARY_PASS '+checked+
- ' positive/negative environment boundaries; five core roles plus twelve scoped departmental reviewers');
+ ' positive/negative environment boundaries; five core roles plus thirteen scoped departmental reviewers');

@@ -1583,7 +1583,7 @@ try{
  // A SINGLE manually started, uninterrupted Edge browser visits actual workspaces
  // and follows ONE quotation through fictional commissioning, Specialist, QA,
  // revision and closure. Existing individual tests do not substitute for this.
- if(tourEnabled)await pass('Manual-start IPS academic company: 15 connected real-browser handoffs, one case, two private files, independent QA and closure',async()=>{
+ if(tourEnabled)await pass('Manual-start IPS academic company: 21 connected stages, including restricted research and independent authorship review',async()=>{
   const seeding={...vars,
    IPS_REVIEW_STUDENT_PASSWORD:'IsolatedTourStudent2026!',
    IPS_REVIEW_SPECIALIST_PASSWORD:'IsolatedTourSpecialist2026!',
@@ -1675,7 +1675,7 @@ try{
    console.error('IPS_CONNECTED_TOUR_DIAGNOSTICS',JSON.stringify({cases,demo,browserState,tourTraffic}));
   }
   assert.equal(result,'COMPLETE','Actual in-product company tour failed: '+result+' / '+label);
-  assert.equal(await tour.locator('#ips-tour-history .pass').count(),15);
+  assert.equal(await tour.locator('#ips-tour-history .pass').count(),21);
   assert.equal(await tour.locator('#ips-tour-history .fail').count(),0);
   tour.off('request',observeClaim);
   assert.equal(claims,1,'Pause/resume of an in-flight QA claim must not duplicate ownership writes');
@@ -1698,11 +1698,21 @@ try{
    .find({commissionId:project.id}).toArray();
   assert.equal(files.length,2,'A genuine initial file and corrected file must be persisted');
   assert.ok(files.every(f=>f.blobId&&f.sha256&&f.byteLength>30));
+  const extract=await mongo.db.collection('academic_research_references').findOne({commissionId:project.id});
+  assert.equal(extract?.declaration?.classification,'deidentified');
+  assert.equal(extract.grant,null,'The tour must finish with Specialist research access revoked');
+  assert.deepEqual(extract.grantHistory.map(e=>e.decision),['share','revoke']);
+  const attribution=await mongo.db.collection('academic_support_cases').findOne({
+   category:'authorship_dispute','supportContext.reference':project.id});
+  assert.equal(attribution?.status,'closed');
+  assert.equal(attribution.reviewOutcomes.at(-1)?.authorshipDisposition,'insufficient_evidence');
+  assert.equal(attribution.supportContext.fileId,project.releasedFileId);
+
   const tourAudit=await mongo.db.collection('academic_audit_events')
    .findOne({action:'academic_review_tour_fictional_commission',ref:project.id});
   assert.ok(tourAudit,'The review-only, explicitly fictional commissioning must be audited');
   console.log('IPS_ACADEMIC_SINGLE_CASE_VISUAL_TOUR_GREEN',JSON.stringify({
-   quoteId:quote.id,commissionId:project.id,stages:15,privateDocuments:files.length,
+   quoteId:quote.id,commissionId:project.id,stages:21,privateDocuments:files.length,
    finalStatus:project.status,paymentStatus:project.paymentStatus,realPayments:false
   }));
  });

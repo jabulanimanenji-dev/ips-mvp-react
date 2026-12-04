@@ -20,6 +20,7 @@ import {chapters,createChapterStages,createCompleteReviewPlan} from './academic-
  '<p class="tiny">Manual start · Real workspaces · Fictional records only</p>'+
  '<div id="ips-tour-state" class="state" role="status">IDLE</div>'+
  '<div class="journey-details"><button class="primary" data-tour-control="full">▶ START FULL TOUR</button>'+
+ '<label for="ips-tour-pace">Playback pace</label><select id="ips-tour-pace"><option value="normal">Normal</option><option value="fast">Fast · same workflow checks</option></select>'+
  '<label for="ips-tour-select">Choose a demo chapter</label>'+
  '<select id="ips-tour-select">'+chapters.map(c=>'<option value="'+c.id+'">'+c.label+'</option>').join('')+'</select>'+
  '<button data-tour-control="start">▶ START CHAPTER</button>'+
@@ -37,19 +38,19 @@ import {chapters,createChapterStages,createCompleteReviewPlan} from './academic-
  '<p class="tiny">Previous does not undo a business action. Restart makes fresh fictional records. No real payment or provider receipt is claimed.</p></div>';
  document.body.append(dock);
  const el=id=>dock.querySelector('#'+id),button=act=>dock.querySelector('button[data-tour-control="'+act+'"]');
- const chapterSelect=el('ips-tour-select'),finished=new Map();
+ const chapterSelect=el('ips-tour-select'),paceSelect=el('ips-tour-pace'),finished=new Map();
  const storageKey='ips-2026-public-demo-review:'+gateData.sourceCommit;
- let activeRun=false,fullRun=false,reviewDecision=null;
+ let activeRun=false,fullRun=false,reviewDecision=null,fastPlayback=false;
  let activeChapter=chapters[0].id,mode='IDLE',stopped=false,paused=false,oneStep=false,accelerate=false;
  let current=-1,view=-1,results=[],ctx=null,stages=[],runId='',failure='';
  const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
- const control={visibleDelay:()=>fullRun?620:220,gate:async()=>{
+ const control={visibleDelay:()=>fastPlayback?50:fullRun?620:220,gate:async()=>{
   if(stopped)throw Error('TOUR_STOPPED_BY_USER');
   while(paused){if(stopped)throw Error('TOUR_STOPPED_BY_USER');await sleep(140)}
   if(stopped)throw Error('TOUR_STOPPED_BY_USER');
  }};
  const render=()=>{
-  chapterSelect.disabled=activeRun;
+  chapterSelect.disabled=activeRun;paceSelect.disabled=activeRun;
   if(activeRun&&!fullRun)chapterSelect.value=activeChapter;
   dock.classList.toggle('running',activeRun);
   const selected=chapters.find(c=>c.id===chapterSelect.value)||chapters[0];
@@ -81,7 +82,7 @@ import {chapters,createChapterStages,createCompleteReviewPlan} from './academic-
   for(const key of Object.keys(enabled))button(key).disabled=!enabled[key];
  };
  const hold=async()=>{
-  for(let n=0;n<(fullRun?19:9);n++){
+  for(let n=0;n<(fastPlayback?1:fullRun?19:9);n++){
    await control.gate();
    if(accelerate){accelerate=false;break}
    await sleep(220);
@@ -93,7 +94,7 @@ import {chapters,createChapterStages,createCompleteReviewPlan} from './academic-
   if(activeRun||document.getElementById('app')?.dataset.ipsBusy==='true')return;
   activeRun=true;
   try{
-   fullRun=runAll;activeChapter=runAll?'full':chapterSelect.value;reviewDecision=null;
+   fullRun=runAll;fastPlayback=paceSelect.value==='fast';activeChapter=runAll?'full':chapterSelect.value;reviewDecision=null;
    mode='RUNNING';stopped=false;paused=false;oneStep=false;accelerate=false;
    results=[];failure='';current=-1;view=-1;
    runId='IPS-ACADEMIC-TOUR-'+Date.now().toString(36).toUpperCase()+'-'+crypto.randomUUID().slice(0,8).toUpperCase();
@@ -148,7 +149,7 @@ import {chapters,createChapterStages,createCompleteReviewPlan} from './academic-
   }
  };
  const exportResults=()=>{
-  const evidence={product:'IPS Academic Services',runId,manualStart:true,chapterId:activeChapter,fullAvailableSequence:fullRun,
+  const evidence={product:'IPS Academic Services',runId,manualStart:true,chapterId:activeChapter,fullAvailableSequence:fullRun,playbackPace:fastPlayback?'fast':'normal',
    unverifiedBrowserDemoFeedback:reviewDecision,companyOwnerAccepted:false,
    completedChapters:[...finished.values()],
    environment:'ISOLATED_ACADEMIC_REVIEW',sourceCommit:gateData.sourceCommit||null,realApplicationForms:true,

@@ -1,6 +1,7 @@
 // Confidential escalation uses the existing support case and conversation.
 // Governance managers receive only cases explicitly assigned after conflict review.
-export const reviewCategories=['employee_conduct','specialist_conduct','confidentiality','suspected_fraud','serious_complaint','higher_level_review','quality_dispute'];
+export const reviewCategories=['employee_conduct','specialist_conduct','confidentiality','suspected_fraud','serious_complaint','higher_level_review','quality_dispute','authorship_dispute'];
+export const artifactReview=category=>['quality_dispute','authorship_dispute'].includes(category);
 export const ordinarySupport={independentReview:{$exists:false}};
 export const independentSupport={independentReview:{$exists:true}};
 export const assignedOrUnowned=a=>({$or:[{assignedTo:a.id},{assignedTo:''},{assignedTo:null},{assignedTo:{$exists:false}}]});

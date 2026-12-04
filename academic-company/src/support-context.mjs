@@ -3,7 +3,8 @@
 import crypto from 'node:crypto';
 import {studentDocumentVisible,specialistDocumentVisible} from './case-lifecycle.mjs';
 import {guestReferenceVisible} from './guest-reference.mjs';
-export const contextCategories=['assignment_access','document_download','quotation_delay','quotation_dispute','quality_dispute'];
+import {artifactReview} from './support-review.mjs';
+export const contextCategories=['assignment_access','document_download','quotation_delay','quotation_dispute','quality_dispute','authorship_dispute'];
 // Current generated references and retained historical references both resolve
 // through the same exact, ownership-bound database lookup. Never infer access
 // from the shape of an ID or normalize its case.
@@ -21,9 +22,10 @@ export function supportReferenceInput(category,input,role){
  if(category==='assignment_access'&&(kind!=='commission'||role!=='specialist'))return false;
  if(['quotation_delay','quotation_dispute'].includes(category)&&(kind!=='quote'||role!=='student'))return false;
  if(kind==='quote'&&role!=='student')return false;
- if(category==='quality_dispute'&&kind!=='commission')return false;
- if((['document_download','quality_dispute'].includes(category)||fraud&&fileId)&&!validDocumentReference(fileId))return false;
- return {kind,reference,...(['document_download','quality_dispute'].includes(category)||fraud&&fileId?{fileId}:{})};
+ if(artifactReview(category)&&kind!=='commission')return false;
+ if(category==='authorship_dispute'&&role!=='student')return false;
+ if(((category==='document_download'||artifactReview(category))||fraud&&fileId)&&!validDocumentReference(fileId))return false;
+ return {kind,reference,...((category==='document_download'||artifactReview(category))||fraud&&fileId?{fileId}:{})};
 }
 export async function linkedRecord(db,context,owner){
  if(context.kind==='quote')return owner.role==='student'?db.quotes.findOne({id:context.reference,studentId:owner.id,status:{$ne:'awaiting_contact_verification'}}):null;
@@ -55,7 +57,7 @@ export async function establishSupportContext(db,category,input,owner){
   }
   return {...context,filedRecord:snapshot,...(evidenceFile?{evidenceFile}:{})};
  }
- if(category==='quality_dispute'){
+ if(artifactReview(category)){
   const file=await db.files.findOne({id:context.fileId,commissionId:record.id});
   if(!file||!file.sha256)return false;
   if(owner.role==='specialist'){
@@ -127,11 +129,13 @@ export async function diagnoseSupport(ctx,t){
    result('assignment_no_longer_current','The recorded historical participation does not confer current assignment access. IPS Academic Delivery must review the recorded assignment history; no access was restored.');
  }
  if(t.category==='suspected_fraud')return result('fraud_record_preserved','The authorized original record snapshot and any accessible document reference were preserved with the written allegation. Governance must independently determine the facts; no misconduct is presumed.');
- if(t.category==='quality_dispute'){
+ if(artifactReview(t.category)){
   if(c.disputeMode==='qa_judgment'&&record.specialistId!==owner.id)
    return result('assignment_no_longer_current','The recorded QA dispute remains with the independent reviewer. Historical participation does not restore access to the current assignment.');
   const file=await disputedQualityArtifact(ctx.db,t,record);
   if(!file)return result('quality_evidence_unavailable','The exact disputed document cannot currently be verified. Independent QA must recover the original evidence before deciding.');
+  if(t.category==='authorship_dispute')return result('authorship_dispute_routed',
+   'The exact released document is preserved for an independent Governance investigation. No finding, attribution change, or change to the academic work has occurred.',{fileId:c.fileId,revision:c.filedRevision});
   if(c.disputeMode==='qa_judgment')return result('qa_judgment_dispute_routed','The original QA judgment and exact submitted document are preserved for independent Quality Assurance review. No release, finding reversal or contractual change has occurred.',{fileId:c.fileId,revision:c.filedRevision});
   return result('quality_dispute_routed','The exact previously released artifact and its recorded digest are retained for independent Quality Assurance review. No academic verdict, release, revision entitlement or contractual change is implied.',{fileId:c.fileId,revision:c.filedRevision});
  }

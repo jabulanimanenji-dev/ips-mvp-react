@@ -59,7 +59,7 @@ try{
  assert.equal(await new Promise(resolve=>seed.once('close',resolve)),0,'Fictional seeding failed: '+seedLogs);
  const chrome=process.env.IPS_TOUR_BROWSER_EXECUTABLE;
  browser=await chromium.launch({...(chrome?{executablePath:chrome}:{channel:'chrome'}),headless:true,args:['--no-sandbox']});
- const expected={connected:15,corrections:19,support:6,accounts:2,administration:15,privacy:3,workforce:5,guest:6,onboarding:6,finance:21,full:84};
+ const expected={connected:21,corrections:19,support:6,accounts:2,administration:16,privacy:3,workforce:5,guest:6,onboarding:6,finance:23,full:93};
  const validate=async(chapter)=>{
   const context=await browser.newContext({acceptDownloads:true});
   const page=await context.newPage();const writes=[];
@@ -71,6 +71,8 @@ try{
    await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
    await page.getByRole('button',{name:'Company tour',exact:true}).click();
    if(chapter!=='full')await page.locator('#ips-tour-select').selectOption(chapter);
+   const pace=process.env.IPS_TOUR_TEST_PACE==='fast'?'fast':'normal';
+   await page.locator('#ips-tour-pace').selectOption(pace);
    if(process.env.IPS_TOUR_TRACE==='true')await page.evaluate(()=>{
     let last='';const trace=()=>{const status=document.querySelector('#ips-tour-state')?.textContent,
      step=document.querySelector('#ips-tour-chapter')?.textContent;const next=status+' '+step;
@@ -103,13 +105,15 @@ try{
    assert.equal(result.passed,expected[chapter]);
    assert.equal(result.totalStages,expected[chapter]);
    assert.equal(result.manualStart,true);
+   assert.equal(result.playbackPace,pace);
    assert.equal(result.fullAvailableSequence,chapter==='full');
    assert.equal(result.companyOwnerAccepted,false);
    assert.equal(result.unverifiedBrowserDemoFeedback,null);
    if(chapter==='full'){
     assert.equal(result.completedChapters.length,10);
-    assert.deepEqual(result.results.map(x=>x.step),Array.from({length:84},(_,i)=>i+1));
+    assert.deepEqual(result.results.map(x=>x.step),Array.from({length:expected.full},(_,i)=>i+1));
     assert.equal(result.results.at(-1).chapterId,'home-recovery');
+    for(const id of ['W19','D18','F18'])assert.ok(result.results.some(s=>s.witnessedScenarioAspects.includes(id)));
     const connected=result.results.find(x=>x.chapterId==='connected'&&x.commissionId);
     assert.ok(connected);
     assert.ok(result.results.filter(x=>x.chapterId==='finance').every(x=>x.commissionId===connected.commissionId));

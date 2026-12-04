@@ -105,6 +105,7 @@ const db={
  compensation:raw.collection('academic_specialist_compensation'),
  replacementCompensation:raw.collection('academic_specialist_replacement_compensation'),
  billingDisputes:raw.collection('academic_billing_disputes'),
+ researchReferences:raw.collection('academic_research_references'),
  rateLimits:raw.collection('academic_abuse_rate_windows')
 };
 await assertTelegramUniquenessPreflight(db.accounts);
@@ -183,6 +184,8 @@ await Promise.all([
  db.replacementCompensation.createIndex({specialistId:1,updatedAt:-1}),
  db.projects.createIndex({'specialistCoverageRequest.noticePending':1}),
  db.billingDisputes.createIndex({studentId:1,openedAt:-1}),
+ db.researchReferences.createIndex({id:1},{unique:true}),
+ db.researchReferences.createIndex({commissionId:1,createdAt:-1}),
  db.rateLimits.createIndex({expiresAt:1},{expireAfterSeconds:0})
 ]);
 // Preserve existing confirmed unique chat links. Old queued deliveries without
@@ -465,7 +468,10 @@ app.get('/api/review/roles',(_req,res)=>{
 });
 app.post('/api/review/enter',wrap(async(req,res)=>{
  if(!fictionalReviewEntry)return res.status(404).json({error:'Review-only entry is unavailable.'});
- if(await throttle.limited(req,'academic-review-workspace-entry',90))
+ // The public review gate only admits fixed synthetic identities. Reserve
+ // enough guarded entries for a full one-start review plus a standalone
+ // chapter in the same 15-minute window. Never change real sign-in limits.
+ if(await throttle.limited(req,'academic-review-workspace-entry',150))
   return res.status(429).json({error:'Too many review entry attempts. Please retry.'});
  const chosen=DEMO_ROLES.find(x=>(x.key||x.role)===req.body?.role);
  if(!chosen)return res.status(400).json({error:'Choose an authorized fictional IPS review workspace.'});

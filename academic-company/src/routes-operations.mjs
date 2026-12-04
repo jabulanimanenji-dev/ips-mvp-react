@@ -496,6 +496,93 @@ export function registerOperationsRoutes(ctx){
    .set('X-Content-SHA256',file.sha256);
   streamPrivateBlob(res,file);
  }));
+ // De-identified research material is not a general case attachment. Keep
+ // it out of standard lists, support links, and external supplier channels.
+ const researchAssignment=p=>['specialist_assigned','correction_requested','student_revision_requested','qa_pending','client_delivery'].includes(p.status)&&
+  Number.isSafeInteger(p.assignmentVersion)&&p.assignmentVersion>0&&p.specialistId&&
+  p.acceptedAssignment?.specialistId===p.specialistId&&p.acceptedAssignment?.version===p.assignmentVersion;
+ const researchVisible=(p,f,a)=>a.role==='root'||a.role==='student'&&a.id===p.studentId||
+  a.role==='specialist'&&researchAssignment(p)&&a.id===p.specialistId&&f.grant?.specialistId===a.id&&
+  f.grant.assignmentVersion===p.assignmentVersion;
+ const researchMeta=(p,f,a)=>({id:f.id,filename:f.filename,sha256:f.sha256,
+  createdAt:f.createdAt,byteLength:f.byteLength,grantRevision:f.grantRevision,
+  shared:!!f.grant&&!!researchAssignment(p)&&f.grant.specialistId===p.specialistId&&f.grant.assignmentVersion===p.assignmentVersion,
+  ...(a.role==='student'?{priorGrant:!!f.grant}:{} )});
+ const researchCase=async(req,res)=>{
+  if(req.rootOperatorId||!authorize(req,res,['student','specialist','root'])){
+   if(req.rootOperatorId)deny(res);return null;
+  }
+  const p=await db.projects.findOne({id:req.params.id});
+  if(!p||!caseAccess(req.actor,p)){deny(res);return null}
+  return p;
+ };
+ app.get('/api/operations/:id/research-data',wrap(async(req,res)=>{
+  const p=await researchCase(req,res);if(!p)return;
+  const rows=await db.researchReferences.find({commissionId:p.id}).sort({createdAt:-1}).limit(100).toArray();
+  res.json({files:rows.filter(f=>researchVisible(p,f,req.actor)).map(f=>researchMeta(p,f,req.actor)),
+   mayShare:req.actor.role==='student'&&!!researchAssignment(p)});
+ }));
+ app.post('/api/operations/:id/research-data',express.raw({type:'application/octet-stream',limit:'1mb'}),wrap(async(req,res)=>{
+  const p=await researchCase(req,res);if(!p)return;
+  if(req.actor.role!=='student')return deny(res);
+  if(['completed','cancelled','closed'].includes(p.status))return res.status(409).json({error:'This academic case no longer accepts research material.'});
+  if(req.get('X-IPS-Research-Classification')!=='deidentified'||
+   req.get('X-IPS-Research-Minimized')!=='true'||req.get('X-IPS-Research-Permission')!=='true')
+   return res.status(400).json({error:'Upload only minimized, de-identified material after confirming you have permission to use it. Identifiable participant data is not accepted.'});
+  if(await throttle.limited(req,'academic-research-reference',14))return res.status(429).json({error:'Please retry later.'});
+  const checked=binaryDocument(req);
+  if(checked.error||checked.mime!=='text/plain'||checked.buffer.length>512*1024)
+   return res.status(400).json({error:'Choose a minimized plain-text research extract of no more than 512 KB.'});
+  try{const content=new TextDecoder('utf-8',{fatal:true}).decode(checked.buffer);
+   if(content.includes(String.fromCharCode(0))||!content.trim())throw Error('not text');
+  }catch{return res.status(400).json({error:'Supply a readable UTF-8 text extract.'});}
+  const scanStatus=await verifyScan(res,checked.buffer);if(!scanStatus)return;
+  const id=uid('IPS-RDATA'),createdAt=now();
+  const blob=await storePrivateBlob({id,...checked,context:{kind:'restricted_research_reference',commissionId:p.id}});
+  const file={id,commissionId:p.id,studentId:p.studentId,filename:checked.filename,mime:checked.mime,
+   ...blob,scanStatus,createdAt,grantRevision:0,grant:null,
+   declaration:{version:1,classification:'deidentified',minimized:true,permissionConfirmed:true,by:req.actor.id,at:createdAt}};
+  await persistNewDocument({collection:db.researchReferences,bucket:documentBucket,file,incident:uncertainDocumentIncident(ctx,p.id)});
+  await audit(req.actor,'academic_research_reference_deposited',p.id,{fileId:id,sha256:file.sha256});
+  res.status(201).json({file:researchMeta(p,file,req.actor)});
+ }));
+ app.post('/api/operations/:id/research-data/:fileId/access',wrap(async(req,res)=>{
+  const p=await researchCase(req,res);if(!p)return;
+  if(req.actor.role!=='student')return deny(res);
+  const input=req.body||{};
+  if(!['share','revoke'].includes(input.decision)||!Number.isSafeInteger(input.grantRevision)||
+   !/^[a-f0-9]{64}$/.test(input.sha256||''))
+   return res.status(400).json({error:'Confirm the precise research extract and its current sharing revision.'});
+  const share=input.decision==='share';
+  if(share&&input.authorizedSharing!==true)
+   return res.status(400).json({error:'Confirm authorization to disclose only this extract to this assignment’s Specialist.'});
+  if(share&&!researchAssignment(p))
+   return res.status(409).json({error:'Only the currently accepted Specialist assignment can receive this research extract.'});
+  const at=now(),grant=share?{specialistId:p.specialistId,assignmentVersion:p.assignmentVersion,at}:null;
+  const f=await db.researchReferences.findOneAndUpdate({id:req.params.fileId,commissionId:p.id,studentId:req.actor.id,
+   sha256:input.sha256,grantRevision:input.grantRevision},{$set:{grant},
+   $inc:{grantRevision:1},$push:{grantHistory:{decision:input.decision,by:req.actor.id,at,...(grant||{})}}},
+   {returnDocument:'after'});
+  if(!f)return res.status(409).json({error:'Research extract or permissions changed. Reload the case before deciding.'});
+  await audit(req.actor,'academic_research_reference_'+input.decision,p.id,{fileId:f.id,sha256:f.sha256,
+   ...(grant?{specialistId:grant.specialistId,assignmentVersion:grant.assignmentVersion}:{})});
+  res.json({file:researchMeta(p,f,req.actor)});
+ }));
+ app.get('/api/operations/:id/research-data/:fileId',wrap(async(req,res)=>{
+  const p=await researchCase(req,res);if(!p)return;
+  const f=await db.researchReferences.findOne({id:req.params.fileId,commissionId:p.id});
+  if(!f||!researchVisible(p,f,req.actor))return deny(res);
+  // Recheck the assignment immediately before streaming to avoid granting a
+  // stale request whose Specialist was replaced during the storage lookup.
+  if(req.actor.role==='specialist'){
+   const [current,latest]=await Promise.all([db.projects.findOne({id:p.id}),db.researchReferences.findOne({id:f.id,commissionId:p.id,grantRevision:f.grantRevision})]);
+   if(!current||!latest||!researchVisible(current,latest,req.actor))return deny(res);
+  }
+  await audit(req.actor,'academic_research_reference_download_authorized',p.id,{fileId:f.id,sha256:f.sha256});
+  res.set('Content-Type','text/plain; charset=utf-8').set('Content-Disposition','attachment; filename="'+f.filename+'"')
+   .set('Cache-Control','private,no-store').set('X-Content-Type-Options','nosniff').set('X-Content-SHA256',f.sha256);
+  streamPrivateBlob(res,f);
+ }));
  app.post('/api/operations/:id/upload-reference-binary',
   express.raw({type:'application/octet-stream',limit:'21mb'}),wrap(async(req,res)=>{
   if(!authorize(req,res,['student','specialist','root']))return;

@@ -15,6 +15,8 @@ export const DEMO_ROLES=Object.freeze([
  {role:'manager',label:'Client Relations Manager',id:'EMP-MANAGER-2026'},
  {role:'staff',label:'Client Relations Staff',id:'EMP-STAFF-2026'},
  {role:'root',label:'Nyoro · Root Admin',id:null},
+ {role:'manager',key:'manager-finance-continuity',label:'Finance Continuity Manager',department:'finance',
+  id:'EMP-MANAGER-FINANCE-CONTINUITY-2026',email:'manager.finance.continuity.academic.review@example.org'},
  ...EXTRA_DEPARTMENTS.flatMap(([department,title])=>[
   {role:'manager',key:'manager-'+department,label:title+' Manager',department,
    id:'EMP-MANAGER-'+department.toUpperCase()+'-2026'},

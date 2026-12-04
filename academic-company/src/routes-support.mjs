@@ -5,7 +5,7 @@ import {recoverChallengeDeliveries} from './challenge-delivery.mjs';
 import {publicDocument} from './security.mjs';
 import crypto from 'node:crypto';
 import {contextCategories,establishSupportContext,diagnoseSupport,checkStoredDocument,disputedQualityArtifact} from './support-context.mjs';
-import {reviewCategories,ordinarySupport,independentSupport,excluded,reviewActor,reviewDepartment,supportFilter,canSeeSupport,reviewFence,priorParticipants,supportView} from './support-review.mjs';
+import {reviewCategories,artifactReview,ordinarySupport,independentSupport,excluded,reviewActor,reviewDepartment,supportFilter,canSeeSupport,reviewFence,priorParticipants,supportView} from './support-review.mjs';
 import {reconcileResendDelivery} from './routes-resend-webhook.mjs';
 import {caseFilter} from './case-access.mjs';
 import {seriousCategory,seriousPending,seriousVisibility} from './public-complaint.mjs';
@@ -68,10 +68,12 @@ export function registerSupportRoutes(ctx){
   const payload={supportId:id,subject:report.subject,originalReport:transcript[0],lastCapturedReport:transcript.at(-1),capturedReplyCount:transcript.length,
    transcriptSha256:crypto.createHash('sha256').update(JSON.stringify(transcript)).digest('hex'),...(report.supportContext?{linkedRecord:report.supportContext}:{})};
   return {id:uid('IPS-EVID'),at,payload,sha256:crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex'),finding:'not_determined'};};
- const qualityExclusions=async context=>{
+ const artifactExclusions=async (context,category)=>{
   const record=await db.projects.findOne({id:context.reference});
   const auditRows=await db.audit.find({ref:context.reference,action:{$in:['academic_qa_approve','academic_qa_return_for_correction']},'details.reviewedFileId':context.fileId},{projection:{actorId:1,_id:0}}).toArray();
-  return [...new Set([context.filedQaReviewer,record?.specialistId,...auditRows.map(r=>r.actorId)].filter(Boolean))];
+  const file=category==='authorship_dispute'?await db.files.findOne({id:context.fileId,commissionId:context.reference}):null;
+  const authorshipParticipants=category==='authorship_dispute'?[record?.deliveryOwnerId,record?.qaOwnerId,file?.uploadedBy,file?.specialistId]:[];
+  return [...new Set([context.filedQaReviewer,record?.specialistId,...authorshipParticipants,...auditRows.map(r=>r.actorId)].filter(Boolean))];
  };
  app.post('/api/support',wrap(async(req,res)=>{
   if(!authorize(req,res,['student','specialist','staff','manager']))return;
@@ -84,7 +86,7 @@ export function registerSupportRoutes(ctx){
    return res.status(400).json({error:'Explain the academic-service issue with a clear subject and written message.'});
   const supportContext=await establishSupportContext(db,category,req.body,req.actor);
   if(supportContext===false)return res.status(403).json({error:'Use a valid reference belonging to your verified academic account. For download assistance include the exact document reference.'});
-  const initialExclusions=category==='quality_dispute'?await qualityExclusions(supportContext):[];
+  const initialExclusions=artifactReview(category)?await artifactExclusions(supportContext,category):[];
   const item={id:uid('IPS-S'),ownerId:req.actor.id,ownerRole:req.actor.role,
    ...(supportContext?{supportContext}:{}),
    subject,category,
@@ -116,14 +118,14 @@ export function registerSupportRoutes(ctx){
  app.get('/api/support/:id/review-document',wrap(async(req,res)=>{
   if(!authorize(req,res,['root','manager']))return;
   const t=await db.support.findOne({id:req.params.id}),a=req.actor;
-  if(!t||t.status!=='open'||t.independentReview?.category!=='quality_dispute'||!reviewActor(a,t))
-   return res.status(403).json({error:'Only the assigned independent QA reviewer may inspect this disputed release.'});
+  if(!t||t.status!=='open'||!artifactReview(t.independentReview?.category)||!reviewActor(a,t))
+   return res.status(403).json({error:'Only the assigned independent reviewer may inspect this disputed release.'});
   const c=t.supportContext;
   const record=await db.projects.findOne({id:c.reference});
   const file=await disputedQualityArtifact(db,t,record);
   if(!file||await checkStoredDocument(ctx.documentBucket,file)!=='verified')
    return res.status(503).json({error:'The exact disputed document failed private integrity or storage verification. Escalate recovery before determining the dispute.'});
-  const current=await db.support.findOne({id:t.id,status:'open',assignedTo:a.id,'independentReview.category':'quality_dispute','independentReview.excludedActorIds':{$ne:a.id}});
+  const current=await db.support.findOne({id:t.id,status:'open',assignedTo:a.id,'independentReview.category':t.independentReview.category,'independentReview.excludedActorIds':{$ne:a.id}});
   if(!current)return res.status(403).json({error:'Your independent review responsibility changed.'});
   await audit(a,'academic_disputed_release_download_authorized',t.id,{commissionId:record.id,fileId:file.id,sha256:file.sha256});
   res.setHeader('Cache-Control','private,no-store');res.setHeader('Content-Type',file.mime);
@@ -227,7 +229,7 @@ export function registerSupportRoutes(ctx){
    return res.status(403).json({error:'Only the case owner or accountable management can request an independent review.'});
   if(t.independentReview)return res.status(409).json({error:'This case already has confidential independent review.'});
   const category=String(req.body?.category||'higher_level_review'),reason=String(req.body?.reason||'').trim();
-  if(!reviewCategories.includes(category)||category==='quality_dispute'||reason.length<20||reason.length>2000)
+  if(!reviewCategories.includes(category)||artifactReview(category)||reason.length<20||reason.length>2000)
    return res.status(400).json({error:'Choose a complaint category and explain the need for independent review.'});
   const at=now(),previous=t.assignedTo||'',participants=priorParticipants(t);
   const escalationReply={actorId:req.actor.id,role:req.actor.role,message:'Independent review requested: '+reason,at};
@@ -293,19 +295,23 @@ export function registerSupportRoutes(ctx){
   if(!canSee(req.actor,t))return res.status(403).json({error:'You cannot resolve this case.'});
   const restricted=!!t.independentReview,outcome=String(req.body?.outcome||'').trim();
   if(restricted&&!reviewActor(req.actor,t))return res.status(403).json({error:'Only the unimplicated assigned investigator may conclude this review.'});
-  if(restricted&&t.independentReview.category==='quality_dispute'&&(
+  if(restricted&&artifactReview(t.independentReview.category)&&(
    req.body?.artifactReviewed!==true||req.body?.reviewedFileId!==t.supportContext.fileId||
    req.body?.reviewedFileSha256!==t.supportContext.filedFileSha256||
    !await db.audit.findOne({actorId:req.actor.id,action:'academic_disputed_release_download_authorized',ref:t.id,'details.fileId':t.supportContext.fileId})))
-   return res.status(409).json({error:'Retrieve the exact disputed release and explicitly confirm your review of that recorded artifact before determining the independent QA outcome.'});
+   return res.status(409).json({error:'Retrieve the exact disputed release and explicitly confirm your review of that recorded artifact before determining the independent outcome.'});
   const judgmentDisposition=String(req.body?.judgmentDisposition||'');
   if(t.supportContext?.disputeMode==='qa_judgment'&&!['uphold','refer_for_fresh_review','insufficient_evidence'].includes(judgmentDisposition))
    return res.status(400).json({error:'Record whether the original QA judgment is upheld, needs fresh QA, or lacks sufficient evidence. This does not release or amend academic work.'});
+  const authorshipDisposition=String(req.body?.authorshipDisposition||'');
+  if(t.independentReview?.category==='authorship_dispute'&&
+   !['attribution_concern_documented','attribution_concern_not_supported','insufficient_evidence'].includes(authorshipDisposition))
+   return res.status(400).json({error:'Record an evidence-based attribution outcome. This does not change author names or the original work.'});
   if(restricted&&(outcome.length<20||outcome.length>3500))return res.status(400).json({error:'Record a reasoned investigation outcome and next steps before closure.'});
   if(['manager','staff'].includes(req.actor.role)&&t.assignedTo!==req.actor.id)
    return res.status(403).json({error:'Only the responsible employee may resolve this support case.'});
   const at=now(),update={$set:{status:'closed',closedBy:req.actor.id,closedAt:at,updatedAt:at}};
-  if(restricted)update.$push={reviewOutcomes:{by:req.actor.id,at,outcome,...(t.independentReview.category==='quality_dispute'?{reviewedFileId:t.supportContext.fileId,reviewedFileSha256:t.supportContext.filedFileSha256,reviewerConfirmed:true,...(t.supportContext.disputeMode==='qa_judgment'?{judgmentDisposition}:{})}:{})},replies:{actorId:req.actor.id,role:req.actor.role,message:'Independent review outcome: '+outcome,at}};
+  if(restricted)update.$push={reviewOutcomes:{by:req.actor.id,at,outcome,...(artifactReview(t.independentReview.category)?{reviewedFileId:t.supportContext.fileId,reviewedFileSha256:t.supportContext.filedFileSha256,reviewerConfirmed:true,...(t.supportContext.disputeMode==='qa_judgment'?{judgmentDisposition}:{}),...(t.independentReview.category==='authorship_dispute'?{authorshipDisposition}:{})}:{})},replies:{actorId:req.actor.id,role:req.actor.role,message:'Independent review outcome: '+outcome,at}};
   const p=await db.support.findOneAndUpdate({id:t.id,status:'open',...reviewFence(t),
    ...(['manager','staff'].includes(req.actor.role)?{assignedTo:req.actor.id}:{})},
    update,{returnDocument:'after'});

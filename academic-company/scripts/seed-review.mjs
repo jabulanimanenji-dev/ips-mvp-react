@@ -51,7 +51,7 @@ try{
  // Fictional department roles never receive production credentials or data.
  for(const role of DEMO_ROLES.filter(x=>x.department)){
   const extra={id:role.id,role:role.role,
-   email:role.role+'.'+role.department+'.academic.review@example.org',
+   email:role.email||role.role+'.'+role.department+'.academic.review@example.org',
    username:'',name:'Evaluation '+role.label,verified:true,approved:false,status:'active',
    sessionVersion:1,expertise:[],department:role.department,
    managerId:role.role==='staff'?'EMP-MANAGER-'+role.department.toUpperCase()+'-2026':'',

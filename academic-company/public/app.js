@@ -3,7 +3,7 @@ const root=document.getElementById('app');
 // Discard stale asynchronous workroom results after a role, tab or case transition.
 let workEpoch=0;
 const state={account:null,catalogue:null,page:'home',category:'all',registerRole:'student',service:'',tab:'overview',opened:'',personDecision:null,
- message:'',error:'',busy:false,workPage:0,backStack:[],linkedCommission:'',isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestVerification:null,guestOfferLink:null,guestOffer:null,guestOfferError:'',guestReferenceLink:null,guestReferenceUpload:null,guestReferenceError:'',supportDraft:null,contactPage:1,contactKind:'general'};
+ message:'',error:'',busy:false,workPage:0,backStack:[],linkedCommission:'',isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewRoles:[],reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestVerification:null,guestOfferLink:null,guestOffer:null,guestOfferError:'',guestReferenceLink:null,guestReferenceUpload:null,guestReferenceError:'',supportDraft:null,contactPage:1,contactKind:'general'};
 const setBusy=value=>{state.busy=value;root.dataset.ipsBusy=String(value)};
 setBusy(false);
 // Every screen has a Back control. Native browser Back restores the same in-app context.
@@ -111,10 +111,12 @@ const reviewWorkspaceSelector=()=>state.reviewEntryEnabled&&(state.reviewSwitchO
  '<button type="button" class="review-entry-role" data-action="review-enter" data-id="'+e(role)+'">'+
  '<strong>'+e(label)+'</strong><small>'+e(desc)+'</small></button>').join('')+'</div>'+
  '<details class="review-dept-roles"><summary>Inspect all seven departments</summary>'+
- '<p>The additional six departments open as fictional Managers or Staff, retaining real authorization limits.</p>'+
- '<div class="review-entry-grid">'+departmentalReviewRoles.map(([key,label,desc])=>
- '<button type="button" class="review-entry-role" data-action="review-enter" data-id="'+e(key)+'">'+
- '<strong>'+e(label)+'</strong><small>'+e(desc)+'</small></button>').join('')+'</div></details>'+
+ '<p>Fictional department roles retain real authorization limits.</p>'+
+ '<div class="review-entry-grid">'+state.reviewRoles.filter(x=>x.department).map(role=>{
+ const [key,label,desc]=departmentalReviewRoles.find(([k])=>k===role.key)||
+  [role.key,role.label,'Authorized fictional '+role.role+' workspace'];
+ return '<button type="button" class="review-entry-role" data-action="review-enter" data-id="'+e(key)+'">'+
+ '<strong>'+e(label)+'</strong><small>'+e(desc)+'</small></button>';}).join('')+'</div></details>'+
  '<p class="review-entry-caveat">Review-only access: fictional profiles and cases. This is the actual application, not a scripted tour. Real payments and real provider delivery are not active.</p>'+
  '</section>':'';
 const shell=content=>{root.innerHTML=header()+banner()+reviewWorkspaceSelector()+((state.page!=='home'&&state.page!=='workspace'&&state.page!=='root-login')?'<div class="toolbar global-toolbar">'+b('← Back','back','','back-btn')+'</div>':'')+content+footer();document.title='IPS Academic Services | '+(state.account?'Private workspace':state.page==='services'?'Academic services':'Academic & Research Support')};
@@ -960,6 +962,7 @@ async function loadTab(activeEpoch){
  }else if(tab==='finance'){
   const d=await api('/finance/overview');
   const t=d.totals;
+  const canTransferFinance=x=>a.role==='root'&&x.status==='reviewing'&&x.assignedTo&&d.reviewers?.some(r=>r.id!==x.assignedTo);
   html='<div class="metrics">'+kpi('Accepted quote value',price(t.acceptedQuoteValueMinor),'Not collected')+
    kpi('Awaiting payment',t.awaitingPaymentIntegration,'Gateway disabled')+
    kpi('Money collected',price(t.collectedAmountMinor),'Verified settlements only')+
@@ -998,15 +1001,22 @@ async function loadTab(activeEpoch){
    panel('Billing concerns','No refund can be processed while payments are not enabled.',
     d.disputes.length?'<div class="small-list">'+d.disputes.map(dispute=>
      '<article class="record"><div><h3>'+e(dispute.commissionId)+'</h3><p>'+
-     e(dispute.reason)+'</p></div><aside>'+stat(dispute.status)+
-     (a.role!=='staff'&&dispute.status!=='resolved_without_settlement'?
-      b('Review','finance-dispute-open',dispute.id):'')+
+     e(dispute.reason)+'</p><small>'+e(dispute.status==='resolved_without_settlement'?'Review closed':
+      dispute.assignedTo===a.id?'Assigned to you':dispute.assignedTo?'Assigned to another Finance reviewer':'Awaiting an eligible Finance reviewer')+
+     '</small></div><aside>'+stat(dispute.status)+
+     (dispute.mayReview?b('Review','finance-dispute-open',dispute.id):'')+
+     (canTransferFinance(dispute)?b('Transfer this concern','finance-handover-open',dispute.id):'')+
      '</aside></article>'+
-     (state.opened===dispute.id&&a.role!=='staff'&&dispute.status!=='resolved_without_settlement'?
+     (state.opened===dispute.id&&dispute.mayReview?
       form('billing-review','<input type="hidden" name="disputeId" value="'+e(dispute.id)+'">'+
        options('Finance outcome','decision',[['reviewing','Continue investigation'],['resolved_without_settlement','Resolve without financial settlement']])+
        textarea('Written decision','note','Record the facts, applicable terms, and resolution'),
-       'Save billing review'):'')).join('')+'</div>':
+       'Save billing review'):'')+
+     (state.opened==='transfer:'+dispute.id&&canTransferFinance(dispute)?form('billing-handover',
+      '<input type="hidden" name="disputeId" value="'+e(dispute.id)+'"><input type="hidden" name="expectedAssignedTo" value="'+e(dispute.assignedTo)+'">'+
+      options('Receiving Finance manager','replacementId',d.reviewers.filter(r=>r.id!==dispute.assignedTo).map(r=>[r.id,r.name]))+
+      textarea('Reason for transferring this concern','reason','Document why this existing Finance responsibility is moving'),
+      'Transfer only this billing concern'):'')).join('')+'</div>':
      empty('No billing concerns require attention.'));
  }else if(tab==='audit'){
   const d=await api('/administration/audit');
@@ -1332,6 +1342,29 @@ async function quoteDetail(q,a){
  docsPanel+revisionActions+ownershipPanel+
  '</div><section class="case-chat"><h3>Messages</h3>'+thread+chat+'</section></div></section>';
 }
+async function researchWorkroom(p,a){
+ const owner=a.role==='student'&&p.studentId===a.id;
+ if(state.rootLens||!(owner||a.role==='root'||a.role==='specialist'&&p.specialistId===a.id))return '';
+ const endpoint='/operations/'+encodeURIComponent(p.id)+'/research-data';
+ const {files,mayShare}=await api(endpoint);
+ const hidden=(name,value)=>'<input type="hidden" name="'+e(name)+'" value="'+e(value)+'">';
+ const check=(name,label,required=true)=>'<label class="check"><input type="checkbox" name="'+e(name)+'"'+(required?' required':'')+'> '+e(label)+'</label>';
+ const rows=files.map(f=>'<article class="file-item"><div><strong>'+e(f.filename)+'</strong><p>'+
+  (f.shared?'Shared with the current assigned Specialist':'Restricted; not shared with a Specialist')+
+  '</p><small>'+e(f.sha256.slice(0,12))+'</small></div><aside><a download href="/api'+endpoint+'/'+encodeURIComponent(f.id)+'">Download restricted extract ↓</a></aside></article>'+
+  (owner&&(mayShare&&!f.shared||f.priorGrant)?form('research-access',
+   hidden('commissionId',p.id)+hidden('fileId',f.id)+hidden('sha256',f.sha256)+hidden('grantRevision',f.grantRevision)+
+   hidden('decision',f.priorGrant?'revoke':'share')+
+   (f.priorGrant?'':check('authorizeShare','I am authorized to share this exact minimized extract with the current assigned Specialist.')),
+   f.priorGrant?'Remove Specialist access':'Share with assigned Specialist'):'')).join('');
+ return panel('Restricted research material','For participant-related work, upload only a permitted, de-identified minimum extract. Never upload identifying data, consent forms, or the re-identification key. Ordinary case attachments and messages are not for participant data.',
+  (rows||empty('No restricted research material is available to this account.'))+
+  (owner&&!['completed','cancelled','closed'].includes(p.status)?form('research-upload',
+   hidden('commissionId',p.id)+field('Choose minimized UTF-8 TXT (512 KB maximum)','upload','file','','true')+
+   check('researchMinimized','I removed identifiers and included only the minimum needed. No re-identification key is attached.')+
+   check('researchPermission','I have permission to use this de-identified extract for the agreed work.'),
+   'Save privately without sharing'):''));
+}
 async function commissionDetail(p,a){
  if(!p)return '';
  const [msgData,fileData]=await Promise.all([
@@ -1477,6 +1510,7 @@ async function commissionDetail(p,a){
    '<a href="/api/academic/files/'+encodeURIComponent(f.id)+'" download>Download ↓</a>'+
    ((student||specialist)&&!assisted?b('Report download issue','support-context','commission::'+p.id+'::document_download::'+f.id,'small'):'')+
    (student&&!assisted&&[p.releasedFileId,...(p.releasedFileHistory||[])].includes(f.id)?b('Dispute quality','support-context','commission::'+p.id+'::quality_dispute::'+f.id,'small'):'')+
+   (student&&!assisted&&[p.releasedFileId,...(p.releasedFileHistory||[])].includes(f.id)?b('Report an authorship concern','support-context','commission::'+p.id+'::authorship_dispute::'+f.id,'small'):'')+
    (specialist&&!assisted&&((p.qaReviewHistory||[]).some(r=>r.fileId===f.id&&r.decision==='return_for_correction')||p.pendingFileId===f.id&&p.qaDecision==='return_for_correction')?b('Contest QA judgment','support-context','commission::'+p.id+'::quality_dispute::'+f.id,'small'):'')+'</article>').join('');
  if(student&&!assisted&&(p.status==='awaiting_payment_integration'||p.status==='on_hold'&&p.operationalHold?.previousStatus==='awaiting_payment_integration'))
   actions+=panel('Accepted quotation · commissioning not yet open',
@@ -1597,6 +1631,7 @@ async function commissionDetail(p,a){
   '<div class="case-layout"><div>'+overview+
    panel('Files & delivery','All permitted supporting files and released work are here.',
     '<div class="file-tray">'+(fileRows||empty('No documents yet. Upload a file below.'))+'</div>')+
+   (await researchWorkroom(p,a))+
    (rootFileData?panel('Root-only documents','Drafts, QA-rejected versions and internal files visible only to Nyoro.',
     '<div class="file-tray">'+rootFileData.files.filter(f=>!fileData.files.some(x=>x.id===f.id)).map(f=>
      '<article class="file-item"><strong>'+e(f.filename)+'</strong><a download href="/api/academic/files/'+e(f.id)+'">Download as Root ↓</a></article>').join('')+'</div>'):'')+
@@ -1604,24 +1639,25 @@ async function commissionDetail(p,a){
    '<p>Communication stays attached to the academic job.</p>'+conversation+'</section></div></section>';
 }
 const supportReviewCategories=[['employee_conduct','Employee conduct complaint'],['specialist_conduct','Specialist conduct complaint'],['confidentiality','Confidentiality concern'],['suspected_fraud','Suspected fraud or misconduct'],['serious_complaint','Serious complaint'],['higher_level_review','Higher-level independent review']];
-const supportContextCategories=[['assignment_access','Assigned job access problem'],['document_download','Document download problem'],['quotation_delay','Quotation delay'],['quotation_dispute','Disputed quotation'],['quality_dispute','Dispute a released academic document']];
+const supportContextCategories=[['assignment_access','Assigned job access problem'],['document_download','Document download problem'],['quotation_delay','Quotation delay'],['quotation_dispute','Disputed quotation'],['quality_dispute','Dispute a released academic document'],['authorship_dispute','Authorship concern about a released document']];
+const supportArtifactReview=c=>['quality_dispute','authorship_dispute'].includes(c);
 function supportRequestForm(a){
  const d=state.supportDraft?.ownerId===a.id?state.supportDraft:{};
  const direct=['student','specialist'].includes(a.role),categories=[
-  ...(direct?[['academic_service','Academic service or access assistance'],...supportContextCategories.filter(x=>a.role==='student'?x[0]!=='assignment_access':!x[0].startsWith('quotation_'))]:[]),
+  ...(direct?[['academic_service','Academic service or access assistance'],...supportContextCategories.filter(x=>a.role==='student'?x[0]!=='assignment_access':!x[0].startsWith('quotation_')&&x[0]!=='authorship_dispute')]:[]),
   ...supportReviewCategories];
  if(a.role==='specialist'){
   const i=categories.findIndex(x=>x[0]==='quality_dispute');if(i>=0)categories[i]=['quality_dispute','Contest a QA judgment on my submitted work'];
  }
  const category=d.category||categories[0][0],linked=supportContextCategories.some(x=>x[0]===category),optionalEvidence=direct&&category==='suspected_fraud';
- const kind=d.kind||(category.startsWith('quotation_')?'quote':['assignment_access','quality_dispute'].includes(category)?'commission':'');
+ const kind=d.kind||(category.startsWith('quotation_')?'quote':(category==='assignment_access'||supportArtifactReview(category))?'commission':'');
  const pick=(label,name,items,value)=>'<label class="field">'+e(label)+'<select name="'+e(name)+'">'+items.map(x=>'<option value="'+e(x[0])+'"'+(x[0]===value?' selected':'')+'>'+e(x[1])+'</option>').join('')+'</select></label>';
  const valueField=(label,name,value,placeholder,required=false)=>'<label class="field">'+e(label)+'<input name="'+e(name)+'" value="'+e(value||'')+'" placeholder="'+e(placeholder)+'"'+(required?' required':'')+'></label>';
  return form('support',pick('Type of request','category',categories,category)+
   '<div class="field full" data-support-context'+(linked||optionalEvidence?'':' hidden')+'><p class="subtle">Link the exact record from your verified account. For suspected fraud an owned record and accessible document reference are optional evidence. No private authorization is bypassed.</p>'+
   pick('Record type','recordKind',[['','Choose record type'],['quote','Quotation'],['commission','Academic job']],kind)+
   valueField('Record reference','recordReference',d.reference,'IPS-Q-… or IPS-A-…',linked)+
-  '<div data-support-document'+(['document_download','quality_dispute'].includes(category)||optionalEvidence?'':' hidden')+'>'+valueField('Document reference','documentReference',d.fileId,'Exact file reference',['document_download','quality_dispute'].includes(category))+'</div></div>'+
+  '<div data-support-document'+((category==='document_download'||supportArtifactReview(category))||optionalEvidence?'':' hidden')+'>'+valueField('Document reference','documentReference',d.fileId,'Exact file reference',(category==='document_download'||supportArtifactReview(category)))+'</div></div>'+
   valueField('Subject','subject',d.subject,'Briefly describe the issue',true)+
   textarea('Message','message','Describe the issue, including the actual error or concern'),'Send message');
 }
@@ -1630,8 +1666,8 @@ function updateSupportContextFields(formNode){
  const category=formNode.elements.category.value,linked=supportContextCategories.some(x=>x[0]===category),optionalEvidence=category==='suspected_fraud'&&['student','specialist'].includes((state.rootLens?.account||state.account)?.role);
  container.hidden=!(linked||optionalEvidence);formNode.elements.recordReference.required=linked;formNode.elements.recordKind.required=linked;
  if(category.startsWith('quotation_'))formNode.elements.recordKind.value='quote';
- if(['assignment_access','quality_dispute'].includes(category))formNode.elements.recordKind.value='commission';
- const doc=['document_download','quality_dispute'].includes(category);formNode.querySelector('[data-support-document]').hidden=!(doc||optionalEvidence);
+ if((category==='assignment_access'||supportArtifactReview(category)))formNode.elements.recordKind.value='commission';
+ const doc=(category==='document_download'||supportArtifactReview(category));formNode.querySelector('[data-support-document]').hidden=!(doc||optionalEvidence);
  formNode.elements.documentReference.required=doc;
 }
 async function supportDetail(t){
@@ -1679,7 +1715,7 @@ async function supportDetail(t){
   (t.supportContext.filedOfferVersion!==undefined?'<p><strong>Quotation version at filing:</strong> '+e(t.supportContext.filedOfferVersion)+'</p>':'')+
   (t.latestDiagnosis?'<div class="message"><small>Last checked '+date(t.latestDiagnosis.at)+'</small><p>'+e(t.latestDiagnosis.summary)+'</p></div>':'<p>No current diagnostic check has been recorded.</p>')+
   (canDiagnose?b('Check linked record','support-diagnose',t.id,'primary'):'')+
-  (reviewer&&t.status==='open'&&t.independentReview?.category==='quality_dispute'?'<p><a download href="/api/support/'+encodeURIComponent(t.id)+'/review-document">Download exact disputed document ↓</a></p>':'')+
+  (reviewer&&t.status==='open'&&supportArtifactReview(t.independentReview?.category)?'<p><a download href="/api/support/'+encodeURIComponent(t.id)+'/review-document">Download exact disputed document ↓</a></p>':'')+
   (owner&&!state.rootLens&&!['record_access_unavailable','assignment_no_longer_current','account_access_unavailable'].includes(t.latestDiagnosis?.code)?'<div class="action-row">'+b('Return to linked record','support-record',t.supportContext.kind+'::'+t.supportContext.reference,'quiet')+'</div>':'')):'';
  const canEscalate=!restricted&&(owner||a.role==='root'||a.role==='manager'&&a.department==='client_relations'&&owned);
  const escalation=canEscalate?panel('Request independent review','The original case and conversation will be preserved and transferred out of the ordinary handling team.',
@@ -1694,7 +1730,8 @@ async function supportDetail(t){
   (canRespond?form('support-reply','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+textarea('Private reply','message','Write the next helpful response'),'Send secure reply')+
    (restricted?(reviewer?form('support-review-resolve','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+textarea('Investigation outcome and next steps','outcome','Record the reasoned conclusion without presuming misconduct')+
      (t.supportContext?.disputeMode==='qa_judgment'?options('Independent determination','judgmentDisposition',[['uphold','Uphold original QA judgment'],['refer_for_fresh_review','Refer for a fresh authorized QA review'],['insufficient_evidence','Insufficient evidence to conclude']]):'')+
-     (t.independentReview.category==='quality_dispute'?'<input type="hidden" name="reviewedFileId" value="'+e(t.supportContext.fileId)+'"><input type="hidden" name="reviewedFileSha256" value="'+e(t.supportContext.filedFileSha256)+'"><label class="field"><input type="checkbox" name="artifactReviewed" required> I reviewed the exact disputed document and recorded digest.</label>':''),'Conclude independent review'):''):
+     (t.independentReview.category==='authorship_dispute'?options('Authorship finding','authorshipDisposition',[['insufficient_evidence','Insufficient evidence to conclude'],['attribution_concern_documented','Documented attribution concern; record next steps'],['attribution_concern_not_supported','The reviewed evidence does not support the attribution concern']]):'')+
+     (supportArtifactReview(t.independentReview.category)?'<input type="hidden" name="reviewedFileId" value="'+e(t.supportContext.fileId)+'"><input type="hidden" name="reviewedFileSha256" value="'+e(t.supportContext.filedFileSha256)+'"><label class="field"><input type="checkbox" name="artifactReviewed" required> I reviewed the exact disputed document and recorded digest.</label>':''),'Conclude independent review'):''):
     '<div class="action-row">'+b('Resolve support case','support-close',t.id)+'</div>'):
    t.status==='closed'?'<p>This case was closed. Reopen it if something remains unresolved.</p>':'<p>The case awaits its authorized reviewer.</p>'))+
    linked+reopen+assignment+escalation+'</div>';
@@ -1900,6 +1937,20 @@ async function submit(name,formNode){
    {method:'POST',operator:state.account?.role==='root',body:{body:data.body,audience:data.audience||'student'}});
   return 'Message added to the academic enquiry.';
  }
+ if(name==='research-upload'){
+  const file=formNode.querySelector('input[name=upload]')?.files?.[0];
+  if(!file?.name.toLowerCase().endsWith('.txt')||file.size>512*1024)throw Error('Choose a minimized plain-text file up to 512 KB.');
+  await uploadAcademicReferenceBinary('/api/operations/'+encodeURIComponent(data.commissionId)+'/research-data',file,'student',{
+   'X-IPS-Research-Classification':'deidentified','X-IPS-Research-Minimized':String(data.researchMinimized==='on'),
+   'X-IPS-Research-Permission':String(data.researchPermission==='on')});
+  return 'Restricted extract saved. It has not been shared with the Specialist.';
+ }
+ if(name==='research-access'){
+  await api('/operations/'+encodeURIComponent(data.commissionId)+'/research-data/'+encodeURIComponent(data.fileId)+'/access',{
+   method:'POST',body:{decision:data.decision,sha256:data.sha256,grantRevision:Number(data.grantRevision),authorizedSharing:data.authorizeShare==='on'}});
+  return data.decision==='share'?'Restricted extract shared only with this accepted Specialist assignment.':
+   'Specialist access removed. Previously downloaded copies cannot be recalled.';
+ }
  if(name==='case-upload'){
   const chosen=formNode.querySelector('input[name=upload]')?.files?.[0];
   if(data.purpose==='reference'&&chosen?.size>5*1024*1024){
@@ -1992,6 +2043,12 @@ async function submit(name,formNode){
    {method:'POST',body:{decision:data.decision,note:data.note}});
   state.opened='';
   return 'Specialist work record reviewed with an auditable Finance decision. No payout was issued.';
+ }
+ if(name==='billing-handover'){
+  await api('/finance/disputes/'+encodeURIComponent(data.disputeId)+'/handover',
+   {method:'POST',body:{replacementId:data.replacementId,expectedAssignedTo:data.expectedAssignedTo,reason:data.reason}});
+  state.opened='';
+  return 'The named billing concern was transferred. Its original written review remains intact.';
  }
  if(name==='billing-review'){
   await api('/finance/disputes/'+encodeURIComponent(data.disputeId)+'/review',
@@ -2191,7 +2248,7 @@ async function submit(name,formNode){
   if(r.ticket.supportContext){state.tab='support';state.opened=r.ticket.id;return 'Your support case is linked to the original academic record.'}
   return r.ticket.independentReview?'Your confidential complaint was received for independent review.':'Your written academic support case is in the IPS Client Relations queue.'}
  if(name==='support-escalate'){await api('/support/'+encodeURIComponent(data.ticketId)+'/escalate',{method:'POST',body:{category:data.category,reason:data.reason}});return 'Original support case transferred to confidential independent review.'}
- if(name==='support-review-resolve'){await api('/support/'+encodeURIComponent(data.ticketId)+'/resolve',{method:'POST',body:{outcome:data.outcome,reviewedFileId:data.reviewedFileId||'',reviewedFileSha256:data.reviewedFileSha256||'',artifactReviewed:data.artifactReviewed==='on',judgmentDisposition:data.judgmentDisposition||''}});return 'Independent investigation outcome recorded and shared with the complainant.'}
+ if(name==='support-review-resolve'){await api('/support/'+encodeURIComponent(data.ticketId)+'/resolve',{method:'POST',body:{outcome:data.outcome,reviewedFileId:data.reviewedFileId||'',reviewedFileSha256:data.reviewedFileSha256||'',artifactReviewed:data.artifactReviewed==='on',judgmentDisposition:data.judgmentDisposition||'',authorshipDisposition:data.authorshipDisposition||''}});return 'Independent investigation outcome recorded and shared with the complainant.'}
  if(name==='support-reply'){
   const result=await api('/support/'+encodeURIComponent(data.ticketId)+'/reply',
    {method:'POST',body:{message:data.message}});
@@ -2460,13 +2517,14 @@ if(act==='service'){remember();state.service=id;state.page='service';serviceDeta
  if(['tab-commissions','tab-queues','tab-root-students','tab-root-specialists'].includes(act)){remember();state.tab=act.slice(4);state.opened='';state.message='';state.error='';render();return}
  if(act==='support-context'){
   const [kind,reference,category,fileId]=id.split('::');remember();
-  state.supportDraft={ownerId:state.account?.id,kind,reference,category,fileId,subject:category==='document_download'?'Document download problem':category==='assignment_access'?'Assigned job access problem':category==='quality_dispute'?'Academic delivery quality dispute':'Quotation assistance'};
+  state.supportDraft={ownerId:state.account?.id,kind,reference,category,fileId,subject:category==='document_download'?'Document download problem':category==='assignment_access'?'Assigned job access problem':category==='quality_dispute'?'Academic delivery quality dispute':category==='authorship_dispute'?'Confidential concern about author attribution':'Quotation assistance'};
   state.tab='support';state.opened='';state.message='';state.error='';render();return;
  }
  if(act==='support-record'){
   const [kind,reference]=id.split('::');remember();state.supportDraft=null;state.tab=kind==='quote'?'quotes':'commissions';state.opened=reference;state.message='';state.error='';render();return;
  }
  if(act==='queue-support'){remember();state.tab='support';state.opened=id;state.message='';state.error='';render();return}
+ if(act==='finance-handover-open'){remember();const key='transfer:'+id;state.opened=state.opened===key?'':key;render();return}
  if(['quote-detail','commission-open','support-open','worklog-review','finance-dispute-open'].includes(act)){remember();state.opened=state.opened===id?'':id;render();return}
  if(act==='scope-form'||act==='offer-form'){
   const anchor=action.closest('.record');const markup=act==='scope-form'?
@@ -2583,7 +2641,8 @@ window.addEventListener('hashchange',async()=>{if(!(await openGuestReferenceHash
   const h=await api('/health');state.isEvaluation=h.environment==='ISOLATED_ACADEMIC_REVIEW';state.isStaging=h.environment==='STAGING_REAL_PROVIDER_VALIDATION';
   if(state.isEvaluation)try{
    const entry=await api('/review/roles');
-   state.reviewEntryEnabled=entry.available===true&&entry.fictionalOnly===true;
+   state.reviewRoles=Array.isArray(entry.roles)?entry.roles:[];
+   state.reviewEntryEnabled=entry.available===true&&entry.fictionalOnly===true&&state.reviewRoles.length>0;
   }catch{state.reviewEntryEnabled=false}
 
   if(!(await openGuestReferenceHash())&&!(await openGuestOfferHash())){

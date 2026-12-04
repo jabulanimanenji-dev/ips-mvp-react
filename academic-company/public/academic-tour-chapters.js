@@ -3,20 +3,21 @@
 import {guestIntake,specialistIntake} from './academic-tour-intake.js';
 import {financeStages} from './academic-tour-finance.js';
 import {createTourStages} from './academic-tour-stages.js';
+import {researchPrivacyStages,authorshipStages} from './academic-tour-case-evidence.js';
 
 const stage=(label,actor,run,witnesses=[])=>({label,actor,run,witnesses});
 const begin='A fictional editorial note on citation checking, clarity and proper attribution. The Student remains the original author. ';
 export const chapters=Object.freeze([
- {id:'connected',label:'1 · Full academic job',summary:'One job from Student enquiry through written offer, Specialist, QA, revision and closure.'},
+ {id:'connected',label:'1 · Full academic job',summary:'One job from Student enquiry through delivery, with restricted research sharing and independent authorship review.'},
  {id:'corrections',label:'2 · Document mistakes & recovery',summary:'A new job: withdraw a bad draft, recall a wrong release, deny stale access, re-release and close.'},
  {id:'support',label:'3 · Support & independent complaint',summary:'One Student request through Staff reply, closure, reopening, restricted Governance review and outcome.'},
  {id:'accounts',label:'4 · Student & Specialist workspaces',summary:'Open each real authenticated workspace and verify its available inbox, jobs, files, records, support and privacy pages.'},
- {id:'administration',label:'5 · Root, Managers & Staff',summary:'Open Nyoro and all 14 department roles; verify visible authority, loaded queues and department isolation.'},
+ {id:'administration',label:'5 · Root, Managers & Staff',summary:'Open Nyoro and the department roles, including the receiving Finance manager; verify loaded queues and role boundaries.'},
  {id:'privacy',label:'6 · Privacy request & retention review',summary:'Student requests a review, Governance records the retention decision, and Specialist cannot see it. No records are deleted.'},
  {id:'workforce',label:'7 · Department transfer & role changes',summary:'Root governs a new fictional employee through suspension, transfer, promotion, reactivation and audited closure.'},
  {id:'guest',label:'8 · Guest enquiry, document & offer',summary:'No account required: verify a fictional enquiry, attach supporting work, review and revise an offer, then close without payment.'},
  {id:'onboarding',label:'9 · Specialist application & recovery',summary:'Apply and sign the agreement, verify email, recover pending access and complete document review before Specialist workspace access.'},
- {id:'finance',label:'10 · Billing concerns & Specialist work',summary:'Work records, written Finance decisions and truthful billing without payments, receipts or payouts.'}
+ {id:'finance',label:'10 · Billing concerns & Specialist work',summary:'Work records, accountable Finance handover and written billing decisions without payments, receipts or payouts.'}
 ]);
 
 function corrections(c){
@@ -232,7 +233,7 @@ function workspaces(c,roles,wantAdmin){
  const clients={student:['quotes','commissions','inbox','notifications','billing','support','profile'],specialist:['commissions','inbox','notifications','worklogs','support','profile']};
  const admin=['client_relations','academic_delivery','specialist_network','communications','quality_assurance','finance','governance'];
  const selected=roles.filter(r=>wantAdmin?['root','staff','manager'].includes(r.role):['student','specialist'].includes(r.role));
- const expectedCount=wantAdmin?15:2;
+ const expectedCount=wantAdmin?16:2;
  if(selected.length!==expectedCount)throw Error('Incomplete published fictional role set');
  return selected.map(r=>stage(r.label+' authenticates and loads its scoped work pages',r.label,async()=>{
   await c.go(r.key||r.role);
@@ -256,7 +257,10 @@ function workspaces(c,roles,wantAdmin){
 }
 
 export function createChapterStages(id,c,roles){
- if(id==='connected')return createTourStages(c);
+ if(id==='connected'){
+  const stages=createTourStages(c);
+  return [...stages.slice(0,7),...researchPrivacyStages(c),...stages.slice(7),...authorshipStages(c)];
+ }
  if(id==='corrections')return corrections(c);
  if(id==='support')return support(c);
  if(id==='privacy')return privacy(c);

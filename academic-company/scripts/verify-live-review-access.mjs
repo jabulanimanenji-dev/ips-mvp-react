@@ -28,7 +28,7 @@ try{
     assert.equal(h.environment,'ISOLATED_ACADEMIC_REVIEW');
     assert.equal(h.payments,'integration-pending');
     assert.equal(r.fictionalOnly,true);
-    assert.equal(r.roles.length,17);
+    assert.equal(r.roles.length,18);
     assert.deepEqual(r.roles.map(x=>x.key),DEMO_ROLES.map(x=>x.key||x.role));
     if(h.sourceCommit!==expectedSource){
      reason='Hosted review is not yet running the exact accepted source';

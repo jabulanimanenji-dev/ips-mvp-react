@@ -55,9 +55,12 @@ export function registerFinanceRoutes(ctx){
    db.replacementCompensation.find(filter).sort({updatedAt:-1}).limit(limit).toArray()]);
   return rows.flat().sort((a,b)=>new Date(b.updatedAt)-new Date(a.updatedAt)||String(a.id).localeCompare(String(b.id))).slice(0,limit);
  };
- const disputeView=d=>({id:d.id,commissionId:d.commissionId,studentId:d.studentId,
+ const activeDispute={status:{$in:['open','reviewing']}};
+ const mayReviewDispute=(d,a)=>financeDecider(a)&&['open','reviewing'].includes(d.status)&&
+  (!d.assignedTo||d.assignedTo===a.id);
+ const disputeView=(d,a)=>({id:d.id,commissionId:d.commissionId,studentId:d.studentId,
   status:d.status,reason:d.reason,assignedTo:d.assignedTo||'',decisionNote:d.decisionNote||'',
-  openedAt:d.openedAt,updatedAt:d.updatedAt});
+  mayReview:mayReviewDispute(d,a),openedAt:d.openedAt,updatedAt:d.updatedAt});
  app.get('/api/finance/my-billing',wrap(async(req,res)=>{
   if(!authorize(req,res,['student']))return;
   const items=await db.billing.find({studentId:req.actor.id})
@@ -67,15 +70,17 @@ export function registerFinanceRoutes(ctx){
  }));
  app.get('/api/finance/overview',wrap(async(req,res)=>{
   if(!staffGuard(req,res))return;
-  const [bills,logs,comp,disputes,summaryRows]=await Promise.all([
+  const [bills,logs,comp,disputes,summaryRows,reviewers]=await Promise.all([
    db.billing.find().sort({createdAt:-1}).limit(150).toArray(),
    db.workLogs.find().sort({createdAt:-1}).limit(150).toArray(),
    compensationRows(),
    db.billingDisputes.find().sort({updatedAt:-1}).limit(100).toArray(),
    db.billing.aggregate([{$match:{state:{$ne:'cancelled_before_payment'}}},
-    {$group:{_id:null,count:{$sum:1},amountMinor:{$sum:'$amountMinor'}}}]).toArray()]);
+    {$group:{_id:null,count:{$sum:1},amountMinor:{$sum:'$amountMinor'}}}]).toArray(),
+   req.actor.role==='root'?db.accounts.find({role:'manager',department:'finance',verified:true,status:'active'},
+    {projection:{id:1,name:1,_id:0}}).sort({name:1,id:1}).limit(150).toArray():[]]);
   res.json({billing:bills.map(billingView),workLogs:logs.map(workView),
-   compensation:comp.map(summary),disputes:disputes.map(disputeView),
+   compensation:comp.map(summary),disputes:disputes.map(d=>disputeView(d,req.actor)),reviewers,
    totals:{awaitingPaymentIntegration:summaryRows[0]?.count||0,
     acceptedQuoteValueMinor:summaryRows[0]?.amountMinor||0,
     collectedAmountMinor:0,issuedReceipts:0,executedPayoutMinor:0},
@@ -223,7 +228,7 @@ export function registerFinanceRoutes(ctx){
   await db.billingDisputes.insertOne(item);
   await audit(req.actor,'academic_billing_dispute_opened',item.id,{commissionId:commission.id});
   await notify(rootEmail,'Written academic billing concern requires review: '+item.id,'finance');
-  res.status(201).json({dispute:disputeView(item),noSettlementAvailable:true});
+  res.status(201).json({dispute:disputeView(item,req.actor),noSettlementAvailable:true});
  }));
  app.get('/api/finance/disputes',wrap(async(req,res)=>{
   if(!authorize(req,res,['student','root','manager','staff']))return;
@@ -231,7 +236,26 @@ export function registerFinanceRoutes(ctx){
    return res.status(403).json({error:'IPS Finance authority is required.'});
   const filter=req.actor.role==='student'?{studentId:req.actor.id}:{};
   const items=await db.billingDisputes.find(filter).sort({openedAt:-1}).limit(100).toArray();
-  res.json({disputes:items.map(disputeView),refundsEnabled:false});
+  res.json({disputes:items.map(d=>disputeView(d,req.actor)),refundsEnabled:false});
+ }));
+ app.post('/api/finance/disputes/:id/handover',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root']))return;
+  const {replacementId,expectedAssignedTo}=req.body||{};
+  const reason=typeof req.body?.reason==='string'?req.body.reason.trim():'';
+  if(typeof replacementId!=='string'||replacementId.length>100||typeof expectedAssignedTo!=='string'||
+   !expectedAssignedTo||expectedAssignedTo.length>150||replacementId===expectedAssignedTo||reason.length<15||reason.length>900)
+   return res.status(400).json({error:'Name the current owner, a different Finance manager, and a documented reason.'});
+  const replacement=await db.accounts.findOne({id:replacementId,department:'finance',role:'manager',status:'active',verified:true});
+  if(!replacement)return res.status(409).json({error:'Choose an active verified Finance manager.'});
+  const at=now();
+  const item=await db.billingDisputes.findOneAndUpdate({id:req.params.id,status:'reviewing',assignedTo:expectedAssignedTo},
+   {$set:{assignedTo:replacement.id,assignedAt:at,updatedAt:at},
+    $push:{ownershipHistory:{action:'finance_case_handover',department:'finance',from:expectedAssignedTo,to:replacement.id,
+     by:req.actor.id,reason,at}}},{returnDocument:'after'});
+  if(!item)return res.status(409).json({error:'The billing concern is no longer reviewing with that owner. Refresh before transferring.'});
+  await audit(req.actor,'academic_finance_case_handed_over',item.id,{from:expectedAssignedTo,to:replacement.id,reason});
+  await notify(replacement.id,'IPS assigned an active billing concern '+item.id+' to you. Review it in your Finance workspace.','finance');
+  res.json({dispute:disputeView(item,req.actor)});
  }));
  app.post('/api/finance/disputes/:id/review',wrap(async(req,res)=>{
   if(!staffGuard(req,res,true))return;
@@ -240,12 +264,23 @@ export function registerFinanceRoutes(ctx){
   if(!['reviewing','resolved_without_settlement'].includes(decision)||
    note.length<15||note.length>1200)
    return res.status(400).json({error:'Choose a documented Finance review outcome; settlement is unavailable.'});
-  const item=await db.billingDisputes.findOneAndUpdate({id:req.params.id,
-   status:{$in:['open','reviewing']}},{$set:{status:decision,
-    assignedTo:req.actor.id,decisionNote:note,updatedAt:now()}},{returnDocument:'after'});
-  if(!item)return res.status(409).json({error:'This billing concern is closed or not found.'});
-  await audit(req.actor,'academic_billing_dispute_reviewed',item.id,{decision});
+  const current=await db.billingDisputes.findOne({id:req.params.id,...activeDispute});
+  if(!current)return res.status(409).json({error:'This billing concern is closed or not found.'});
+  if(!mayReviewDispute(current,req.actor))
+   return res.status(403).json({error:'Only the currently responsible IPS Finance reviewer can decide this billing concern.'});
+  const at=now(),assignedTo=req.actor.id;
+  // Match responsibility and state from the same observation. A handover or
+  // a concurrent review must never be silently overwritten by a stale screen.
+  const ownership=current.assignedTo?{}:{$push:{ownershipHistory:{
+   action:'finance_review_claim',department:'finance',from:'',to:assignedTo,
+   by:assignedTo,reason:'Finance reviewer assumed responsibility',at}}};
+  const item=await db.billingDisputes.findOneAndUpdate({id:current.id,status:current.status,
+   assignedTo:exactField(current,'assignedTo'),assignedAt:exactField(current,'assignedAt'),updatedAt:exactField(current,'updatedAt')},
+   {$set:{status:decision,assignedTo,assignedAt:current.assignedAt||at,decisionNote:note,updatedAt:at},...ownership},
+   {returnDocument:'after'});
+  if(!item)return res.status(409).json({error:'The billing concern or its reviewer changed. Refresh before deciding.'});
+  await audit(req.actor,'academic_billing_dispute_reviewed',item.id,{decision,assignedTo});
   await notify(item.studentId,'IPS Finance updated your billing concern '+item.id,'finance');
-  res.json({dispute:disputeView(item),refundsEnabled:false});
+  res.json({dispute:disputeView(item,req.actor),refundsEnabled:false});
  }));
 }

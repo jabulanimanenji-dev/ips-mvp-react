@@ -11,6 +11,7 @@ import {startFakeClamd} from './scan-test-server.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 
 const mockScanner=await startFakeClamd();
+const browserCase=process.env.IPS_CASE_BROWSER_PROOF?await import('./case-proof-browser.mjs'):null;
 const url='http://127.0.0.1:18122';
 const dbName='ips_academic_sandbox';
 const vars={...process.env,NODE_ENV:'test',IPS_ACADEMIC_MODE:'evaluation',IPS_ACADEMIC_TEST_SETTLEMENT:'true',
@@ -1123,6 +1124,65 @@ try{
   assert.equal(reviewed.data.refundsEnabled,false);
   assert.equal(reviewed.data.dispute.status,'resolved_without_settlement');
  });
+ await assertCheck('Finance obligations transfer with recorded continuity and only the receiving reviewer may decide',async()=>{
+  async function activateFinance(label,role='manager',managerId=''){
+   const at=new Date(), id='EMP-F18-'+random();
+   await db.collection('academic_accounts').insertOne({id,role,managerId,
+    name:'Fictional Finance '+label,email:emailFor('finance-'+role),department:'finance',
+    status:'active',verified:true,sessionVersion:1,createdAt:at,updatedAt:at,synthetic:true});
+   const cookie='ips_academic_session='+createSecurity(vars,{sandbox:true}).issue({role,id,version:1});
+   assert.equal((await call('/session',{cookie})).data.account.id,id);
+   return {id,cookie};
+  }
+  const former=await activateFinance('Outgoing Manager');
+  const next=await activateFinance('Receiving Manager');
+  const staff=await activateFinance('Staff','staff',next.id);
+  const started=await call('/finance/disputes',withAuth(studentCookie,{
+   commissionId,reason:'Handover rehearsal: please explain the accepted editorial quotation in writing.'}),201);
+  const id=started.data.dispute.id, endpoint='/finance/disputes/'+id+'/review';
+  const reviewNote='Review started; the original academic quotation and requested clarification are kept on this case.';
+  const resolving={decision:'resolved_without_settlement',
+   note:'The receiving Finance reviewer clarified the exact quote. No payment, receipt, refund or payout was created.'};
+  await call(endpoint,withAuth(staff.cookie,{decision:'reviewing',note:reviewNote}),403);
+  const claimed=await call(endpoint,withAuth(former.cookie,{decision:'reviewing',note:reviewNote}));
+  assert.equal(claimed.data.dispute.assignedTo,former.id);assert.equal(claimed.data.dispute.mayReview,true);
+  await call(endpoint,withAuth(next.cookie,resolving),403);
+  const personPath='/administration/people/'+former.id;
+  const before=await call(personPath+'/workload',{cookie:rootCookie});
+  assert.equal(before.data.counts.billingDisputes,1);
+  assert.ok(before.data.choices.some(x=>x.id===next.id));assert.ok(!before.data.choices.some(x=>x.id===staff.id));
+  const reason='Approved continuity handover for this fictional active Finance obligation.';
+  await call(personPath+'/handover',withAuth(managerCookie,{replacementId:next.id,reason}),403);
+  await call(personPath+'/handover',withAuth(rootCookie,{replacementId:staff.id,reason}),409);
+  const handover='/finance/disputes/'+id+'/handover';
+  const directed={replacementId:next.id,expectedAssignedTo:former.id,reason};
+  await call(handover,withAuth(former.cookie,directed),403);
+  await call(handover,withAuth(rootCookie,{...directed,replacementId:staff.id}),409);
+  const transfer=await call(handover,withAuth(rootCookie,directed));
+  assert.equal(transfer.data.dispute.assignedTo,next.id);
+  assert.equal((await call(personPath+'/workload',{cookie:rootCookie})).data.counts.billingDisputes,0);
+  await call(handover,withAuth(rootCookie,directed),409);
+  async function view(c){return (await call('/finance/disputes',{cookie:c})).data.disputes.find(d=>d.id===id);}
+  assert.equal((await view(former.cookie)).mayReview,false);
+  const received=await view(next.cookie);assert.equal(received.mayReview,true);assert.equal(received.decisionNote,reviewNote);
+  await call(endpoint,withAuth(former.cookie,resolving),403);
+  await call(endpoint,withAuth(managerCookie,resolving),403);
+  await call(endpoint,withAuth(studentCookie,resolving),403);
+  await browserCase?.financeProof({origin:url,former:former.cookie,next:next.cookie,disputeId:id});
+  const resolved=await call(endpoint,withAuth(next.cookie,resolving));
+  assert.equal(resolved.data.refundsEnabled,false);assert.equal(resolved.data.dispute.mayReview,false);
+  assert.equal(resolved.data.dispute.assignedTo,next.id);
+  const student=await view(studentCookie);assert.equal(student.status,'resolved_without_settlement');
+  assert.equal(student.decisionNote,resolving.note);assert.equal(student.mayReview,false);
+  await browserCase?.financeStudentProof({origin:url,student:studentCookie,decisionNote:resolving.note});
+  const stored=await db.collection('academic_billing_disputes').findOne({id});
+  assert.deepEqual(stored.ownershipHistory.map(x=>[x.action,x.from,x.to]),[
+   ['finance_review_claim','',former.id],['finance_case_handover',former.id,next.id]]);
+  const audit=await db.collection('academic_audit_events').findOne({ref:id,action:'academic_finance_case_handed_over'});
+  assert.equal(audit.details.to,next.id);
+  await call(endpoint,withAuth(next.cookie,resolving),409);
+  console.log('SCENARIO WITNESS F18: Student opens; Finance Manager assumes; Nyoro transfers to an eligible manager; prior and unrelated actors denied; receiving manager resolves; Student reads exact outcome; persisted history and audit survive.');
+ });
  await assertCheck('Only isolated test mode permits a declared synthetic financial witness',async()=>{
   const r=await call('/evaluation/confirm-synthetic-payment/'+commissionId,withAuth(rootCookie,{}));
   assert.equal(r.data.synthetic,true);assert.equal(r.data.commission.paymentStatus,'synthetic_test_only');
@@ -1556,6 +1616,55 @@ try{
   const employee=await call('/support',withAuth(staffCookie,{category:'specialist_conduct',subject:'Confidential employee concern',message:'Fictional employee reports a Specialist conduct concern for independent assessment.'}),201);
   assert.ok(employee.data.ticket.independentReview);await call('/support/'+employee.data.ticket.id+'/resolve',withAuth(staffCookie,{}),403);
   console.log('SCENARIO WITNESS U06 U07 U08 U17: confidential complaint route, independent allocation, conflict exclusion, prior evidence and outcome preserved across escalation/reopen; separate Specialist and employee reports');
+ });
+ await assertCheck('Student authorship concern preserves the precise released document and leads to independent attribution review',async()=>{
+  const job=await db.collection('academic_commissions').findOne({id:commissionId});
+  assert.equal(job.status,'completed');
+  const file=await db.collection('academic_private_files').findOne({id:job.releasedFileId,commissionId:job.id});
+  const input={category:'authorship_dispute',recordKind:'commission',recordReference:job.id,documentReference:file.id,
+   subject:'Fictional research authorship concern',message:'Please review the author attribution on this exact released document; I am preserving the original work unchanged.'};
+  await call('/support',withAuth(otherCookie,input),403);
+  await call('/support',withAuth(specialistCookie,input),403);
+  await call('/support',withAuth(studentCookie,{...input,documentReference:academicFileId}),403);
+  const filed=(await call('/support',withAuth(studentCookie,input),201)).data.ticket;
+  assert.equal(filed.supportContext.fileId,file.id);assert.equal(filed.supportContext.filedFileSha256,file.sha256);
+  const path='/support/'+filed.id;
+  const diagnosis=await call(path+'/diagnose',withAuth(studentCookie,{}));
+  assert.equal(diagnosis.data.diagnosis.code,'authorship_dispute_routed');
+  const reviewer={id:'EMP-D18-'+random()};
+  const reviewAt=new Date();
+  await db.collection('academic_accounts').insertOne({id:reviewer.id,email:emailFor('attribution-governance'),
+   role:'manager',name:'Fictional Independent Attribution Reviewer',department:'governance',status:'active',
+   verified:true,sessionVersion:1,createdAt:reviewAt,updatedAt:reviewAt,synthetic:true});
+  const cookie='ips_academic_session='+createSecurity(vars,{sandbox:true}).issue({role:'manager',id:reviewer.id,version:1});
+  assert.equal((await call('/session',{cookie})).data.account.id,reviewer.id);
+  await call(path+'/review-document',{cookie},403);
+  await call(path,{cookie:managerCookie},404);
+  await call(path+'/assign',withAuth(rootCookie,{assigneeId:vars.ROOT_EMAIL,
+   reason:'The original academic participant cannot issue an independent attribution determination.',conflictChecked:true}),403);
+  await call(path+'/assign',withAuth(rootCookie,{assigneeId:reviewer.id,
+   reason:'This independent Governance reviewer had no part in the original assignment or release.',conflictChecked:true}));
+  await browserCase?.authorshipProof({origin:url,student:studentCookie,commissionId:job.id,fileId:file.id,reviewer:cookie,disputeId:filed.id});
+  await call('/academic/files/'+file.id,{cookie},403);
+  const body={outcome:'The exact artifact was preserved. The evidence is insufficient to determine authorship; preserve contributor records and request authorized clarification.',
+   authorshipDisposition:'insufficient_evidence',reviewedFileId:file.id,reviewedFileSha256:file.sha256,artifactReviewed:true};
+  await call(path+'/resolve',withAuth(cookie,body),409);
+  await call(path+'/review-document',{cookie:staffCookie},403);
+  const attachment=await fetch(url+'/api'+path+'/review-document',{headers:{Cookie:cookie}});
+  assert.equal(attachment.status,200);assert.equal(attachment.headers.get('x-content-sha256'),file.sha256);
+  assert.equal(crypto.createHash('sha256').update(Buffer.from(await attachment.arrayBuffer())).digest('hex'),file.sha256);
+  await call(path+'/resolve',withAuth(cookie,{...body,authorshipDisposition:''}),400);
+  const closed=(await call(path+'/resolve',withAuth(cookie,body))).data.ticket;
+  assert.equal(closed.reviewOutcomes.at(-1).authorshipDisposition,'insufficient_evidence');
+  assert.equal(closed.reviewOutcomes.at(-1).reviewedFileSha256,file.sha256);
+  const student=(await call(path,{cookie:studentCookie})).data.ticket;
+  assert.equal(student.status,'closed');assert.ok(student.replies.at(-1).message.includes(body.outcome));
+  await call(path+'/review-document',{cookie},403);
+  const after=await db.collection('academic_commissions').findOne({id:job.id});
+  assert.equal(after.status,job.status);assert.equal(after.releasedFileId,job.releasedFileId);
+  assert.equal(after.paymentStatus,job.paymentStatus);
+  assert.equal((await db.collection('academic_private_files').findOne({id:file.id})).sha256,file.sha256);
+  console.log('SCENARIO WITNESS D18: exact private released document, unrelated actors and original reviewer denied, separate Governance review by digest, reasoned result read by Student, original delivery and payment unchanged.');
  });
  await assertCheck('Independent QA dispute routes the exact completed release and excludes the original reviewer; suspected fraud preserves the actual written evidence',async()=>{
   const job=await db.collection('academic_commissions').findOne({id:commissionId});
@@ -2878,6 +2987,36 @@ try{
    await call(endpoint+'/messages',withAuth(specialistCookie,{body:privateMessage}),201);
    const reference=(await call('/operations/'+replacementId+'/upload',withAuth(studentCookie,{
     filename:'replacement-reference.txt',mime:'text/plain',purpose:'reference',data:Buffer.from('Student-owned fictional reference material for the same academic commission.').toString('base64')}),201)).data.file;
+   const research='/operations/'+replacementId+'/research-data';
+   const extract=Buffer.from('Fictional aggregate only: five responses in Group A and seven responses in Group B. No identifiers or keys.');
+   const postResearch=async(cookie,classification,permission)=>fetch(url+'/api'+research,{method:'POST',
+    headers:{Origin:url,Cookie:cookie,'Content-Type':'application/octet-stream',
+     'X-IPS-File-Name':'fictional-aggregate.txt','X-IPS-File-Type':'text/plain',
+     'X-IPS-Research-Classification':classification,'X-IPS-Research-Minimized':'true','X-IPS-Research-Permission':permission},
+    body:extract});
+   assert.equal((await postResearch(studentCookie,'contains_identifiers','true')).status,400);
+   assert.equal((await postResearch(studentCookie,'deidentified','false')).status,400);
+   assert.equal((await postResearch(otherCookie,'deidentified','true')).status,403);
+   assert.equal(await db.collection('academic_research_references').countDocuments({commissionId:replacementId}),0);
+   const privateUpload=await postResearch(studentCookie,'deidentified','true');
+   assert.equal(privateUpload.status,201);
+   const savedResearch=(await privateUpload.json()).file, researchFile=research+'/'+savedResearch.id;
+   const restrictedStored=await db.collection('academic_research_references').findOne({id:savedResearch.id});
+   assert.deepEqual([restrictedStored.declaration.classification,restrictedStored.declaration.minimized,
+    restrictedStored.declaration.permissionConfirmed,restrictedStored.grant],['deidentified',true,true,null]);
+   assert.equal((await call(research,{cookie:specialistCookie})).data.files.length,0);
+   await call(researchFile,{cookie:specialistCookie},403);
+   await call(researchFile,{cookie:managerCookie},403);
+   await call('/academic/files/'+savedResearch.id,{cookie:specialistCookie},404);
+   const accessBody={decision:'share',sha256:savedResearch.sha256,grantRevision:0,authorizedSharing:true};
+   await call(researchFile+'/access',withAuth(studentCookie,{...accessBody,authorizedSharing:false}),400);
+   await call(researchFile+'/access',withAuth(specialistCookie,accessBody),403);
+   const sharedResearch=(await call(researchFile+'/access',withAuth(studentCookie,accessBody))).data.file;
+   assert.equal(sharedResearch.shared,true);assert.equal(sharedResearch.grantRevision,1);
+   await call(researchFile+'/access',withAuth(studentCookie,accessBody),409);
+   const initialDownload=await fetch(url+'/api'+researchFile,{headers:{Cookie:specialistCookie}});
+   assert.equal(initialDownload.status,200);assert.deepEqual(Buffer.from(await initialDownload.arrayBuffer()),extract);
+   assert.equal(initialDownload.headers.get('x-content-sha256'),savedResearch.sha256);
    const draft=(await call(endpoint+'/submission',withAuth(specialistCookie,{
     filename:'former-private-draft.txt',mime:'text/plain',data:Buffer.from('Unapproved fictional editorial draft from the former Specialist.').toString('base64')}),201)).data;
    await call(endpoint+'/quality',withAuth(rootCookie,{fileId:draft.submissionId,decision:'return_for_correction',note:'Fictional QA returned the draft for further author-owned editorial corrections.'}));
@@ -2900,6 +3039,26 @@ try{
    await call(endpoint+'/assignment-decision',withAuth(replacementCookie,{decision:'accept',offerVersion:2}));
    const newJob=await db.collection('academic_commissions').findOne({id:replacementId});
    assert.equal(newJob.specialistId,replacementSpecialistId);assert.equal(newJob.acceptedAssignment.version,2);
+   await call(researchFile,{cookie:specialistCookie},403);
+   assert.equal((await call(research,{cookie:replacementCookie})).data.files.length,0);
+   await call(researchFile,{cookie:replacementCookie},403);
+   const revoke=(await call(researchFile+'/access',withAuth(studentCookie,{decision:'revoke',
+    sha256:savedResearch.sha256,grantRevision:1}))).data.file;
+   assert.equal(revoke.shared,false);
+   const regrant=(await call(researchFile+'/access',withAuth(studentCookie,{...accessBody,grantRevision:2}))).data.file;
+   assert.equal(regrant.shared,true);
+   const finalResearch=await fetch(url+'/api'+researchFile,{headers:{Cookie:replacementCookie}});
+   assert.equal(finalResearch.status,200);assert.deepEqual(Buffer.from(await finalResearch.arrayBuffer()),extract);
+   await browserCase?.researchProof({origin:url,student:studentCookie,specialist:replacementCookie,commissionId:replacementId,originalId:savedResearch.id});
+   await call(researchFile+'/access',withAuth(studentCookie,{decision:'revoke',
+    sha256:savedResearch.sha256,grantRevision:3}));
+   await call(researchFile,{cookie:replacementCookie},403);
+   const privacy=await db.collection('academic_research_references').findOne({id:savedResearch.id});
+   assert.deepEqual(privacy.grantHistory.map(e=>[e.decision,e.assignmentVersion??null]),
+    [['share',1],['revoke',null],['share',2],['revoke',null]]);
+   assert.equal(privacy.grant,null);
+   console.log('SCENARIO WITNESS W19: identifiable and unpermitted declarations rejected; minimum fictional extract private by default; exact authorized assignment grant, byte verification, automatic loss at replacement, fresh consent and revocation proven.');
+
    const nextFee=await db.collection('academic_specialist_replacement_compensation').findOne({commissionId:replacementId,assignmentVersion:2});
    assert.equal(nextFee.proposedFeeMinor,14000);assert.equal(nextFee.specialistId,replacementSpecialistId);
    assert.equal((await db.collection('academic_specialist_compensation').findOne({commissionId:replacementId})).id,oldFee.id);
@@ -3545,7 +3704,7 @@ try{
  }
  console.log('IPS_ACADEMIC_REAL_MONGODB_LIFECYCLE_GREEN '+checks+' verified business and security checks, full edited academic file, QA/revision loop');
 }catch(err){console.error('IPS_ACADEMIC_LIFECYCLE_FAIL',String(err),stderr);process.exitCode=1}
-finally{try{await client?.close()}catch{}server.kill('SIGTERM');await sleep(250);await mockScanner.close()}
+finally{try{await browserCase?.closeCaseBrowser()}catch{}try{await client?.close()}catch{}server.kill('SIGTERM');await sleep(250);await mockScanner.close()}
 
 // Independently scoped evaluation process, fresh per-process sandbox rate window.
 // Do not reset any production rate limiter or remove the first suite's evidence.
