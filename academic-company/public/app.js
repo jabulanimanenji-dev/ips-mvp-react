@@ -645,10 +645,11 @@ async function loadTab(activeEpoch){
     (x.attention?'<p class="subtle">'+e(x.attention)+'</p>':'')+'</div>'+
     '<div class="case-actions">'+stat(x.status)+
     (x.type==='telegram'?b('Open conversation','queue-telegram',x.accountId,'primary'):
+     x.type==='support_alert'?b('Open support follow-up','queue-support',x.supportCaseId,'primary'):
      x.type==='delivery'||x.type==='alert'?b('Review exceptions','queue-notifications',x.id,'primary'):
      x.type==='specialist'?b('Review application','queue-specialist',x.id,'primary'):
      x.type==='contact'?b('Open written request','queue-contact',x.id,'primary'):
-     x.type==='support'?b('Open confidential review','queue-support',x.id,'primary'):
+     x.type==='support'?b(x.confidential?'Open confidential review':'Open support case','queue-support',x.id,'primary'):
      !x.ownerId&&a.role!=='root'&&a.department===x.departmentId&&
       ['academic_delivery','quality_assurance'].includes(x.departmentId)?
       b('Claim and open','queue-claim',x.id,'primary'):
@@ -963,6 +964,7 @@ async function loadTab(activeEpoch){
   const d=await api('/finance/overview');
   const t=d.totals;
   const canTransferFinance=x=>a.role==='root'&&x.status==='reviewing'&&x.assignedTo&&d.reviewers?.some(r=>r.id!==x.assignedTo);
+  const canReferFinance=x=>a.role==='manager'&&a.department==='finance'&&x.status==='reviewing'&&x.assignedTo===a.id&&x.mayReview;
   html='<div class="metrics">'+kpi('Accepted quote value',price(t.acceptedQuoteValueMinor),'Not collected')+
    kpi('Awaiting payment',t.awaitingPaymentIntegration,'Gateway disabled')+
    kpi('Money collected',price(t.collectedAmountMinor),'Verified settlements only')+
@@ -1006,6 +1008,7 @@ async function loadTab(activeEpoch){
      '</small></div><aside>'+stat(dispute.status)+
      (dispute.mayReview?b('Review','finance-dispute-open',dispute.id):'')+
      (canTransferFinance(dispute)?b('Transfer this concern','finance-handover-open',dispute.id):'')+
+     (canReferFinance(dispute)?b('Refer suspected fraud','finance-fraud-open',dispute.id):'')+
      '</aside></article>'+
      (state.opened===dispute.id&&dispute.mayReview?
       form('billing-review','<input type="hidden" name="disputeId" value="'+e(dispute.id)+'">'+
@@ -1016,7 +1019,12 @@ async function loadTab(activeEpoch){
       '<input type="hidden" name="disputeId" value="'+e(dispute.id)+'"><input type="hidden" name="expectedAssignedTo" value="'+e(dispute.assignedTo)+'">'+
       options('Receiving Finance manager','replacementId',d.reviewers.filter(r=>r.id!==dispute.assignedTo).map(r=>[r.id,r.name]))+
       textarea('Reason for transferring this concern','reason','Document why this existing Finance responsibility is moving'),
-      'Transfer only this billing concern'):'')).join('')+'</div>':
+      'Transfer only this billing concern'):'')+
+     (state.opened==='fraud:'+dispute.id&&canReferFinance(dispute)?form('billing-fraud-referral',
+      '<input type="hidden" name="disputeId" value="'+e(dispute.id)+'">'+
+      textarea('Observed facts','reason','Describe facts for Governance. Do not copy passwords, payment credentials, or unsupported accusations.')+
+      '<label class="field"><input type="checkbox" name="preserveAndRefer" required> Preserve the exact billing record for independent review. This is not a finding of fraud.</label>',
+      'Send confidential Governance referral'):'')).join('')+'</div>':
      empty('No billing concerns require attention.'));
  }else if(tab==='audit'){
   const d=await api('/administration/audit');
@@ -1681,7 +1689,7 @@ async function supportDetail(t){
  if(t.status==='open'&&restricted&&a.role==='root'){
   const r=await api('/administration/people?role=manager&pageSize=100',{operator:true});
   const people=[{id:a.id,name:'Nyoro Root Admin'},...r.people.filter(p=>p.department===(t.independentReview?.category==='quality_dispute'?'quality_assurance':'governance')&&p.status==='active')]
-   .filter(p=>p.id!==t.ownerId&&!excluded.includes(p.id));
+   .filter(p=>p.id!==t.ownerId&&!excluded.includes(p.id)&&(!t.financeReferral||p.id!==a.id));
   assignment=panel('Allocate independent reviewer','Review the reported conflict before assigning. The complainant and implicated participants may not investigate.',
    people.length?form('support-assign','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+
     options('Independent reviewer','assigneeId',people.map(p=>[p.id,p.name||p.id]))+
@@ -1725,12 +1733,20 @@ async function supportDetail(t){
   panel('Support case '+t.id,restricted?'Confidential independent complaint review. The previous handling team cannot access or decide this investigation.':'Written assistance, case ownership and resolution history.',
   '<p><strong>Status:</strong> '+e(readableStatus(t.status))+' · <strong>Responsible:</strong> '+e(t.assignedTo||(restricted?'Independent review allocation pending':'IPS Client Relations queue'))+'</p>'+
   (restricted?'<p><strong>Review type:</strong> '+e(t.independentReview.category.replaceAll('_',' '))+'</p>':'')+
+  (t.financeReferral?'<p><strong>Original billing concern:</strong> '+e(t.financeReferral.disputeId)+'</p>':'')+
+  (t.financeReferral?.billingRecordId&&(reviewer||a.role==='root')?
+   '<p><strong>Preserved billing record:</strong> '+e(t.financeReferral.billingRecordId)+
+   ' · '+e(price(t.financeReferral.amountMinor))+' · '+e(readableStatus(t.financeReferral.paymentStatus))+
+   ' · '+e(t.financeReferral.receiptIssued?'Receipt recorded':'No receipt issued')+'</p>':'')+
   (t.fraudPreservation||t.evidencePreserved?'<p><strong>Original evidence preserved:</strong> '+e((t.fraudPreservation||t.evidencePreserved).id)+' · '+e((t.fraudPreservation||t.evidencePreserved).sha256)+' · allegation not determined</p>':'')+
   '<div class="messages">'+(t.replies||[]).map(r=>'<div class="message"><small>'+e(r.role)+' · '+date(r.at)+'</small><p>'+e(r.message)+'</p></div>').join('')+'</div>'+
   (canRespond?form('support-reply','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+textarea('Private reply','message','Write the next helpful response'),'Send secure reply')+
    (restricted?(reviewer?form('support-review-resolve','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+textarea('Investigation outcome and next steps','outcome','Record the reasoned conclusion without presuming misconduct')+
      (t.supportContext?.disputeMode==='qa_judgment'?options('Independent determination','judgmentDisposition',[['uphold','Uphold original QA judgment'],['refer_for_fresh_review','Refer for a fresh authorized QA review'],['insufficient_evidence','Insufficient evidence to conclude']]):'')+
      (t.independentReview.category==='authorship_dispute'?options('Authorship finding','authorshipDisposition',[['insufficient_evidence','Insufficient evidence to conclude'],['attribution_concern_documented','Documented attribution concern; record next steps'],['attribution_concern_not_supported','The reviewed evidence does not support the attribution concern']]):'')+
+     (t.financeReferral?options('Finance referral outcome','fraudDisposition',[['insufficient_evidence','Insufficient evidence to conclude'],['further_investigation_required','Refer for further authorized investigation'],['no_supporting_evidence','No supporting evidence found']])+
+      '<input type="hidden" name="reviewedFinanceEvidenceSha256" value="'+e(t.fraudPreservation?.sha256||'')+'">'+
+      '<label class="field"><input type="checkbox" name="financeEvidenceReviewed" required> I reviewed the preserved Finance evidence. No settlement action will be taken.</label>':'')+
      (supportArtifactReview(t.independentReview.category)?'<input type="hidden" name="reviewedFileId" value="'+e(t.supportContext.fileId)+'"><input type="hidden" name="reviewedFileSha256" value="'+e(t.supportContext.filedFileSha256)+'"><label class="field"><input type="checkbox" name="artifactReviewed" required> I reviewed the exact disputed document and recorded digest.</label>':''),'Conclude independent review'):''):
     '<div class="action-row">'+b('Resolve support case','support-close',t.id)+'</div>'):
    t.status==='closed'?'<p>This case was closed. Reopen it if something remains unresolved.</p>':'<p>The case awaits its authorized reviewer.</p>'))+
@@ -2044,6 +2060,12 @@ async function submit(name,formNode){
   state.opened='';
   return 'Specialist work record reviewed with an auditable Finance decision. No payout was issued.';
  }
+ if(name==='billing-fraud-referral'){
+  const r=await api('/finance/disputes/'+encodeURIComponent(data.disputeId)+'/fraud-referral',
+   {method:'POST',body:{reason:data.reason,preserveAndRefer:data.preserveAndRefer==='on'}});
+  remember();state.tab='support';state.opened=r.ticket.id;
+  return 'Confidential Finance referral recorded for independent Governance.';
+ }
  if(name==='billing-handover'){
   await api('/finance/disputes/'+encodeURIComponent(data.disputeId)+'/handover',
    {method:'POST',body:{replacementId:data.replacementId,expectedAssignedTo:data.expectedAssignedTo,reason:data.reason}});
@@ -2248,7 +2270,7 @@ async function submit(name,formNode){
   if(r.ticket.supportContext){state.tab='support';state.opened=r.ticket.id;return 'Your support case is linked to the original academic record.'}
   return r.ticket.independentReview?'Your confidential complaint was received for independent review.':'Your written academic support case is in the IPS Client Relations queue.'}
  if(name==='support-escalate'){await api('/support/'+encodeURIComponent(data.ticketId)+'/escalate',{method:'POST',body:{category:data.category,reason:data.reason}});return 'Original support case transferred to confidential independent review.'}
- if(name==='support-review-resolve'){await api('/support/'+encodeURIComponent(data.ticketId)+'/resolve',{method:'POST',body:{outcome:data.outcome,reviewedFileId:data.reviewedFileId||'',reviewedFileSha256:data.reviewedFileSha256||'',artifactReviewed:data.artifactReviewed==='on',judgmentDisposition:data.judgmentDisposition||'',authorshipDisposition:data.authorshipDisposition||''}});return 'Independent investigation outcome recorded and shared with the complainant.'}
+ if(name==='support-review-resolve'){await api('/support/'+encodeURIComponent(data.ticketId)+'/resolve',{method:'POST',body:{outcome:data.outcome,reviewedFileId:data.reviewedFileId||'',reviewedFileSha256:data.reviewedFileSha256||'',artifactReviewed:data.artifactReviewed==='on',judgmentDisposition:data.judgmentDisposition||'',authorshipDisposition:data.authorshipDisposition||'',fraudDisposition:data.fraudDisposition||'',reviewedFinanceEvidenceSha256:data.reviewedFinanceEvidenceSha256||'',financeEvidenceReviewed:data.financeEvidenceReviewed==='on'}});return 'Independent investigation outcome recorded and shared with the complainant.'}
  if(name==='support-reply'){
   const result=await api('/support/'+encodeURIComponent(data.ticketId)+'/reply',
    {method:'POST',body:{message:data.message}});
@@ -2524,6 +2546,7 @@ if(act==='service'){remember();state.service=id;state.page='service';serviceDeta
   const [kind,reference]=id.split('::');remember();state.supportDraft=null;state.tab=kind==='quote'?'quotes':'commissions';state.opened=reference;state.message='';state.error='';render();return;
  }
  if(act==='queue-support'){remember();state.tab='support';state.opened=id;state.message='';state.error='';render();return}
+ if(act==='finance-fraud-open'){remember();const key='fraud:'+id;state.opened=state.opened===key?'':key;render();return}
  if(act==='finance-handover-open'){remember();const key='transfer:'+id;state.opened=state.opened===key?'':key;render();return}
  if(['quote-detail','commission-open','support-open','worklog-review','finance-dispute-open'].includes(act)){remember();state.opened=state.opened===id?'':id;render();return}
  if(act==='scope-form'||act==='offer-form'){

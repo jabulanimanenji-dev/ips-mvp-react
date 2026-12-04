@@ -1,3 +1,4 @@
+import {supportFilter} from './support-review.mjs';
 // Student, Specialist and IPS staff identity: new academic-services implementation.
 import {PRIVACY_NOTICE_VERSION,email,username,validEmail,validUsername,validPassword,hashPassword,checkPassword,publicAccount,publicDocument,strongToken,validToken} from './security.mjs';
 import {SERVICE_MAP,DEPARTMENTS,normalizeTools} from './catalogue.mjs';
@@ -484,7 +485,16 @@ export function registerIdentityRoutes(ctx){
  app.get('/api/administration/audit',wrap(async(req,res)=>{
   if(!authorize(req,res,['root','manager']))return;
   if(req.actor.role!=='root'&&req.actor.department!=='governance')return res.status(403).json({error:'Governance audit authority required.'});
-  const rows=await db.audit.find({}).sort({at:-1}).limit(100).toArray();
+  const rows=req.actor.role==='root'?await db.audit.find({}).sort({at:-1}).limit(100).toArray():
+   await db.audit.aggregate([
+    {$sort:{at:-1}},
+    // General Governance audit authority is not consent to discover another
+    // team's confidential support cases through their otherwise opaque references.
+    {$lookup:{from:'academic_support_cases',localField:'ref',foreignField:'id',
+     pipeline:[{$project:{ownerId:1,assignedTo:1,independentReview:1}}],as:'linkedSupport'}},
+    {$match:{$or:[{'linkedSupport.0':{$exists:false}},{linkedSupport:{$elemMatch:supportFilter(req.actor)}}]}},
+    {$limit:100}
+   ]).toArray();
   res.json({events:rows.map(x=>({id:x.id,actorRole:x.actorRole,action:x.action,ref:x.ref,at:x.at}))});
  }));
 }

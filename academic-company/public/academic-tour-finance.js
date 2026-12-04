@@ -97,6 +97,49 @@ export function financeStages(c){
    await c.wait(()=>[...document.querySelectorAll('#workbody .record')].some(x=>
     x.textContent.includes(c.financeLogB)&&x.textContent.includes(rejected)),20000,'visible Specialist Finance decision');
    if((await logs()).payoutsEnabled!==false)throw Error('Specialist payout control was enabled');
-  },['F09','F14'])
+  },['F09','F14']),
+  stage('Student opens a separate billing concern; Finance preserves the exact record for Governance','Student → Finance Manager',async()=>{
+   const concern='Fictional concern about an unverified payment claim for this accepted quotation.';
+   const observed='The payment claim conflicts with the original unpaid fictional billing record. Preserve the facts for independent Governance.';
+   await c.go('student');await c.tab('billing');
+   await c.submit('billing-dispute',{commissionId:c.commissionId,reason:concern});
+   c.fraudBillingId=(await c.wait(async()=>same((await disputes()).disputes,x=>x.status==='open'&&x.reason===concern))).id;
+   await c.go('manager-finance');await c.tab('finance');
+   await act('finance-dispute-open',c.fraudBillingId);
+   await c.submit('billing-review',{decision:'reviewing',note:'Fictional case: Finance will preserve the exact unpaid billing facts for separate review.'});
+   await c.wait(async()=>same((await disputes()).disputes,x=>x.id===c.fraudBillingId&&x.status==='reviewing'&&x.assignedTo===c.accountId));
+   await act('finance-fraud-open',c.fraudBillingId);
+   await c.submit('billing-fraud-referral',{reason:observed,preserveAndRefer:true});
+   const t=await c.wait(async()=>(await c.api('/support')).tickets.find(t=>t.financeReferral?.disputeId===c.fraudBillingId));
+   if(!t.evidencePreserved?.sha256||t.fraudPreservation||t.assignedTo)throw Error('The original allegation was not preserved privately for independent allocation');
+   c.supportId=t.id;c.fraudEvidenceSha=t.evidencePreserved.sha256;
+  },['F17']),
+  stage('Unrelated Finance is denied; Nyoro appoints an independent Governance manager','Unrelated Finance → Nyoro Root',async()=>{
+   const route='/support/'+encodeURIComponent(c.supportId);
+   await c.go('manager-finance-continuity');await c.expectDenied(route,404);
+   await c.go('root');await c.tab('support');await c.record(c.supportId,'support-open');
+   const target='EMP-MANAGER-GOVERNANCE-2026';
+   await c.submit('support-assign',{assigneeId:target,
+    reason:'This fictional Governance manager has no responsibility for the original billing review.',conflictChecked:true});
+   await c.wait(async()=>(await c.api(route)).ticket.assignedTo===target);
+  },['F17']),
+  stage('Governance records an independent outcome without changing billing or notifying the Student of the confidential referral','Governance → Finance → Student',async()=>{
+   const route='/support/'+encodeURIComponent(c.supportId);
+   const report='Fictional Governance found insufficient evidence to substantiate the claim. Preserve the original unpaid billing record and follow approved verification.';
+   await c.go('manager-governance');await c.tab('support');await c.record(c.supportId,'support-open');
+   const {ticket}=await c.api(route);
+   if(ticket.fraudPreservation?.sha256!==c.fraudEvidenceSha||ticket.financeReferral?.paymentStatus!=='not_collected'||ticket.financeReferral.receiptIssued)
+    throw Error('Governance could not inspect the exact preserved non-settlement evidence');
+   await c.submit('support-review-resolve',{outcome:report,fraudDisposition:'insufficient_evidence',financeEvidenceReviewed:true});
+   await c.wait(async()=>{const t=(await c.api(route)).ticket;
+    return t.status==='closed'&&t.reviewOutcomes.at(-1)?.fraudDisposition==='insufficient_evidence'});
+   await c.go('manager-finance');await c.tab('support');await c.record(c.supportId,'support-open');
+   const visible=(await c.api(route)).ticket;
+   if(visible.status!=='closed'||!visible.replies.some(r=>r.message.includes(report)))throw Error('Finance could not read the independent outcome');
+   const before=same((await disputes()).disputes,x=>x.id===c.fraudBillingId);
+   if(before?.status!=='reviewing')throw Error('Independent review changed the source billing concern');
+   await c.go('student');await c.expectDenied(route,404);
+   await c.tab('billing');await billing();
+  },['F17'])
  ];
 }

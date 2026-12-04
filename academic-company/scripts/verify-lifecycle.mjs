@@ -61,6 +61,15 @@ const brief=(serviceId='academic-editing')=>({
 });
 let rootCookie,studentCookie,specialistCookie,managerCookie,staffCookie,otherCookie;
 let studentMail,specialistMail,pendingSpecialistMail,managerMail,staffMail,guestReference,commissionId,quoteId,academicFileId;
+async function testEmployee(department,role='manager'){
+ const at=new Date(), id='EMP-CASE-'+random();
+ await db.collection('academic_accounts').insertOne({id,role,name:'Fictional Case '+department,
+  email:emailFor('case-'+department),department,status:'active',verified:true,sessionVersion:1,
+  createdAt:at,updatedAt:at,synthetic:true});
+ const cookie='ips_academic_session='+createSecurity(vars,{sandbox:true}).issue({role,id,version:1});
+ assert.equal((await call('/session',{cookie})).data.account.id,id);
+ return {id,cookie};
+}
 try{
  for(let i=0;i<100;i++){try{const r=await request('/health');if(r.status===200&&r.data.ready)break}catch{}if(i===99)throw Error('Academic API failed boot: '+stderr);await sleep(220)}
  client=await mongoose.createConnection(vars.MONGODB_URI).asPromise();db=client.db;
@@ -74,6 +83,7 @@ try{
   await call('/review/roles',{},404);
   await call('/review/enter',{method:'POST',body:{role:'root'}},404);
   await call('/review/workforce-run',{method:'POST',body:{}},404);
+  await call('/review/support-clock',{method:'POST',body:{}},404);
   await call('/review/tour-mailbox',{method:'POST',body:{}},404);
   await call('/review/tour-mailbox/link',{method:'POST',body:{}},404);
  });
@@ -1182,6 +1192,69 @@ try{
   assert.equal(audit.details.to,next.id);
   await call(endpoint,withAuth(next.cookie,resolving),409);
   console.log('SCENARIO WITNESS F18: Student opens; Finance Manager assumes; Nyoro transfers to an eligible manager; prior and unrelated actors denied; receiving manager resolves; Student reads exact outcome; persisted history and audit survive.');
+ });
+ await assertCheck('Accountable Finance preserves suspected fraud for separate Governance without changing billing',async()=>{
+  const finance=await testEmployee('finance'),unrelatedFinance=await testEmployee('finance');
+  const governance=await testEmployee('governance'),unassignedGovernance=await testEmployee('governance');
+  const support=db.collection('academic_support_cases'),billCollection=db.collection('academic_billing_records');
+  const originalBill=await billCollection.findOne({commissionId});
+  assert.equal(originalBill.paymentStatus,'not_collected');
+  const created=(await call('/finance/disputes',withAuth(studentCookie,{commissionId,
+   reason:'Fictional billing concern about a conflicting payment claim in written correspondence.'}),201)).data.dispute;
+  const disputes=db.collection('academic_billing_disputes');
+  const route='/finance/disputes/'+created.id;
+  const reason='An unverified settlement claim conflicts with the original unpaid fictional billing record. Refer for independent assessment.';
+  const referral={reason,preserveAndRefer:true};
+  await call(route+'/fraud-referral',withAuth(finance.cookie,referral),403);
+  await call(route+'/review',withAuth(finance.cookie,{decision:'reviewing',note:'Finance is preserving the agreed written quote and checking the alleged payment claim.'}));
+  const exactDispute=await disputes.findOne({id:created.id});
+  for(const cookie of [studentCookie,managerCookie,unrelatedFinance.cookie,rootCookie])
+   await call(route+'/fraud-referral',withAuth(cookie,referral),403);
+  await call(route+'/fraud-referral',withAuth(finance.cookie,{...referral,preserveAndRefer:false}),400);
+  const browserId=await browserCase?.financeFraudFile({origin:url,manager:finance.cookie,disputeId:created.id,reason});
+  const filed=browserId?(await call('/support/'+browserId,{cookie:finance.cookie})).data.ticket:
+   (await call(route+'/fraud-referral',withAuth(finance.cookie,referral),201)).data.ticket;
+  const source=await support.findOne({id:filed.id}), path='/support/'+filed.id;
+  assert.equal(filed.fraudPreservation,undefined,'Reporting Finance must not see the reviewer-only evidence object');
+  assert.equal(filed.financeReferral.disputeId,created.id);
+  assert.equal(source.financeReferral.billingRecordId,originalBill.id);
+  assert.equal(source.fraudPreservation.payload.financeReferral.paymentStatus,'not_collected');
+  assert.equal(source.fraudPreservation.payload.originalReport.message,reason);
+  assert.equal(crypto.createHash('sha256').update(JSON.stringify(source.fraudPreservation.payload)).digest('hex'),filed.evidencePreserved.sha256);
+  const duplicate=await call(route+'/fraud-referral',withAuth(finance.cookie,referral));
+  assert.equal(duplicate.data.ticket.id,filed.id);assert.equal(duplicate.data.duplicate,true);
+  await call(route+'/fraud-referral',withAuth(finance.cookie,{...referral,reason:reason+' Different report.'}),409);
+  assert.equal(await support.countDocuments({'financeReferral.disputeId':created.id}),1);
+  for(const cookie of [studentCookie,managerCookie,staffCookie,unrelatedFinance.cookie,governance.cookie]){
+   await call(path,{cookie},404);
+   const inbox=await call('/operations/inbox?search='+encodeURIComponent(filed.id),{cookie});
+   assert.ok(!inbox.data.inbox.some(x=>x.id===filed.id));
+  }
+  const assignment={reason:'This independent Governance employee did not participate in the written billing matter.',conflictChecked:true};
+  await call(path+'/assign',withAuth(rootCookie,{...assignment,assigneeId:finance.id}),403);
+  await call(path+'/assign',withAuth(rootCookie,{...assignment,assigneeId:vars.ROOT_EMAIL}),403);
+  await call(path+'/assign',withAuth(rootCookie,{...assignment,assigneeId:governance.id}));
+  await call(path,{cookie:unassignedGovernance.cookie},404);
+  assert.ok(!(await call('/administration/audit',{cookie:unassignedGovernance.cookie})).data.events.some(e=>e.ref===filed.id));
+  assert.ok((await call('/administration/audit',{cookie:governance.cookie})).data.events.some(e=>e.ref===filed.id));
+
+  const outcome='No supporting settlement evidence was verified. Preserve the accounting record and continue authorized verification without payment, refund or receipt.';
+  await call(path+'/resolve',withAuth(finance.cookie,{outcome}),403);
+  await call(path+'/resolve',withAuth(governance.cookie,{outcome}),400);
+  if(browserCase)await browserCase.governanceFraudClose({origin:url,reviewer:governance.cookie,caseId:filed.id,billingId:originalBill.id,outcome});
+  else await call(path+'/resolve',withAuth(governance.cookie,{outcome,fraudDisposition:'insufficient_evidence',
+   financeEvidenceReviewed:true,reviewedFinanceEvidenceSha256:source.fraudPreservation.sha256}));
+  const reporter=(await call(path,{cookie:finance.cookie})).data.ticket;
+  assert.equal(reporter.status,'closed');assert.ok(reporter.replies.at(-1).message.includes(outcome));
+  const result=await support.findOne({id:filed.id});
+  assert.equal(result.reviewOutcomes.at(-1).fraudDisposition,'insufficient_evidence');
+  assert.equal(result.reviewOutcomes.at(-1).reviewedFinanceEvidenceSha256,source.fraudPreservation.sha256);
+  assert.equal(result.fraudPreservation.finding,'not_determined');
+  assert.deepEqual(await billCollection.findOne({commissionId}),originalBill);
+  assert.deepEqual(await disputes.findOne({id:created.id}),exactDispute);
+  assert.deepEqual((await call('/finance/overview',{cookie:finance.cookie})).data.totals.collectedAmountMinor,0);
+  assert.equal(await db.collection('academic_audit_events').countDocuments({ref:filed.id,action:'academic_finance_fraud_referred'}),1);
+  console.log('SCENARIO WITNESS F17: one Finance-owned referral, exact immutable evidence, unrelated roles denied, separate Governance disposition, original payment and billing unchanged.');
  });
  await assertCheck('Only isolated test mode permits a declared synthetic financial witness',async()=>{
   const r=await call('/evaluation/confirm-synthetic-payment/'+commissionId,withAuth(rootCookie,{}));
@@ -3361,6 +3434,43 @@ try{
   await db.collection('academic_support_cases').deleteMany({id:{$in:[id,...oldIds]}});
   await db.collection('academic_notifications').deleteMany({accountId:vars.ROOT_EMAIL,kind:'support_escalation',ref:{$in:[id,...oldIds]}});
   await db.collection('academic_notification_deliveries').deleteMany({notificationId:item.id});
+  // The actual support submission is aged only inside this test DB. The
+  // production worker, notifications, queue mapping and role authority are real.
+  const opened=(await call('/support',withAuth(studentCookie,{
+   subject:'Fictional overdue private assistance '+random(),
+   message:'Please explain the remaining academic citations through this original private conversation.'}),201)).data.ticket;
+  const ticketPath='/support/'+opened.id;
+  const assignee=(await call('/session',{cookie:staffCookie})).data.account.id;
+  await call(ticketPath+'/assign',withAuth(rootCookie,{assigneeId:assignee,reason:'Assign the fictional written follow-up to the accountable Client Relations employee.'}));
+  const waitedAt=new Date(Date.now()-14*86400000);
+  await db.collection('academic_support_cases').updateOne({id:opened.id},{$set:{updatedAt:waitedAt,createdAt:waitedAt}});
+  const alerts=db.collection('academic_notifications'), selector={accountId:vars.ROOT_EMAIL,kind:'support_escalation',ref:opened.id};
+  let actionable;
+  for(let i=0;i<60;i++){
+   actionable=await alerts.findOne(selector);if(actionable)break;await sleep(200);
+  }
+  assert.ok(actionable&&!actionable.read);
+  const governance=await testEmployee('governance');
+  const queueOf=async cookie=>(await call('/administration/queues',{cookie})).data.queues.flatMap(x=>x.items);
+  const rootItem=(await queueOf(rootCookie)).find(x=>x.id===actionable.id);
+  assert.equal(rootItem.type,'support_alert');assert.equal(rootItem.supportCaseId,opened.id);
+  assert.ok((await queueOf(staffCookie)).some(x=>x.id===opened.id&&x.type==='support'&&x.ownerId===assignee&&x.attention));
+  assert.ok(!(await queueOf(governance.cookie)).some(x=>x.id===actionable.id||x.id===opened.id));
+  await call(ticketPath,{cookie:governance.cookie},404);
+  assert.ok(!(await call('/administration/audit',{cookie:governance.cookie})).data.events.some(e=>e.ref===opened.id));
+  await call('/notifications/'+actionable.id+'/read',withAuth(governance.cookie,{}),404);
+  const reply='Accountable Client Relations reviewed the overdue quotation guidance and replied in the same private conversation.';
+  if(browserCase)await browserCase.overdueSupportProof({origin:url,employee:staffCookie,root:rootCookie,
+   unrelated:governance.cookie,caseId:opened.id,alertId:actionable.id,reply});
+  else{
+   await call('/notifications/'+actionable.id+'/read',withAuth(rootCookie,{}));
+   await call(ticketPath+'/reply',withAuth(staffCookie,{message:reply}));
+  }
+  const viewed=(await call(ticketPath,{cookie:studentCookie})).data.ticket;
+  assert.equal(viewed.replies.at(-1).message,reply);assert.equal(viewed.assignedTo,assignee);
+  assert.equal(await alerts.countDocuments(selector),1);assert.equal((await alerts.findOne(selector)).read,true);
+  assert.ok(!(await queueOf(rootCookie)).some(x=>x.id===actionable.id));
+  console.log('SCENARIO WITNESS U14: real worker alert on aged isolated support, Root opens and acknowledges it, accountable Client Relations follows up on the same thread, unrelated Governance denied.');
   // Fault-inject the age of fictional stages rather than waiting one day.
   const old=new Date(Date.now()-25*3600000),recent=new Date(),
    past=new Date(Date.now()-2*86400000).toISOString().slice(0,10),

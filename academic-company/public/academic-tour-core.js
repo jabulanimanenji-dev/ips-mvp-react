@@ -106,22 +106,28 @@ export function createTourContext(roles,control) {
   // actually to render and safely re-try ignored Switch while a form settles.
   for(let attempt=0;attempt<3;attempt++){
    await ctx.wait(async()=>{
-    const choice=document.querySelector(target);
-    if(choice)return choice;
-    const sw=document.querySelector('button[data-action="review-switch"]');
-    if(!sw||sw.disabled)return false;
-    await ctx.clickNode(()=>document.querySelector('button[data-action="review-switch"]'),'review workspace switch');
-    await sleep(150);
-    return document.querySelector(target);
-   },18000,'visible '+key+' review chooser');
-   // Department-specific controls are inside collapsed details: expand them
-   // as a genuine visible in-app interaction before selecting a role.
-   if(expected.department){
-    const details=await ctx.wait(()=>document.querySelector('details.review-dept-roles'),
-     4000,'department selector');
-    if(!details.open)await ctx.click('details.review-dept-roles summary');
-   }
-   await ctx.click(target);
+    await control.gate();
+    if(document.getElementById('app')?.dataset.ipsBusy==='true')return false;
+    const chooser=document.querySelector('.review-entry');
+    if(!chooser){
+     const sw=document.querySelector('button[data-action="review-switch"]');
+     if(sw?.isConnected&&!sw.disabled){sw.click();await sleep(150)}
+     return false;
+    }
+    const choice=chooser.querySelector(target);
+    if(!choice?.isConnected||choice.disabled)return false;
+    const details=choice.closest('details.review-dept-roles');
+    if(details&&!details.open){details.querySelector('summary')?.click();return false}
+    choice.scrollIntoView({block:'center'});
+    choice.classList.add('ips-tour-target');
+    try{await sleep(control.visibleDelay?.()||220)}finally{choice.classList.remove('ips-tour-target')}
+    await control.gate();
+    // A very fast handoff can repaint or close the chooser during highlighting.
+    // Reopen only when it is absent; never toggle a chooser we already have.
+    const live=document.querySelector(target);
+    if(document.getElementById('app')?.dataset.ipsBusy==='true'||!live?.isConnected||live.disabled||live!==choice)return false;
+    live.click();return true;
+   },22000,'visible '+key+' review chooser and exact role control');
    try{
     await ctx.wait(async()=>{
      const account=(await ctx.api('/session')).account;

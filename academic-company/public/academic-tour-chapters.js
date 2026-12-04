@@ -10,7 +10,7 @@ const begin='A fictional editorial note on citation checking, clarity and proper
 export const chapters=Object.freeze([
  {id:'connected',label:'1 · Full academic job',summary:'One job from Student enquiry through delivery, with restricted research sharing and independent authorship review.'},
  {id:'corrections',label:'2 · Document mistakes & recovery',summary:'A new job: withdraw a bad draft, recall a wrong release, deny stale access, re-release and close.'},
- {id:'support',label:'3 · Support & independent complaint',summary:'One Student request through Staff reply, closure, reopening, restricted Governance review and outcome.'},
+ {id:'support',label:'3 · Support & independent complaint',summary:'One Student request through an actual overdue alert, accountable Staff reply, reopening and independent Governance review.'},
  {id:'accounts',label:'4 · Student & Specialist workspaces',summary:'Open each real authenticated workspace and verify its available inbox, jobs, files, records, support and privacy pages.'},
  {id:'administration',label:'5 · Root, Managers & Staff',summary:'Open Nyoro and the department roles, including the receiving Finance manager; verify loaded queues and role boundaries.'},
  {id:'privacy',label:'6 · Privacy request & retention review',summary:'Student requests a review, Governance records the retention decision, and Specialist cannot see it. No records are deleted.'},
@@ -77,6 +77,11 @@ function support(c){
   await c.tab('support');await c.record(c.supportId,'support-open');
   await c.wait(()=>[...document.querySelectorAll('h2,h3')].some(h=>h.textContent.includes(c.supportId)),20000,'exact support conversation '+c.supportId);
  };
+ const searchWorklist=async value=>{
+  await c.beforeAction();
+  const field=await c.wait(()=>document.querySelector('input[data-work-search]'));
+  field.focus();field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));
+ };
  const answered='Fictional IPS response: the private workspace preserves written academic support and all corresponding records.';
  const outcome='Fictional independent review: the original written record and responses were inspected. No misconduct finding is asserted; the verified owner can ask for further support.';
  return [
@@ -86,13 +91,35 @@ function support(c){
    const t=await c.wait(async()=>(await c.api('/support')).tickets.find(v=>v.subject===c.supportSubject&&v.ownerId===c.accountId&&v.status==='open'));
    c.supportId=t.id;
   }),
-  stage('Client Relations Staff replies and assumes recorded responsibility','Client Relations Staff',async()=>{
-   await c.go('staff');await open();await c.submit('support-reply',{message:answered});
+  stage('Nyoro simulates elapsed time; the real worker escalates the same ticket to an accountable queue','Nyoro Root → unrelated Governance',async()=>{
+   await c.go('root');
+   const aged=await c.api('/review/support-clock',{ticketId:c.supportId,confirmFictionalWait:true});
+   if(!aged.fictionalOnly||!aged.simulatedWaiting||aged.ticketId!==c.supportId)throw Error('Fictional support clock did not preserve the exact ticket');
+   const alert=await c.wait(async()=>(await c.api('/administration/queues')).queues.flatMap(q=>q.items)
+    .find(x=>x.type==='support_alert'&&x.supportCaseId===c.supportId),26000,'actual overdue worker escalation');
+   await c.tab('queues');await searchWorklist(alert.id);
+   const button=()=>[...document.querySelectorAll('.inbox-row:not([hidden])')].find(x=>x.textContent.includes(alert.id))
+    ?.querySelector('[data-action="queue-support"][data-id="'+c.supportId+'"]');
+   await c.clickNode(button,'same overdue support case');
+   await ticket(t=>t.status==='open'&&t.id===c.supportId,'Root opened the original case from the alert');
+   await c.tab('notifications');
+   await c.click('button[data-action="notification-read"][data-id="'+alert.id+'"]');
+   await c.wait(async()=>(await c.api('/notifications')).notifications.find(n=>n.id===alert.id)?.read===true);
+   await c.go('manager-governance');await c.expectDenied(byId(),404);
+   if((await c.api('/administration/queues')).queues.flatMap(q=>q.items).some(x=>x.id===alert.id||x.id===c.supportId))
+    throw Error('Unrelated Governance received the ordinary support reference');
+  },['U14']),
+  stage('Client Relations Staff opens the overdue ticket, replies and assumes responsibility','Client Relations Staff',async()=>{
+   await c.go('staff');await c.tab('queues');await searchWorklist(c.supportId);
+   const row=await c.wait(()=>[...document.querySelectorAll('.inbox-row:not([hidden])')].find(x=>x.textContent.includes(c.supportId)&&x.textContent.includes('Unresolved support case requires review.')));
+   if(!row.querySelector('button[data-action="queue-support"]'))throw Error('Overdue ticket did not offer the actual support workroom');
+   await c.click('button[data-action="queue-support"][data-id="'+c.supportId+'"]');
+   await c.submit('support-reply',{message:answered});
    await ticket(t=>t.assignedTo===c.accountId&&t.replies.some(r=>r.message===answered),'first reply and ownership');
    c.priorSupportStaff=c.accountId;
    await c.click('button[data-action="support-close"][data-id="'+c.supportId+'"]');
    await ticket(t=>t.status==='closed','ordinary support closure');
-  }),
+  },['U14']),
   stage('Student reads the reply and reopens the same record','Student',async()=>{
    await c.go('student');await open();
    await ticket(t=>t.status==='closed'&&t.replies.some(r=>r.message===answered),'closed case with original reply');

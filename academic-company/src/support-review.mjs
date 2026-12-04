@@ -31,7 +31,7 @@ export function supportView(t,a){
  // The same private conflict assessment is also recorded in ownership history.
  // Do not leak it through that adjacent projection to the reporting account.
  const ownershipHistory=(t.ownershipHistory||[]).map(({reason,...entry})=>({...entry,reason:'Responsibility change recorded by IPS.'}));
- const {fraudPreservation,supportContext,...visible}=t;
+ const {fraudPreservation,supportContext,financeReferral,...visible}=t;
  const {filedQaReviewer,...safeContext}=supportContext||{};
- return {...visible,...(supportContext?{supportContext:safeContext}:{}),independentReview:safe,ownershipHistory,...(fraudPreservation?{evidencePreserved:{id:fraudPreservation.id,at:fraudPreservation.at,sha256:fraudPreservation.sha256}}:{})};
+ return {...visible,...(financeReferral?{financeReferral:{disputeId:financeReferral.disputeId}}:{}),...(supportContext?{supportContext:safeContext}:{}),independentReview:safe,ownershipHistory,...(fraudPreservation?{evidencePreserved:{id:fraudPreservation.id,at:fraudPreservation.at,sha256:fraudPreservation.sha256}}:{})};
 }

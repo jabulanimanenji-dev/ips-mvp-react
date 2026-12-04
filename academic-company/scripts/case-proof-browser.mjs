@@ -19,7 +19,7 @@ async function view(origin,cookie,fn){
  p.setDefaultTimeout(16000);
  // Decorative third-party pictures are not part of this verification.
  await p.route('https://images.unsplash.com/**',r=>r.abort());
- try{await p.goto(origin+'/',{waitUntil:'domcontentloaded'});await fn(p);}
+ try{await p.goto(origin+'/',{waitUntil:'domcontentloaded'});return await fn(p);}
  catch(err){await p.screenshot({path:join(out,'browser-failure.png'),fullPage:true}).catch(()=>{});throw err;}
  finally{await ctx.close();}
 }
@@ -102,5 +102,66 @@ export async function researchProof({origin,student,specialist,commissionId,orig
   await snap(p,link,'W19-specialist-only-authorized-extract.png');
  });
  console.log('BROWSER WITNESS W19: Student saved a new de-identified extract from the actual form; assigned Specialist sees only the separately granted extract.');
+}
+export async function financeFraudFile({origin,manager,disputeId,reason}){
+ return await view(origin,manager,async p=>{
+  await sidebar(p,'Finance');
+  await p.locator(idSel('finance-fraud-open',disputeId)).click();
+  const form=p.locator('form[data-form=billing-fraud-referral]');
+  await form.locator('textarea[name=reason]').fill(reason);
+  await form.locator('input[name=preserveAndRefer]').check();
+  await snap(p,form,'F17-Finance-referral-form.png');
+  await form.getByRole('button',{name:'Send confidential Governance referral'}).click();
+  const heading=p.getByRole('heading',{name:/^Support case IPS-S-/});
+  await heading.waitFor();
+  await p.getByText('Confidential Finance referral recorded for independent Governance.',{exact:false}).waitFor();
+  return (await heading.innerText()).split(' ').at(-1);
+ });
+}
+export async function governanceFraudClose({origin,reviewer,caseId,billingId,outcome}){
+ return await view(origin,reviewer,async p=>{
+  await sidebar(p,'My queue');await p.locator(idSel('queue-support',caseId)).click();
+  await p.getByText(billingId,{exact:false}).waitFor();
+  const form=p.locator('form[data-form=support-review-resolve]');
+  await form.locator('textarea[name=outcome]').fill(outcome);
+  await form.locator('select[name=fraudDisposition]').selectOption('insufficient_evidence');
+  await form.locator('input[name=financeEvidenceReviewed]').check();
+  await snap(p,form,'F17-Governance-review-form.png');
+  await form.getByRole('button',{name:'Conclude independent review'}).click();
+  await p.getByText('Independent review outcome: '+outcome,{exact:true}).waitFor();
+  await snap(p,p.getByText('Independent review outcome: '+outcome,{exact:true}),'F17-independent-outcome.png');
+  console.log('BROWSER WITNESS F17: accountable Finance filed through the billing form and independent Governance completed the exact preserved review.');
+ });
+}
+export async function overdueSupportProof({origin,employee,root,unrelated,caseId,alertId,reply}){
+ await view(origin,root,async p=>{
+  await sidebar(p,'Department queues');await p.locator('input[data-work-search]').fill(alertId);
+  const alert=p.locator('article.inbox-row').filter({hasText:alertId});
+  const followup=alert.locator(idSel('queue-support',caseId));
+  await followup.waitFor();await snap(p,alert,'U14-Root-overdue-alert.png');
+  await followup.click();await p.getByRole('heading',{name:'Support case '+caseId,exact:true}).waitFor();
+  await sidebar(p,'Alerts & delivery');
+  await p.locator(idSel('notification-read',alertId)).click();
+  await p.getByText('Notification marked read.',{exact:true}).waitFor();
+ });
+ await view(origin,unrelated,async p=>{
+  await sidebar(p,'My queue');await p.getByRole('heading',{name:'Department queues'}).waitFor();
+  assert.equal(await p.locator(idSel('queue-support',caseId)).count(),0);
+  assert.equal(await p.locator('article.inbox-row').filter({hasText:alertId}).count(),0);
+ });
+ await view(origin,employee,async p=>{
+  await sidebar(p,'My queue');await p.locator('input[data-work-search]').fill(caseId);
+  const row=p.locator('article.inbox-row').filter({hasText:caseId});
+  await row.getByText('Unresolved support case requires review.',{exact:true}).waitFor();
+  await snap(p,row,'U14-Client-Relations-overdue-queue.png');
+  await row.locator(idSel('queue-support',caseId)).click();
+  await p.getByRole('heading',{name:'Support case '+caseId,exact:true}).waitFor();
+  const form=p.locator('form[data-form=support-reply]');
+  await form.locator('textarea[name=message]').fill(reply);
+  await form.getByRole('button',{name:'Send secure reply'}).click();
+  await p.getByText(reply,{exact:true}).waitFor();
+  await snap(p,p.getByText(reply,{exact:true}),'U14-same-case-follow-up.png');
+ });
+ console.log('BROWSER WITNESS U14: Root opens and acknowledges the worker alert, Client Relations opens the same overdue ticket and replies, unrelated Governance cannot see it.');
 }
 export const closeCaseBrowser=()=>browser.close();

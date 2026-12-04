@@ -66,7 +66,8 @@ export function registerSupportRoutes(ctx){
   // captured prefix by digest, retaining the original and escalation texts
   // without duplicating an arbitrarily large historical conversation.
   const payload={supportId:id,subject:report.subject,originalReport:transcript[0],lastCapturedReport:transcript.at(-1),capturedReplyCount:transcript.length,
-   transcriptSha256:crypto.createHash('sha256').update(JSON.stringify(transcript)).digest('hex'),...(report.supportContext?{linkedRecord:report.supportContext}:{})};
+   transcriptSha256:crypto.createHash('sha256').update(JSON.stringify(transcript)).digest('hex'),
+   ...(report.supportContext?{linkedRecord:report.supportContext}:{}),...(report.financeReferral?{financeReferral:report.financeReferral}:{})};
   return {id:uid('IPS-EVID'),at,payload,sha256:crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex'),finding:'not_determined'};};
  const artifactExclusions=async (context,category)=>{
   const record=await db.projects.findOne({id:context.reference});
@@ -75,6 +76,41 @@ export function registerSupportRoutes(ctx){
   const authorshipParticipants=category==='authorship_dispute'?[record?.deliveryOwnerId,record?.qaOwnerId,file?.uploadedBy,file?.specialistId]:[];
   return [...new Set([context.filedQaReviewer,record?.specialistId,...authorshipParticipants,...auditRows.map(r=>r.actorId)].filter(Boolean))];
  };
+ // Accountable Finance can preserve a suspected billing issue for independent
+ // Governance. This never changes the original billing record or contacts the Client.
+ app.post('/api/finance/disputes/:id/fraud-referral',wrap(async(req,res)=>{
+  if(!authorize(req,res,['manager']))return;
+  const a=req.actor;
+  if(a.department!=='finance'||req.rootOperatorId)return res.status(403).json({error:'Only the accountable Finance manager may refer a billing concern.'});
+  const message=typeof req.body?.reason==='string'?req.body.reason.trim():'';
+  if(req.body?.preserveAndRefer!==true||message.length<25||message.length>2000)
+   return res.status(400).json({error:'Document the observed concern and confirm it is a referral, not a finding of fraud.'});
+  const dispute=await db.billingDisputes.findOne({id:req.params.id,status:'reviewing',assignedTo:a.id});
+  if(!dispute)return res.status(403).json({error:'Only a billing concern currently under your review can be referred.'});
+  const bill=await db.billing.findOne({commissionId:dispute.commissionId,studentId:dispute.studentId});
+  if(!bill)return res.status(409).json({error:'The accepted billing record must be available to preserve exact evidence.'});
+  const at=now(),key=crypto.createHash('sha256').update('ips-finance-fraud:'+dispute.id).digest('hex');
+  const id='IPS-S-'+key.slice(0,18).toUpperCase(), _id='finance-referral:'+key;
+  const financeReferral={disputeId:dispute.id,commissionId:dispute.commissionId,billingRecordId:bill.id,
+   currency:bill.currency,amountMinor:bill.amountMinor,billingStatus:bill.state,paymentStatus:bill.paymentStatus,
+   receiptIssued:bill.receiptIssued===true,invoiceNumber:bill.invoiceNumber||null,reviewerAtFiling:a.id,filedAt:at};
+  const item={id,ownerId:a.id,ownerRole:a.role,subject:'Confidential Finance referral',category:'suspected_fraud',financeReferral,
+   independentReview:{category:'suspected_fraud',requestedBy:a.id,requestedAt:at,excludedActorIds:[a.id]},
+   status:'open',priority:'high',assignedTo:'',createdAt:at,updatedAt:at,replies:[{actorId:a.id,role:a.role,message,at}]};
+  item.fraudPreservation=fraudPreservation(id,item,at);
+  let added=false;
+  try{const saved=await db.support.updateOne({_id},{$setOnInsert:item},{upsert:true});added=saved.upsertedCount===1}
+  catch(err){if(err?.code!==11000)throw err}
+  if(!added){
+   const existing=await db.support.findOne({_id});
+   if(existing?.ownerId===a.id&&existing.replies?.[0]?.message===message)
+    return res.json({ticket:view(existing,a),duplicate:true,noSettlementAvailable:true});
+   return res.status(409).json({error:'An independent referral is already on record. Do not duplicate the investigation.'});
+  }
+  await audit(a,'academic_finance_fraud_referred',id,{disputeId:dispute.id,sha256:item.fraudPreservation.sha256});
+  await notify(rootEmail,'A confidential Finance referral awaits independent Governance allocation: '+id,'support');
+  res.status(201).json({ticket:view(item,a),duplicate:false,noSettlementAvailable:true});
+ }));
  app.post('/api/support',wrap(async(req,res)=>{
   if(!authorize(req,res,['student','specialist','staff','manager']))return;
   const category=String(req.body?.category||'academic_service');
@@ -194,6 +230,8 @@ export function registerSupportRoutes(ctx){
      return res.status(400).json({error:'The identified implicated account reference is not recognized.'});
     extraExclusions=[implicated];
    }
+   if(current.financeReferral&&targetId===rootEmail)
+    return res.status(403).json({error:'A confidential Finance referral requires a separate Governance manager.'});
    if(targetId===current.ownerId||excluded(current,targetId)||extraExclusions.includes(targetId))
     return res.status(403).json({error:'The complainant or an implicated participant cannot investigate this complaint.'});
   }
@@ -307,11 +345,15 @@ export function registerSupportRoutes(ctx){
   if(t.independentReview?.category==='authorship_dispute'&&
    !['attribution_concern_documented','attribution_concern_not_supported','insufficient_evidence'].includes(authorshipDisposition))
    return res.status(400).json({error:'Record an evidence-based attribution outcome. This does not change author names or the original work.'});
+  const fraudDisposition=String(req.body?.fraudDisposition||'');
+  if(t.financeReferral&&(!['insufficient_evidence','further_investigation_required','no_supporting_evidence'].includes(fraudDisposition)||
+   req.body?.reviewedFinanceEvidenceSha256!==t.fraudPreservation?.sha256||req.body?.financeEvidenceReviewed!==true))
+   return res.status(400).json({error:'Confirm review of the preserved Finance evidence and record an independent disposition.'});
   if(restricted&&(outcome.length<20||outcome.length>3500))return res.status(400).json({error:'Record a reasoned investigation outcome and next steps before closure.'});
   if(['manager','staff'].includes(req.actor.role)&&t.assignedTo!==req.actor.id)
    return res.status(403).json({error:'Only the responsible employee may resolve this support case.'});
   const at=now(),update={$set:{status:'closed',closedBy:req.actor.id,closedAt:at,updatedAt:at}};
-  if(restricted)update.$push={reviewOutcomes:{by:req.actor.id,at,outcome,...(artifactReview(t.independentReview.category)?{reviewedFileId:t.supportContext.fileId,reviewedFileSha256:t.supportContext.filedFileSha256,reviewerConfirmed:true,...(t.supportContext.disputeMode==='qa_judgment'?{judgmentDisposition}:{}),...(t.independentReview.category==='authorship_dispute'?{authorshipDisposition}:{})}:{})},replies:{actorId:req.actor.id,role:req.actor.role,message:'Independent review outcome: '+outcome,at}};
+  if(restricted)update.$push={reviewOutcomes:{by:req.actor.id,at,outcome,...(t.financeReferral?{fraudDisposition,reviewedFinanceEvidenceSha256:t.fraudPreservation.sha256}:{}),...(artifactReview(t.independentReview.category)?{reviewedFileId:t.supportContext.fileId,reviewedFileSha256:t.supportContext.filedFileSha256,reviewerConfirmed:true,...(t.supportContext.disputeMode==='qa_judgment'?{judgmentDisposition}:{}),...(t.independentReview.category==='authorship_dispute'?{authorshipDisposition}:{})}:{})},replies:{actorId:req.actor.id,role:req.actor.role,message:'Independent review outcome: '+outcome,at}};
   const p=await db.support.findOneAndUpdate({id:t.id,status:'open',...reviewFence(t),
    ...(['manager','staff'].includes(req.actor.role)?{assignedTo:req.actor.id}:{})},
    update,{returnDocument:'after'});
@@ -385,9 +427,9 @@ export function registerSupportRoutes(ctx){
       stage:q.status,assignedTo:q.assignedTo||'',createdAt:q.createdAt,
       attention:q.status==='clarify'&&overdueSince(q.scopeReviewedAt??q.updatedAt,24)?
        'Awaiting client clarification; written follow-up required.':''}))});
-   const support=await db.support.find({status:'open',...ordinarySupport,...ownership}).sort({createdAt:1}).limit(50).toArray();
+   const support=await db.support.find({status:'open',...ordinarySupport,...ownership}).sort({updatedAt:1,createdAt:1,id:1}).limit(50).toArray();
    queues.push({department:'client_relations',name:'Written student/specialist support',
-    count:await db.support.countDocuments({status:'open',...ordinarySupport,...ownership}),items:support.map(t=>({id:t.id,service:'Support',subject:t.subject,
+    count:await db.support.countDocuments({status:'open',...ordinarySupport,...ownership}),items:support.map(t=>({id:t.id,type:'support',service:'Support',subject:t.subject,ownerId:t.assignedTo||'',
       stage:t.status,createdAt:t.createdAt,
       attention:overdueSince(t.updatedAt,4)?'Unresolved support case requires review.':''}))});
    const decisionFilter={$and:[aging.clientDecision,root?{}:caseFilter(a)]};
@@ -462,21 +504,25 @@ export function registerSupportRoutes(ctx){
   if(root||dept==='governance'){
    const reviewFilter={...independentSupport,status:'open','independentReview.category':{$ne:'quality_dispute'},...(root?{}:{assignedTo:a.id,'independentReview.excludedActorIds':{$ne:a.id}})};
    const reviews=await db.support.find(reviewFilter).sort({updatedAt:1}).limit(50).toArray();
-   queues.push({department:'governance',name:'Confidential independent support reviews',count:await db.support.countDocuments(reviewFilter),items:reviews.map(t=>({id:t.id,type:'support',service:'Independent review',subject:t.subject,stage:t.status,createdAt:t.createdAt,ownerId:t.assignedTo||''}))});
-   const overdue=await db.notifications.find({accountId:rootEmail,
-    kind:{$in:governanceAlertKinds},read:false})
-    .sort({createdAt:1}).limit(50).toArray();
+   queues.push({department:'governance',name:'Confidential independent support reviews',count:await db.support.countDocuments(reviewFilter),items:reviews.map(t=>({id:t.id,type:'support',confidential:true,service:'Independent review',subject:t.subject,stage:t.status,createdAt:t.createdAt,ownerId:t.assignedTo||''}))});
+   // Support alerts must not disclose unrelated private case references via
+   // the shared Governance exceptions panel. Root retains overall oversight.
+   const ownReviews=!root&&a.role==='manager'?await db.support.distinct('id',reviewFilter):[];
+   const alertFilter={accountId:rootEmail,read:false,...(root?{kind:{$in:governanceAlertKinds}}:{$or:[
+    {kind:{$in:governanceAlertKinds.filter(k=>k!=='support_escalation')}},
+    {kind:'support_escalation',ref:{$in:ownReviews}}
+   ]})};
+   const overdue=await db.notifications.find(alertFilter).sort({createdAt:1}).limit(50).toArray();
    queues.push({department:'governance',name:'Security, recovery and operating exceptions',
-    count:await db.notifications.countDocuments({accountId:rootEmail,
-     kind:{$in:governanceAlertKinds},read:false}),
-    items:overdue.map(n=>({id:n.id,type:'alert',service:'Governance exception',
-     subject:n.message,stage:'unread',createdAt:n.createdAt}))});
+    count:await db.notifications.countDocuments(alertFilter),
+    items:overdue.map(n=>({id:n.id,type:n.kind==='support_escalation'?'support_alert':'alert',service:'Governance exception',
+     ...(n.kind==='support_escalation'?{supportCaseId:n.ref}:{}),subject:n.message,stage:'unread',createdAt:n.createdAt}))});
   }
 
   if(root||dept==='quality_assurance'&&a.role==='manager'){
    const filter={...independentSupport,status:'open','independentReview.category':'quality_dispute',...(root?{}:{assignedTo:a.id,'independentReview.excludedActorIds':{$ne:a.id}})};
    const reviews=await db.support.find(filter).sort({updatedAt:1}).limit(50).toArray();
-   queues.push({department:'quality_assurance',name:'Independent academic quality disputes',count:await db.support.countDocuments(filter),items:reviews.map(t=>({id:t.id,type:'support',service:'Quality dispute',subject:t.subject,stage:t.status,createdAt:t.createdAt,ownerId:t.assignedTo||''}))});
+   queues.push({department:'quality_assurance',name:'Independent academic quality disputes',count:await db.support.countDocuments(filter),items:reviews.map(t=>({id:t.id,type:'support',confidential:true,service:'Quality dispute',subject:t.subject,stage:t.status,createdAt:t.createdAt,ownerId:t.assignedTo||''}))});
   }
   if(root||dept==='governance'&&a.role==='manager'){
    const filter={category:seriousCategory,contactVerified:true,...seriousPending,...seriousVisibility(a)};

@@ -141,6 +141,7 @@ await Promise.all([
  db.projects.createIndex({quoteId:1},{unique:true}),
  db.files.createIndex({commissionId:1,createdAt:-1}),
  db.messages.createIndex({commissionId:1,createdAt:1}),
+ db.support.createIndex({id:1}),
  db.support.createIndex({ownerId:1,updatedAt:-1}),
  db.support.createIndex({status:1,updatedAt:1}),
  db.audit.createIndex({at:-1}),
@@ -631,6 +632,24 @@ app.post('/api/review/workforce-run',wrap(async(req,res)=>{
   createdAt:at,updatedAt:at,lastLoginAt:at,contactPreference:'workspace'});
  await audit(req.actor,'academic_fictional_workforce_rehearsal_opened',id);
  res.status(201).json({id,fictionalOnly:true,loginAvailable:false});
+}));
+// Only a fresh ordinary demo ticket may be aged. The actual escalation
+// worker then runs unchanged and no live clock, source record, or provider is touched.
+app.post('/api/review/support-clock',wrap(async(req,res)=>{
+ if(!fictionalReviewEntry)return res.status(404).json({error:'Fictional review operation unavailable.'});
+ if(!authorize(req,res,['root']))return;
+ if(req.get('origin')!==config.origin)return res.status(403).json({error:'Start the rehearsal inside the IPS review workspace.'});
+ const id=typeof req.body?.ticketId==='string'?req.body.ticketId:'';
+ if(req.body?.confirmFictionalWait!==true||!/^IPS-S-[A-F0-9]{18}$/.test(id))
+  return res.status(400).json({error:'Identify a fresh fictional tour support ticket and confirm simulated elapsed time.'});
+ const at=now(),before=new Date(at.getTime()-7*86400000);
+ const doc=await db.support.findOneAndUpdate({id,ownerId:'STU-DEMO-2026',ownerRole:'student',category:'academic_service',
+  status:'open',assignedTo:'',subject:/^\[IPS TOUR\] Written assistance [a-f0-9-]{12}$/,
+  createdAt:{$gte:new Date(at.getTime()-20*60000)},independentReview:{$exists:false},reviewAgingSimulation:{$exists:false},
+  replies:{$size:1}},{$set:{updatedAt:before,reviewAgingSimulation:{by:req.actor.id,at,fictional:true}}},{returnDocument:'after'});
+ if(!doc)return res.status(409).json({error:'This ticket is not a fresh, unassigned fictional tour fixture.'});
+ await audit(req.actor,'academic_review_support_wait_simulated',id,{fictionalOnly:true});
+ res.json({ticketId:id,fictionalOnly:true,simulatedWaiting:true});
 }));
 beginCompanyAutomation(ctx);
 const dist=path.join(path.dirname(fileURLToPath(import.meta.url)),'../public');
