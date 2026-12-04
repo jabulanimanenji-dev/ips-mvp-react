@@ -21,6 +21,7 @@ import {registerTelegramRoutes,telegramConfigured} from './routes-telegram.mjs';
 import {registerFinanceRoutes} from './routes-finance.mjs';
 import {isPublicFictionalReview,DEMO_ROLES} from './review-access-gate.mjs';
 import {registerPeopleGovernanceRoutes} from './routes-people-governance.mjs';
+import {registerTourMailbox} from './review-tour-mailbox.mjs';
 import {assertProductionAdmission} from './release-admission.mjs';
 import {inspectAcademicFile,scanConfiguration} from './document-scan.mjs';
 import {assertTelegramUniquenessPreflight} from './migration-preflight.mjs';
@@ -156,6 +157,7 @@ await Promise.all([
  db.publicContacts.createIndex({replyProjectionPending:1,updatedAt:1}),
  db.providerEvents.createIndex({provider:1,emailId:1,status:1,receivedAt:-1}),
  db.outbox.createIndex({idempotencyKey:1},{unique:true,sparse:true}),
+ db.outbox.createIndex({to:1,subject:1,createdAt:-1}),
  db.quoteMessages.createIndex({quoteId:1,createdAt:1}),
  db.quoteFiles.createIndex({quoteId:1,createdAt:-1}),
  db.directMessages.createIndex({toId:1,createdAt:-1}),
@@ -585,6 +587,7 @@ registerOperationsRoutes(ctx);
 registerTelegramRoutes(ctx);
 registerFinanceRoutes(ctx);
 registerPeopleGovernanceRoutes(ctx);
+registerTourMailbox(ctx,fictionalReviewEntry);
 // Open a fresh, non-login personnel record for the owner-started tour. The
 // tour then performs each decision through the ordinary governed workspace.
 app.post('/api/review/workforce-run',wrap(async(req,res)=>{

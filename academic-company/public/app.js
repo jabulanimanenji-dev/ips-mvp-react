@@ -150,7 +150,7 @@ function academicCard(s,i){
 }
 function home(){
  const featured=state.catalogue.services.filter(s=>['thesis-dissertation','statistics','academic-editing','research-methods','references-formatting','literature-reviews'].includes(s.id));
- shell('<main class="public-site">'+
+ shell('<main class="public-site">'+(state.message||state.error?'<div class="section">'+flash()+'</div>':'')+
  '<section class="hero"><div class="hero-grid"><div class="hero-copy"><span class="kicker">IPS / ACADEMIC SERVICES</span>'+
  '<h1>Expert guidance for <em>your academic journey.</em></h1>'+
  '<p>Research support, thesis guidance, statistical analysis, academic editing and more. One professional team, one clear process.</p>'+
@@ -2576,7 +2576,7 @@ async function openGuestOfferHash(){
  render();
  return true;
 }
-window.addEventListener('hashchange',async()=>{if(!(await openGuestReferenceHash()))await openGuestOfferHash()});
+window.addEventListener('hashchange',async()=>{if(!(await openGuestReferenceHash())&&!(await openGuestOfferHash()))render()});
 (async()=>{
  try{
   state.catalogue=await api('/catalogue');

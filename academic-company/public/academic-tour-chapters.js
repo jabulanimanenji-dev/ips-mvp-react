@@ -1,5 +1,6 @@
 /* Owner-launched evidence chapters. Each business write happens through the real
  * review UI, on a fresh fictional case or ticket. No live provider calls. */
+import {guestIntake,specialistIntake} from './academic-tour-intake.js';
 import {createTourStages} from './academic-tour-stages.js';
 
 const stage=(label,actor,run,witnesses=[])=>({label,actor,run,witnesses});
@@ -11,7 +12,9 @@ export const chapters=Object.freeze([
  {id:'accounts',label:'4 · Student & Specialist workspaces',summary:'Open each real authenticated workspace and verify its available inbox, jobs, files, records, support and privacy pages.'},
  {id:'administration',label:'5 · Root, Managers & Staff',summary:'Open Nyoro and all 14 department roles; verify visible authority, loaded queues and department isolation.'},
  {id:'privacy',label:'6 · Privacy request & retention review',summary:'Student requests a review, Governance records the retention decision, and Specialist cannot see it. No records are deleted.'},
- {id:'workforce',label:'7 · Department transfer & role changes',summary:'Root governs a new fictional employee through suspension, transfer, promotion, reactivation and audited closure.'}
+ {id:'workforce',label:'7 · Department transfer & role changes',summary:'Root governs a new fictional employee through suspension, transfer, promotion, reactivation and audited closure.'},
+ {id:'guest',label:'8 · Guest enquiry, document & offer',summary:'No account required: verify a fictional enquiry, attach supporting work, review and revise an offer, then close without payment.'},
+ {id:'onboarding',label:'9 · Specialist application & recovery',summary:'Apply and sign the agreement, verify email, recover pending access and complete document review before Specialist workspace access.'}
 ]);
 
 function corrections(c){
@@ -256,6 +259,8 @@ export function createChapterStages(id,c,roles){
  if(id==='support')return support(c);
  if(id==='privacy')return privacy(c);
  if(id==='workforce')return workforce(c,roles);
+ if(id==='guest')return guestIntake(c);
+ if(id==='onboarding')return specialistIntake(c);
  if(id==='accounts'||id==='administration')return workspaces(c,roles,id==='administration');
  throw Error('Unknown IPS tour chapter');
 }

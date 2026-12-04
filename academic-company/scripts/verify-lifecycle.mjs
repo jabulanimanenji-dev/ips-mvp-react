@@ -73,6 +73,8 @@ try{
   await call('/review/roles',{},404);
   await call('/review/enter',{method:'POST',body:{role:'root'}},404);
   await call('/review/workforce-run',{method:'POST',body:{}},404);
+  await call('/review/tour-mailbox',{method:'POST',body:{}},404);
+  await call('/review/tour-mailbox/link',{method:'POST',body:{}},404);
  });
  await assertCheck('Distributed production abuse limits are atomic, shared, private and fail closed',async()=>{
   const collection=db.collection('academic_abuse_rate_windows');

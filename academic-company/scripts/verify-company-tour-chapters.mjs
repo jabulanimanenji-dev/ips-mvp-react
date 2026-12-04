@@ -34,17 +34,36 @@ try{
   if(!healthy)await delay(200);
  }
  assert.ok(healthy,'Local tour application did not become ready: '+logs);
+ const requestMail=(path,body,{cookie='',site=origin}={})=>fetch(origin+'/api/review/tour-mailbox'+path,
+  {method:'POST',headers:{Origin:site,'Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(body)});
+ assert.equal((await requestMail('',{})).status,401,'Public callers cannot mint fixture mailboxes');
+ assert.equal((await requestMail('/link',{email:'unrelated-person@example.org',kind:'verify'})).status,403);
+ assert.equal((await requestMail('/link',{kind:'verify'},{site:'https://example.invalid'})).status,403);
  const gates=await fetch(origin+'/api/review/roles');
  assert.equal(gates.status,200,'The local fictional tour contract is not active');
+ const rootEntry=await fetch(origin+'/api/review/enter',{method:'POST',
+  headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({role:'root'})});
+ assert.equal(rootEntry.status,200);
+ const cookie=rootEntry.headers.get('set-cookie').split(';')[0];
+ const openBox=async()=>{const r=await requestMail('',{},{cookie});assert.equal(r.status,201);return r.json()};
+ const [a,b]=await Promise.all([openBox(),openBox()]);
+ assert.notEqual(a.email,b.email);
+ assert.equal((await requestMail('/link',{...a,email:b.email,kind:'verify'})).status,403);
+ assert.equal((await requestMail('/link',{...a,kind:'verify',expires:Date.now()-1})).status,403);
+ assert.equal((await requestMail('/link',{...a,kind:'unrecognized'})).status,400);
+ const empty=await requestMail('/link',{...a,kind:'verify'});
+ assert.equal(empty.status,200);assert.equal((await empty.json()).fragment,null);
+
  const seed=run('scripts/seed-review.mjs');let seedLogs='';
  for(const stream of [seed.stdout,seed.stderr])stream.on('data',d=>seedLogs=(seedLogs+String(d)).slice(-1100));
  assert.equal(await new Promise(resolve=>seed.once('close',resolve)),0,'Fictional seeding failed: '+seedLogs);
  const chrome=process.env.IPS_TOUR_BROWSER_EXECUTABLE;
  browser=await chromium.launch({...(chrome?{executablePath:chrome}:{channel:'chrome'}),headless:true,args:['--no-sandbox']});
- const expected={connected:15,corrections:19,support:6,accounts:2,administration:15,privacy:3,workforce:5};
+ const expected={connected:15,corrections:19,support:6,accounts:2,administration:15,privacy:3,workforce:5,guest:6,onboarding:6};
  const validate=async(chapter)=>{
   const context=await browser.newContext({acceptDownloads:true});
   const page=await context.newPage();const writes=[];
+  if(process.env.IPS_TOUR_TRACE==='true')await page.exposeFunction('traceTour',(status,stage)=>console.log('TOUR TRACE '+chapter+' '+status+' '+stage));
   page.on('request',req=>{
    const url=new URL(req.url());if(url.origin===origin&&url.pathname.startsWith('/api/')&&req.method()!=='GET')writes.push(url.pathname);
   });
@@ -52,6 +71,12 @@ try{
    await page.goto(origin+'/',{waitUntil:'domcontentloaded'});
    await page.getByRole('button',{name:'Company tour',exact:true}).click();
    await page.locator('#ips-tour-select').selectOption(chapter);
+   if(process.env.IPS_TOUR_TRACE==='true')await page.evaluate(()=>{
+    let last='';const trace=()=>{const status=document.querySelector('#ips-tour-state')?.textContent,
+     step=document.querySelector('#ips-tour-chapter')?.textContent;const next=status+' '+step;
+     if(next!==last){last=next;window.traceTour(status,step)}};
+    new MutationObserver(trace).observe(document.querySelector('#ips-company-tour'),{subtree:true,childList:true});
+   });
    await page.waitForFunction(()=>document.querySelector('#ips-tour-state')?.textContent?.startsWith('IDLE'),null,{timeout:10000});
    assert.deepEqual(writes,[],'Loading and selecting a chapter must not start a tour');
    await page.locator('#ips-company-tour [data-tour-control="start"]').click();
@@ -85,6 +110,11 @@ try{
     assert.ok(result.results.some(s=>s.witnessedScenarioAspects.includes('W07')));
     assert.ok(result.results.some(s=>s.witnessedScenarioAspects.includes('D05')));
    }
+   if(chapter==='guest'){
+    assert.match(result.quoteId,/^IPS-Q-[A-F0-9]{18}$/);assert.equal(result.commissionId,null);
+    assert.ok(result.results.every(step=>step.quoteId===result.quoteId));
+   }
+   if(chapter==='onboarding')assert.match(result.applicantId,/^SPC-[A-F0-9]{18}$/);
    if(chapter==='workforce'){
     assert.match(result.workforceId,/^EMP-TOUR-WORKFORCE-[A-F0-9]{18}$/);
     assert.ok(result.results.every(step=>step.workforceId===result.workforceId));
@@ -97,7 +127,7 @@ try{
   }catch(err){await page.screenshot({path:join(output,chapter+'-failure.png')}).catch(()=>{});throw err}
   finally{await context.close()}
  };
- const chosen=(process.env.IPS_TOUR_TEST_CHAPTERS||'corrections,support,accounts,administration,privacy,workforce').split(',');
+ const chosen=(process.env.IPS_TOUR_TEST_CHAPTERS||'corrections,support,accounts,administration,privacy,workforce,guest,onboarding').split(',');
  assert.ok(chosen.every(c=>Object.hasOwn(expected,c)));assert.equal(new Set(chosen).size,chosen.length);
  const results=await Promise.allSettled(chosen.map(validate));
  for(let i=0;i<results.length;i++)if(results[i].status==='rejected'){
