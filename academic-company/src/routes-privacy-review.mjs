@@ -5,24 +5,40 @@ import {checkPassword} from './security.mjs';
 import {exactField} from './case-lifecycle.mjs';
 export const privacyCopyScope='account_profile_and_current_submitted_briefs_v1';
 export const privacyRecordScope='one_reviewed_account_authored_record_v1';
+export const privacyReceivedScope='one_reviewed_ips_record_addressed_to_account_v1';
 const recordSources=Object.freeze({
  workroom_message:{collection:'messages',owner:'actorId',authorRole:'actorRole',prefix:'AM'},
  enquiry_message:{collection:'quoteMessages',owner:'actorId',authorRole:'actorRole',prefix:'QM'},
  direct_reply:{collection:'directMessages',owner:'fromId',authorRole:'fromRole',prefix:'DM'},
  enquiry_file:{collection:'quoteFiles',owner:'uploadedBy',authorRole:'uploadedRole',prefix:'QF',file:true},
- workroom_file:{collection:'files',owner:'uploadedBy',prefix:'AF',file:true}
+ workroom_file:{collection:'files',owner:'uploadedBy',prefix:'AF',file:true},
+ received_direct_message:{collection:'directMessages',owner:'toId',prefix:'DM',received:true},
+ received_text_document:{collection:'directFiles',owner:'toId',prefix:'DMF',received:true,textDocument:true}
 });
 const canReviewRecord=item=>!!item?.sourceAccountId&&item.rightType==='access';
-async function previewSource(db,item,kind,id){
+async function previewSource(db,item,kind,id,rootEmail,sandbox){
  const source=Object.hasOwn(recordSources,kind)?recordSources[kind]:null;
  if(!source||typeof id!=='string'||!new RegExp('^'+source.prefix+'-[A-Z0-9-]{4,90}$').test(id))return null;
  const person=await db.accounts.findOne({id:item.sourceAccountId,role:{$in:['student','specialist']}},
   {projection:{_id:0,id:1,role:1}});
  if(!person)return null;
  const data=await db[source.collection].findOne({id,[source.owner]:person.id,
-  ...(source.authorRole?{[source.authorRole]:person.role}:{}),rootAssisted:{$ne:true}},
-  {projection:{_id:0,id:1,createdAt:1,...(source.file?{mime:1,filename:1,byteLength:1,sha256:1}:{body:1})}});
+  ...(source.authorRole?{[source.authorRole]:person.role}:{}),
+  ...(source.received?{fromId:rootEmail,...(source.textDocument?{}:{fromRole:'root'})}:{}),rootAssisted:{$ne:true}},
+  {projection:{_id:0,id:1,createdAt:1,...(source.textDocument?{fileData:1,mime:1,sha256:1,scanStatus:1}:
+   source.file?{mime:1,filename:1,byteLength:1,sha256:1}:{body:1})}});
  if(!data)return null;
+ if(source.textDocument){
+  if(data.mime!=='text/plain'||!(data.scanStatus==='clean'||sandbox&&data.scanStatus==='synthetic_not_scanned'))return null;
+  const stored=data.fileData;
+  const bytes=Buffer.isBuffer(stored)?stored:typeof stored?.value==='function'?Buffer.from(stored.value()):null;
+  if(!bytes||!bytes.length||bytes.length>32000||createHash('sha256').update(bytes).digest('hex')!==data.sha256)return null;
+  let body;try{body=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{return null;}
+  if(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(body))return null;
+  const preview={kind,reference:data.id,recordedAt:data.createdAt||null,body,
+   sourceKind:'ips-addressed-text-document',digest:data.sha256};
+  return {...preview,version:createHash('sha256').update(JSON.stringify(preview)).digest('hex')};
+ }
  if(source.file&&!data.mime||!source.file&&typeof data.body!=='string')return null;
  const preview={kind,reference:data.id,recordedAt:data.createdAt||null,
   ...(source.file?{fileMetadataOnly:true,mime:data.mime,
@@ -73,14 +89,14 @@ export function portableBrief(q){
   academicIntegrityVersion:q.academicIntegrityVersion,privacyNoticeVersion:q.privacyNoticeVersion};
 }
 export function registerPrivacyReviewRoutes(ctx){
- const {app,db,authorize,wrap,audit,now,uid,throttle,notify}=ctx;
+ const {app,db,authorize,wrap,audit,now,uid,throttle,notify,rootEmail,config}=ctx;
  app.post('/api/administration/public-contacts/:id/privacy-record-preview',wrap(async(req,res)=>{
   res.set('Cache-Control','private,no-store');
   if(!authorize(req,res,['root','manager']))return;
   if(await throttle.limited(req,'academic-personal-record-preview',20))return res.status(429).json({error:'Please wait before reviewing more private records.'});
   const item=await db.publicContacts.findOne({id:req.params.id,category:'privacy_request',contactVerified:true});
   if(!privacyReviewAllowed(req.actor,item)||!canReviewRecord(item))return res.status(403).json({error:'This access review is outside your assigned authority.'});
-  const record=await previewSource(db,item,req.body?.kind,req.body?.reference);
+  const record=await previewSource(db,item,req.body?.kind,req.body?.reference,rootEmail,config.sandbox);
   if(!record)return res.status(404).json({error:'No eligible account-authored record matches that reference.'});
   const current=await db.publicContacts.findOne({id:item.id,category:'privacy_request',contactVerified:true,
    assignedTo:exactField(item,'assignedTo'),sourceAccountId:item.sourceAccountId,privacyReview:exactField(item,'privacyReview')},
@@ -99,12 +115,13 @@ export function registerPrivacyReviewRoutes(ctx){
   if(decision==='authored_record_ready'){
    if(!canReviewRecord(item)||req.body?.checked!==true||summary.length<25||summary.length>2000||
     evidence.length<8||evidence.length>300)return res.status(400).json({error:'Confirm you reviewed the exact record and redactions, and provide a reason and evidence reference.'});
-   const original=await previewSource(db,item,req.body?.kind,req.body?.reference);
+   const original=await previewSource(db,item,req.body?.kind,req.body?.reference,rootEmail,config.sandbox);
    if(!original||original.version!==req.body?.sourceVersion)
     return res.status(409).json({error:'The source record changed or is no longer eligible. Preview it again before deciding.'});
    const approved=narrowedRecord(original,req.body?.excerpt);
-   if(!approved)return res.status(400).json({error:'Approve only an exact excerpt of this account holder’s own authored message.'});
-   outcome={decision,summary,evidence,copyScope:privacyRecordScope,approvedRecord:approved,
+   if(!approved)return res.status(400).json({error:'Approve only an exact excerpt from the eligible source shown.'});
+   const scope=recordSources[original.kind].received?privacyReceivedScope:privacyRecordScope;
+   outcome={decision:scope===privacyReceivedScope?'received_record_ready':decision,summary,evidence,copyScope:scope,approvedRecord:approved,
     sourceVersion:original.version,automaticErasure:false};
   }
   if(!outcome)return res.status(400).json({error:'Choose an applicable review outcome and record the reason. Retention assessment requires an evidence reference; no disposal is authorized.'});
@@ -174,25 +191,26 @@ export function registerPrivacyReviewRoutes(ctx){
   const item=await db.publicContacts.findOne({id:req.params.id,category:'privacy_request',contactVerified:true,
    sourceAccountId:req.actor.id,$or:[
     {'privacyReview.decision':'copy_ready','privacyReview.copyScope':privacyCopyScope},
-    {rightType:'access','privacyReview.decision':'authored_record_ready','privacyReview.copyScope':privacyRecordScope}
+    {rightType:'access','privacyReview.decision':'authored_record_ready','privacyReview.copyScope':privacyRecordScope},
+    {rightType:'access','privacyReview.decision':'received_record_ready','privacyReview.copyScope':privacyReceivedScope}
    ]});
   if(!item)return res.status(403).json({error:'A reviewed personal data copy is not available for this account.'});
   const password=String(req.body?.password||'');
   if(!password||password.length>128)return res.status(400).json({error:'Confirm your current account password.'});
   const a=await db.accounts.findOne({id:req.actor.id,role:req.actor.role,status:'active',verified:true});
   if(!a||!checkPassword(password,a.passwordHash))return res.status(403).json({error:'Confirm your current account password.'});
-  if(item.privacyReview.copyScope===privacyRecordScope){
+  if([privacyRecordScope,privacyReceivedScope].includes(item.privacyReview.copyScope)){
    const {approvedRecord:approved,sourceVersion}=item.privacyReview;
-   const source=approved&&await previewSource(db,item,approved.kind,approved.reference);
+   const source=approved&&await previewSource(db,item,approved.kind,approved.reference,rootEmail,config.sandbox);
    if(!source||source.version!==sourceVersion)
     return res.status(409).json({error:'The approved record changed. Ask Governance to review this item again.'});
    const current=await db.publicContacts.findOne({id:item.id,sourceAccountId:a.id,'privacyReview.id':item.privacyReview.id},
     {projection:{_id:0,id:1}});
    if(!current)return res.status(409).json({error:'Privacy review changed. Refresh your request.'});
    await audit(req.actor,'academic_personal_data_copy_authorized',item.id,
-    {scope:privacyRecordScope,reviewId:item.privacyReview.id,recordReference:approved.reference});
-   return res.json({format:'IPS reviewed personal record v1',scope:privacyRecordScope,reference:item.id,page:1,hasNext:false,
-    scopeNotice:'Only the exact approved authored excerpt or submitted-file metadata is included. Raw files, other parties’ private correspondence and records outside this decision are excluded.',
+    {scope:item.privacyReview.copyScope,reviewId:item.privacyReview.id,recordReference:approved.reference});
+   return res.json({format:'IPS reviewed personal record v1',scope:item.privacyReview.copyScope,reference:item.id,page:1,hasNext:false,
+    scopeNotice:'Only the approved exact excerpt or metadata is included. Raw files, unrelated correspondence and records outside this decision are excluded.',
     approvedRecord:approved});
   }
   const page=Number(req.body?.page||1);

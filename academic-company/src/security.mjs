@@ -24,6 +24,7 @@ export const publicAccount=a=>a?({
  verified:!!a.verified,approved:!!a.approved,status:a.status,department:a.department||'',
  managerId:a.managerId||'',expertise:a.expertise||[],firstLogin:!a.lastLoginAt,
  ...(a.role==='student'?{institution:a.institution||''}:{}),
+ ...(a.synthetic===true&&a.closureRehearsal===true?{closureRehearsal:true}:{}),
  specialistAgreementVersion:a.specialistAgreementVersion||'',
  contactPreference:a.contactPreference||'workspace',
  telegramLinked:!!(a.telegramChatId&&a.telegramVerifiedAt&&a.telegramConnectionStatus==='confirmed')

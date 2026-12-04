@@ -733,7 +733,7 @@ async function loadTab(activeEpoch){
       textarea('Classification reasoning','reason','Explain the recommendation or what needs clarification'),'Record service classification'):'')
     ):'')+
     (item.category==='privacy_request'&&(a.role==='root'||a.role==='manager'&&a.department==='governance'&&canRespond)?panel('Privacy review','A written decision is separate from delivery. This action never erases any record.',
-     (item.privacyReview?'<p>'+e(item.privacyReview.decision)+' · '+e(item.privacyReview.summary)+'</p>':'')+
+     (item.privacyReview?'<p>'+e(item.privacyReview.decision==='received_record_ready'?'Reviewed IPS correspondence ready':item.privacyReview.decision)+' · '+e(item.privacyReview.summary)+'</p>':'')+
      form('privacy-review','<input type="hidden" name="contactId" value="'+e(item.id)+'"><input type="hidden" name="reviewVersion" value="'+e(item.privacyReview?.version||0)+'">'+
       options('Review outcome','decision',[
        ['further_review','Further review required'],
@@ -746,6 +746,14 @@ async function loadTab(activeEpoch){
     (item.category==='privacy_request'&&item.rightType==='erasure'&&item.accountRequest&&
      item.privacyReview?.decision==='retention_assessment'&&
      (a.role==='root'||a.role==='manager'&&a.department==='governance'&&canRespond)?retentionPlanPanel(item,a):'')+
+    (state.catalogue.accountClosureRehearsal&&a.role==='root'&&item.rightType==='closure'&&item.accountRequest?
+     panel('Fictional account closure', 'Closing stops workspace access. It does not erase any records. Use verified Contact IPS to exercise data rights after closure.',
+      item.closureOutcome?'<p>Workspace closed; business records retained.</p>':
+      item.status==='open'?form('privacy-close-retained','<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
+       textarea('Closure decision and reason','reason','Confirm which business obligations were resolved')+
+       field('Internal evidence reference','evidence','text','Evidence for the approved decision')+
+       '<label class="field"><input type="checkbox" name="reviewed" required> I reviewed consent, existing obligations, and the retained records.</label>',
+       'Close fictional account and retain records'):''):'')+
     (item.replyNeedsResolution&&a.role==='root'?form('contact-delivery-resolution',
      '<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
      textarea('Delivery investigation and safe next action','reason','Document the verified provider exception and follow-up decision'),'Review exception without resending'):'')+
@@ -912,7 +920,7 @@ async function loadTab(activeEpoch){
      record('Data request · '+e(r.type),date(r.createdAt),
       r.reference,r.status)+(r.review?'<p class="muted">'+e(r.review.summary)+'</p>':'')+
      (r.retention?'<p class="muted">'+e(retentionPlanSummary(r.retention))+'</p>':'')+
-     (['copy_ready','authored_record_ready'].includes(r.review?.decision)?form('privacy-copy','<input type="hidden" name="reference" value="'+e(r.reference)+'">'+
+     (['copy_ready','authored_record_ready','received_record_ready'].includes(r.review?.decision)?form('privacy-copy','<input type="hidden" name="reference" value="'+e(r.reference)+'">'+
       (r.review.decision==='copy_ready'?field('Copy page','page','number','1',false):'')+
       field('Confirm current password','password','password','','true'),r.review.decision==='copy_ready'?
        'Download my approved profile and briefs copy':'Download my approved personal record'):'')).join('')+'</div>':'')+
@@ -923,7 +931,15 @@ async function loadTab(activeEpoch){
       ['erasure','Review account/data deletion'],['portability','Copy of my records'],
       ['restriction','Restrict processing'],['objection','Object to a particular use']])+
      textarea('Further information','details','Explain what information needs attention if relevant',false),
-     'Send private data request'));
+     'Send private data request')+
+    (state.catalogue.accountClosureRehearsal&&a.closureRehearsal?
+      panel('Close this fictional workspace','Request reviewed closure, not deletion. Signed-out data requests remain available through Contact IPS.',
+       form('privacy-request-closure','<input type="hidden" name="requestId" value="'+e('PRIV-'+crypto.randomUUID())+'">'+
+        textarea('Reason to close the workspace','reason','Explain the reason for this fictional rehearsal')+
+        field('Confirm current password','password','password','')+
+        '<label class="field"><input type="checkbox" name="retained" required> I request closure and understand that existing business records will be retained.</label>',
+        'Request fictional account closure')):''));
+
   }
   if(a.role==='specialist'&&!rootAssisted){
    const agreement=state.catalogue.specialistAgreement;
@@ -1114,12 +1130,14 @@ function privacyRecordPanel(item,actor){
  const r=staged?.caseId===item.id&&staged.actorId===actor.id&&staged.reviewVersion===version?staged.record:null;
  const id='<input type="hidden" name="contactId" value="'+e(item.id)+'">';
  const hidden=(name,value)=>'<input type="hidden" name="'+name+'" value="'+e(value)+'">';
- const header='Open one exact account-authored message or submitted file reference. Other people’s messages and raw documents cannot be disclosed through this control.';
+ const header='Review one exact account-authored record or an IPS message or text document addressed to this account. Raw documents and unrelated correspondence are not included.';
  return panel('Review an exact personal record',header,
   form('privacy-record-preview',id+options('Record type','kind',[
    ['workroom_message','Academic workroom message'],['enquiry_message','Enquiry message'],
    ['direct_reply','Direct reply to IPS'],['enquiry_file','File submitted with an enquiry'],
-   ['workroom_file','File submitted in a workroom']])+
+   ['workroom_file','File submitted in a workroom'],
+   ['received_direct_message','Direct message IPS sent to this account'],
+   ['received_text_document','Text document IPS delivered to this account']])+
    field('Exact record reference','reference','text','Use the exact original reference'),'Preview owned record')+
   (r?panel('Selected private record · '+r.reference,'Review the original before approving a disclosure.',
    (r.fileMetadataOnly?'<p>File metadata only: '+e(r.mime)+' · '+e(r.bytes??'size not recorded')+
@@ -2458,6 +2476,16 @@ async function submit(name,formNode){
   const link=document.createElement('a');link.href=href;link.download=r.approvedRecord?'IPS-approved-personal-record.json':'IPS-personal-copy-'+r.page+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(href),30000);
   if(r.approvedRecord)return 'Approved personal record downloaded. No other records were included.';
   return r.hasNext?'Copy page '+r.page+' downloaded. Request the next page for more submitted briefs.':'Copy downloaded. Other records remain subject to the separate Governance review.';
+ }
+ if(name==='privacy-request-closure'){
+  const r=await api('/profile/closure-rehearsal',{method:'POST',
+   body:{requestId:data.requestId,reason:data.reason,password:data.password,retained:data.retained==='on'}});
+  return 'Fictional closure request '+r.reference+' recorded. Your account is still active until a reviewed decision.';
+ }
+ if(name==='privacy-close-retained'){
+  await api('/administration/public-contacts/'+encodeURIComponent(data.contactId)+'/close-retaining-records',
+   {method:'POST',body:{reason:data.reason,evidence:data.evidence,reviewed:data.reviewed==='on'}});
+  return 'Fictional account closed. Its business records remain retained.';
  }
  if(name==='privacy-request'){
   const r=await api('/profile/privacy-requests',{method:'POST',

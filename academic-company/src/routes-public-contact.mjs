@@ -35,6 +35,7 @@ export function registerPublicContactRoutes(ctx){
   ...(d.category==='general'?{classification:d.classification||null,classificationHistory:d.classificationHistory||[]}:{}),
   ...(d.category==='privacy_request'?{rightType:d.rightType||'',accountRequest:!!d.sourceAccountId,privacyReview:privacyDecisionView(d.privacyReview),privacyRetention:retentionPlanView(d.privacyRetention)}:{}),
   ...(d.category===seriousCategory?{seriousReview:d.seriousReview}:{}),
+  ...(d.rightType==='closure'?{closureOutcome:d.closureOutcome?{accountClosed:true,recordsRetained:true,automaticErasure:false,at:d.closureOutcome.at}:null}:{}),
   replyNeedsResolution:!!d.replies?.length&&!d.replies.at(-1).resolvedAt&&unresolvedReplyStates.includes(d.replies.at(-1).status),
   ...(d.replies?.length?{replies:d.replies}: {})});
 

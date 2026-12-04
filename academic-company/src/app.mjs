@@ -10,6 +10,7 @@ import {SPECIALIST_AGREEMENT} from './specialist-agreement.mjs';
 import {email,validEmail,hashPassword,publicAccount,ensureRuntime,createSecurity,Throttle,now,uid,strongToken} from './security.mjs';
 import {registerIdentityRoutes} from './routes-identity.mjs';
 import {registerPrivacyReviewRoutes} from './routes-privacy-review.mjs';
+import {registerAccountClosureRoutes} from './routes-account-closure.mjs';
 import {registerSpecialistApplicationRoutes} from './routes-specialist-application.mjs';
 import {registerExpertiseReviewRoutes} from './routes-expertise-review.mjs';
 import {registerAcademicRoutes} from './routes-academic.mjs';
@@ -406,7 +407,7 @@ async function resolveActor(req,signal){
    verified:true,department:'',approved:true}:null;
  }
  const row=await db.accounts.findOne({id:token.id,status:'active',verified:true,sessionVersion:token.version},{signal});
- if(!row||row.reviewWorkforceOnly===true||token.role!==row.role||!['student','specialist','manager','staff'].includes(row.role))return null;
+ if(!row||row.closureLease?.expiresAt>now()||row.reviewWorkforceOnly===true||token.role!==row.role||!['student','specialist','manager','staff'].includes(row.role))return null;
  if(row.role==='specialist'&&row.approved!==true)return null;
  // A permanently departed or missing reporting manager cannot authorize a
  // late staff relationship. Temporary suspension remains a Root coverage issue.
@@ -516,6 +517,7 @@ app.get('/api/catalogue',(_req,res)=>res.json({
  company:'IPS Academic Services',categories:CATEGORIES,services:SERVICES,
  levels:ACADEMIC_LEVELS,departments:Object.entries(DEPARTMENTS).map(([id,name])=>({id,name})),
  academicIntegrityNotice,noPhoneCalls:true,specialistAgreement:SPECIALIST_AGREEMENT,
+ accountClosureRehearsal:localTourTest,
  telegramBotUsername:telegramConfigured(env)?env.IPS_TELEGRAM_BOT_USERNAME:''
 }));
 // Root's assisted workspaces reuse the genuine Student and Specialist APIs without changing
@@ -603,6 +605,7 @@ app.get('/api/session',wrap(async(req,res)=>{
 }));
 registerIdentityRoutes(ctx);
 registerPrivacyReviewRoutes(ctx);
+registerAccountClosureRoutes(ctx,localTourTest);
 registerSpecialistApplicationRoutes(ctx);
 registerExpertiseReviewRoutes(ctx);
 registerAcademicRoutes(ctx);
