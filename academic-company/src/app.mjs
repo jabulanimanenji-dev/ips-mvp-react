@@ -315,6 +315,7 @@ async function notify(accountId,message,kind='academic_work',options={}){
  if(!accountId)return;
  const item={id:uid('NT'),accountId,message,kind,read:false,createdAt:now()};
  await db.notifications.insertOne(item);
+ if(options.workspaceOnly===true)return;
  if(accountId===rootEmail){
   // Root is not an ordinary account but urgent operating exceptions must
   // reach an independent, secured on-call mailbox.

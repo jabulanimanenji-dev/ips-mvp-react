@@ -1,6 +1,7 @@
 /* Owner-launched evidence chapters. Each business write happens through the real
  * review UI, on a fresh fictional case or ticket. No live provider calls. */
 import {guestIntake,specialistIntake} from './academic-tour-intake.js';
+import {incidentStages} from './academic-tour-incidents.js';
 import {financeStages} from './academic-tour-finance.js';
 import {createTourStages} from './academic-tour-stages.js';
 import {researchPrivacyStages,authorshipStages} from './academic-tour-case-evidence.js';
@@ -17,7 +18,8 @@ export const chapters=Object.freeze([
  {id:'workforce',label:'7 · Department transfer & role changes',summary:'Root governs a new fictional employee through suspension, transfer, promotion, reactivation and audited closure.'},
  {id:'guest',label:'8 · Guest enquiry, document & offer',summary:'No account required: verify a fictional enquiry, attach supporting work, review and revise an offer, then close without payment.'},
  {id:'onboarding',label:'9 · Specialist application & recovery',summary:'Apply and sign the agreement, verify email, recover pending access and complete document review before Specialist workspace access.'},
- {id:'finance',label:'10 · Billing concerns & Specialist work',summary:'Work records, accountable Finance handover and written billing decisions without payments, receipts or payouts.'}
+ {id:'finance',label:'10 · Billing concerns & Specialist work',summary:'Work records, accountable Finance handover and written billing decisions without payments, receipts or payouts.'},
+ {id:'incidents',label:'11 · Confidential security incidents',summary:'Four fictional reports through independent Governance review, limited case communications and a referred notification decision. No external notice is sent.'}
 ]);
 
 function corrections(c){
@@ -344,6 +346,7 @@ export function createChapterStages(id,c,roles){
  if(id==='corrections')return corrections(c);
  if(id==='support')return support(c);
  if(id==='privacy')return privacy(c);
+ if(id==='incidents')return incidentStages(c);
  if(id==='workforce')return workforce(c,roles);
  if(id==='guest')return guestIntake(c);
  if(id==='onboarding')return specialistIntake(c);
@@ -355,7 +358,7 @@ export function createChapterStages(id,c,roles){
 // The continuous review reuses the same completed academic case for Finance.
 export function createCompleteReviewPlan(createContext,roles){
  const chaptersById=new Map(chapters.map(c=>[c.id,c]));
- const order=['guest','onboarding','connected','finance','corrections','support','privacy','workforce','accounts','administration'];
+ const order=['guest','onboarding','connected','finance','corrections','support','privacy','incidents','workforce','accounts','administration'];
  let caseContext;
  return order.flatMap(id=>{
   const ctx=id==='finance'?caseContext:createContext();

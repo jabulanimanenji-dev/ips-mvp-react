@@ -1776,7 +1776,13 @@ async function commissionDetail(p,a){
    upload+actions+'</div><section class="case-chat"><h3>Job messages</h3>'+
    '<p>Communication stays attached to the academic job.</p>'+conversation+'</section></div></section>';
 }
-const supportReviewCategories=[['employee_conduct','Employee conduct complaint'],['specialist_conduct','Specialist conduct complaint'],['confidentiality','Confidentiality concern'],['suspected_fraud','Suspected fraud or misconduct'],['serious_complaint','Serious complaint'],['higher_level_review','Higher-level independent review']];
+const incidentReviewOptions={
+ incident_internal_access:['Suspected unauthorized internal access','access_review','Restricted access and preserved the access trail'],
+ incident_wrong_recipient:['Information went to the wrong recipient','delivery_stopped','Stopped further case delivery and preserved the delivery trail'],
+ incident_impersonation:['Phishing or IPS impersonation','trusted_channel','Moved case handling to the verified workspace and preserved the report'],
+ incident_privacy_exposure:['Suspected privacy exposure','exposure_restricted','Restricted further exposure and preserved the relevant record']
+};
+const supportReviewCategories=[['employee_conduct','Employee conduct complaint'],['specialist_conduct','Specialist conduct complaint'],['confidentiality','Confidentiality concern'],['suspected_fraud','Suspected fraud or misconduct'],['serious_complaint','Serious complaint'],['higher_level_review','Higher-level independent review'],...Object.entries(incidentReviewOptions).map(([id,[label]])=>[id,label])];
 const supportContextCategories=[['assignment_access','Assigned job access problem'],['document_download','Document download problem'],['quotation_delay','Quotation delay'],['quotation_dispute','Disputed quotation'],['quality_dispute','Dispute a released academic document'],['authorship_dispute','Authorship concern about a released document']];
 const supportArtifactReview=c=>['quality_dispute','authorship_dispute'].includes(c);
 function supportRequestForm(a){
@@ -1796,6 +1802,7 @@ function supportRequestForm(a){
   pick('Record type','recordKind',[['','Choose record type'],['quote','Quotation'],['commission','Academic job']],kind)+
   valueField('Record reference','recordReference',d.reference,'IPS-Q-… or IPS-A-…',linked)+
   '<div data-support-document'+((category==='document_download'||supportArtifactReview(category))||optionalEvidence?'':' hidden')+'>'+valueField('Document reference','documentReference',d.fileId,'Exact file reference',(category==='document_download'||supportArtifactReview(category)))+'</div></div>'+
+  '<p class="subtle">For a security incident, describe the concern without copying passwords, unsafe links, private document contents or another person’s data.</p>'+
   valueField('Subject','subject',d.subject,'Briefly describe the issue',true)+
   textarea('Message','message','Describe the issue, including the actual error or concern'),'Send message');
 }
@@ -1819,7 +1826,7 @@ async function supportDetail(t){
  if(t.status==='open'&&restricted&&a.role==='root'){
   const r=await api('/administration/people?role=manager&pageSize=100',{operator:true});
   const people=[{id:a.id,name:'Nyoro Root Admin'},...r.people.filter(p=>p.department===(t.independentReview?.category==='quality_dispute'?'quality_assurance':'governance')&&p.status==='active')]
-   .filter(p=>p.id!==t.ownerId&&!excluded.includes(p.id)&&(!t.financeReferral||p.id!==a.id));
+   .filter(p=>p.id!==t.ownerId&&!excluded.includes(p.id)&&(!(t.financeReferral||t.securityIncident)||p.id!==a.id));
   assignment=panel('Allocate independent reviewer','Review the reported conflict before assigning. The complainant and implicated participants may not investigate.',
    people.length?form('support-assign','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+
     options('Independent reviewer','assigneeId',people.map(p=>[p.id,p.name||p.id]))+
@@ -1841,8 +1848,26 @@ async function supportDetail(t){
   assignment=(claim?'<div class="case-actions quick-owner-action">'+claim+'<span class="subtle">You can also reply directly; IPS will record responsibility automatically.</span></div>':'')+
    (transfer?'<details class="optional-admin-tools"><summary>Change responsible employee</summary><p>Ownership history is recorded automatically.</p>'+transfer+'</details>':'');
  }
- const canRespond=t.status==='open'&&(restricted?(owner||reviewer):(!company||a.role==='root'||owned||canOwn&&!t.assignedTo));
- const canReopen=t.status==='closed'&&(a.role==='root'||owner||(restricted?reviewer:a.role==='manager'&&a.department==='client_relations'));
+ const incident=t.securityIncident,incidentKind=incidentReviewOptions[t.independentReview?.category];
+ const incidentStatus={reported:'Awaiting containment review',containment_recorded:'Containment recorded',review_recorded:'Independent review recorded',notice_review_pending:'Authorized notification review pending',notice_decided:'Authorized notification decision recorded'};
+ const incidentPanel=incident?panel('Confidential security incident','Follow-up stays inside the verified workspace. This case does not send an external notice or revoke access in another system.',
+  '<p><strong>Incident status:</strong> '+e(incidentStatus[incident.status])+'</p>'+
+  (incident.trail?.length?'<div class="messages">'+incident.trail.map(step=>'<div class="message"><small>'+e(readableStatus(step.kind))+' · '+date(step.at)+'</small>'+
+   (step.reportSha256?'<p>Report digest: '+e(step.reportSha256)+'</p>':'')+(step.action?'<p>'+e(incidentKind?.[2])+'</p>':'')+
+   (step.result?'<p>'+e(readableStatus(step.result))+(step.notice?' · '+e(readableStatus(step.notice)):'')+'</p>':'')+
+   (step.note?'<p>'+e(step.note)+'</p>':'')+'</div>').join('')+'</div>':'')+
+  (reviewer&&t.status==='open'&&incident.status==='reported'&&incidentKind?
+   form('support-incident-containment','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+
+    '<input type="hidden" name="action" value="'+e(incidentKind[1])+'">'+
+    '<p><strong>Action to verify:</strong> '+e(incidentKind[2])+'</p>'+
+    textarea('Private evidence note','note','Record the safe reference and the action actually verified. Do not copy sensitive contents.')+
+    '<label class="field"><input type="checkbox" name="recordChecked" required> I checked the relevant record and verified the stated containment action.</label>','Record verified containment'):'')+
+  (a.role==='root'&&incident.status==='notice_review_pending'&&!excluded.includes(a.id)?
+   form('support-incident-notice-review','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+
+    options('Authorized notification determination','finding',[['','Choose a determination'],['no_notice_determined','No external notice determined'],['separate_authorized_action_required','Separate authorized action required']])+
+    textarea('Private notification rationale','note','Record the decision and the next responsible action without sensitive contents.'),'Record authorized decision'):'')):'';
+ const canRespond=t.status==='open'&&(restricted?(owner||reviewer&&(!incident||incident.status==='containment_recorded')):(!company||a.role==='root'||owned||canOwn&&!t.assignedTo));
+ const canReopen=t.status==='closed'&&t.securityIncident?.status!=='notice_review_pending'&&(a.role==='root'||owner||(restricted?reviewer:a.role==='manager'&&a.department==='client_relations'));
  const reopen=canReopen?panel('Need more assistance?','Continue this same support case without creating a duplicate request.',
    form('support-reopen','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+textarea('What still needs attention?','reason','Explain what is unresolved or has changed.'),'Reopen support case')):'';
  const canDiagnose=t.status==='open'&&t.supportContext&&(owner||(restricted?reviewer:a.role==='root'||owned&&canOwn));
@@ -1862,7 +1887,7 @@ async function supportDetail(t){
  return '<div class="mt"><div class="toolbar">'+b('← Back to support','close-case')+'</div>'+
   panel('Support case '+t.id,restricted?'Confidential independent complaint review. The previous handling team cannot access or decide this investigation.':'Written assistance, case ownership and resolution history.',
   '<p><strong>Status:</strong> '+e(readableStatus(t.status))+' · <strong>Responsible:</strong> '+e(t.assignedTo||(restricted?'Independent review allocation pending':'IPS Client Relations queue'))+'</p>'+
-  (restricted?'<p><strong>Review type:</strong> '+e(t.independentReview.category.replaceAll('_',' '))+'</p>':'')+
+  (restricted?'<p><strong>Review type:</strong> '+e(incidentKind?.[0]||t.independentReview.category.replaceAll('_',' '))+'</p>':'')+
   (t.financeReferral?'<p><strong>Original billing concern:</strong> '+e(t.financeReferral.disputeId)+'</p>':'')+
   (t.financeReferral?.billingRecordId&&(reviewer||a.role==='root')?
    '<p><strong>Preserved billing record:</strong> '+e(t.financeReferral.billingRecordId)+
@@ -1871,7 +1896,10 @@ async function supportDetail(t){
   (t.fraudPreservation||t.evidencePreserved?'<p><strong>Original evidence preserved:</strong> '+e((t.fraudPreservation||t.evidencePreserved).id)+' · '+e((t.fraudPreservation||t.evidencePreserved).sha256)+' · allegation not determined</p>':'')+
   '<div class="messages">'+(t.replies||[]).map(r=>'<div class="message"><small>'+e(r.role)+' · '+date(r.at)+'</small><p>'+e(r.message)+'</p></div>').join('')+'</div>'+
   (canRespond?form('support-reply','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+textarea('Private reply','message','Write the next helpful response'),'Send secure reply')+
-   (restricted?(reviewer?form('support-review-resolve','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+textarea('Investigation outcome and next steps','outcome','Record the reasoned conclusion without presuming misconduct')+
+   (restricted?(reviewer?form('support-review-resolve','<input type="hidden" name="ticketId" value="'+e(t.id)+'">'+textarea('Investigation outcome and next steps','outcome','Write only what is safe to share with the reporter. Do not presume misconduct.')+
+     (incident?options('Incident finding','incidentResult',[['','Choose a finding'],['not_substantiated','Report not substantiated'],['contained','Exposure contained']])+
+      options('External notification decision','incidentNotice',[['','Choose a decision'],['not_required_in_review','Not required in this review'],['referred_to_authorized_owner','Refer notification decision to the authorized owner']])+
+      textarea('Private decision rationale','incidentDecisionNote','Record the evidence-based reasoning without including secrets. This records a decision only.'):'')+
      (t.supportContext?.disputeMode==='qa_judgment'?options('Independent determination','judgmentDisposition',[['uphold','Uphold original QA judgment'],['refer_for_fresh_review','Refer for a fresh authorized QA review'],['insufficient_evidence','Insufficient evidence to conclude']]):'')+
      (t.independentReview.category==='authorship_dispute'?options('Authorship finding','authorshipDisposition',[['insufficient_evidence','Insufficient evidence to conclude'],['attribution_concern_documented','Documented attribution concern; record next steps'],['attribution_concern_not_supported','The reviewed evidence does not support the attribution concern']]):'')+
      (t.financeReferral?options('Finance referral outcome','fraudDisposition',[['insufficient_evidence','Insufficient evidence to conclude'],['further_investigation_required','Refer for further authorized investigation'],['no_supporting_evidence','No supporting evidence found']])+
@@ -1880,7 +1908,7 @@ async function supportDetail(t){
      (supportArtifactReview(t.independentReview.category)?'<input type="hidden" name="reviewedFileId" value="'+e(t.supportContext.fileId)+'"><input type="hidden" name="reviewedFileSha256" value="'+e(t.supportContext.filedFileSha256)+'"><label class="field"><input type="checkbox" name="artifactReviewed" required> I reviewed the exact disputed document and recorded digest.</label>':''),'Conclude independent review'):''):
     '<div class="action-row">'+b('Resolve support case','support-close',t.id)+'</div>'):
    t.status==='closed'?'<p>This case was closed. Reopen it if something remains unresolved.</p>':'<p>The case awaits its authorized reviewer.</p>'))+
-   linked+reopen+assignment+escalation+'</div>';
+   incidentPanel+linked+reopen+assignment+escalation+'</div>';
 }
 
 function render(){
@@ -2400,7 +2428,17 @@ async function submit(name,formNode){
   if(r.ticket.supportContext){state.tab='support';state.opened=r.ticket.id;return 'Your support case is linked to the original academic record.'}
   return r.ticket.independentReview?'Your confidential complaint was received for independent review.':'Your written academic support case is in the IPS Client Relations queue.'}
  if(name==='support-escalate'){await api('/support/'+encodeURIComponent(data.ticketId)+'/escalate',{method:'POST',body:{category:data.category,reason:data.reason}});return 'Original support case transferred to confidential independent review.'}
- if(name==='support-review-resolve'){await api('/support/'+encodeURIComponent(data.ticketId)+'/resolve',{method:'POST',body:{outcome:data.outcome,reviewedFileId:data.reviewedFileId||'',reviewedFileSha256:data.reviewedFileSha256||'',artifactReviewed:data.artifactReviewed==='on',judgmentDisposition:data.judgmentDisposition||'',authorshipDisposition:data.authorshipDisposition||'',fraudDisposition:data.fraudDisposition||'',reviewedFinanceEvidenceSha256:data.reviewedFinanceEvidenceSha256||'',financeEvidenceReviewed:data.financeEvidenceReviewed==='on'}});return 'Independent investigation outcome recorded and shared with the complainant.'}
+ if(name==='support-incident-containment'){
+  await api('/support/'+encodeURIComponent(data.ticketId)+'/incident-containment',{method:'POST',
+   body:{action:data.action,note:data.note,recordChecked:data.recordChecked==='on'}});
+  return 'Containment recorded. No external notice was sent.';
+ }
+ if(name==='support-incident-notice-review'){
+  await api('/support/'+encodeURIComponent(data.ticketId)+'/incident-notice-review',{method:'POST',
+   body:{finding:data.finding,note:data.note}});
+  return 'Authorized notification decision recorded. No external notice was sent.';
+ }
+ if(name==='support-review-resolve'){await api('/support/'+encodeURIComponent(data.ticketId)+'/resolve',{method:'POST',body:{outcome:data.outcome,incidentResult:data.incidentResult,incidentNotice:data.incidentNotice,incidentDecisionNote:data.incidentDecisionNote,reviewedFileId:data.reviewedFileId||'',reviewedFileSha256:data.reviewedFileSha256||'',artifactReviewed:data.artifactReviewed==='on',judgmentDisposition:data.judgmentDisposition||'',authorshipDisposition:data.authorshipDisposition||'',fraudDisposition:data.fraudDisposition||'',reviewedFinanceEvidenceSha256:data.reviewedFinanceEvidenceSha256||'',financeEvidenceReviewed:data.financeEvidenceReviewed==='on'}});return 'Independent investigation outcome recorded and shared with the complainant.'}
  if(name==='support-reply'){
   const result=await api('/support/'+encodeURIComponent(data.ticketId)+'/reply',
    {method:'POST',body:{message:data.message}});

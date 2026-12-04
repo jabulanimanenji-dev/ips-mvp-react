@@ -1,3 +1,4 @@
+import {isIncident,incidentState,openIncident,incidentFence,incidentContainment,incidentDecision} from './security-incident.mjs';
 import {deliveryExceptionStates} from './communication-identity.mjs';
 import {currentDeliveryAuthority} from './communication-consent.mjs';
 import {recoverChallengeDeliveries} from './challenge-delivery.mjs';
@@ -59,6 +60,7 @@ export function registerSupportRoutes(ctx){
  const {app,db,rootEmail,notify,audit,authorize,department,throttle,wrap,now,uid}=ctx;
  const canSee=canSeeSupport;
  const view=(t,a)=>supportView(publicDocument(t),a);
+ const tellSupport=(t,to,message)=>notify(to,message,'support',{workspaceOnly:!!t.securityIncident});
  // Preserve actual written allegation and existing conversation with a digest
  // of the captured payload, not a finding of fraud or unlimited retention.
  const fraudPreservation=(id,report,at)=>{
@@ -130,9 +132,10 @@ export function registerSupportRoutes(ctx){
    ...(restricted?{independentReview:{category,requestedBy:req.actor.id,requestedAt:now(),excludedActorIds:initialExclusions}}:{}),
    status:'open',priority:restricted?'high':'normal',assignedTo:'',createdAt:now(),updatedAt:now(),
    replies:[{actorId:req.actor.id,role:req.actor.role,message,at:now()}]};
+  if(isIncident(category))item.securityIncident=openIncident(item,item.createdAt);
   if(category==='suspected_fraud')item.fraudPreservation=fraudPreservation(item.id,item,now());
   await db.support.insertOne(item);
-  await notify(rootEmail,(restricted?'Confidential complaint requires independent allocation: ':'New IPS Academic Services support request ')+item.id,'support');
+  await tellSupport(item,rootEmail,(restricted?'Confidential complaint requires independent allocation: ':'New IPS Academic Services support request ')+item.id);
   await audit(req.actor,'academic_support_opened',item.id);
   res.status(201).json({ticket:view(item,req.actor)});
  }));
@@ -226,8 +229,8 @@ export function registerSupportRoutes(ctx){
      return res.status(400).json({error:'The identified implicated account reference is not recognized.'});
     extraExclusions=[implicated];
    }
-   if(current.financeReferral&&targetId===rootEmail)
-    return res.status(403).json({error:'A confidential Finance referral requires a separate Governance manager.'});
+   if((current.financeReferral||current.securityIncident)&&targetId===rootEmail)
+    return res.status(403).json({error:'This confidential case requires a separate Governance manager.'});
    if(targetId===current.ownerId||excluded(current,targetId)||extraExclusions.includes(targetId))
     return res.status(403).json({error:'The complainant or an implicated participant cannot investigate this complaint.'});
   }
@@ -250,7 +253,7 @@ export function registerSupportRoutes(ctx){
      by:req.actor.id,reason,at}}},{returnDocument:'after'});
   if(!t)return res.status(409).json({error:'Support ownership changed; reload before transferring.'});
   await audit(req.actor,'academic_support_reassigned',t.id,{from:current.assignedTo||'',to:target.id,reason});
-  await notify(target.id,'IPS assigned support case '+t.id+' to you','support');
+  await tellSupport(t,target.id,'IPS assigned support case '+t.id+' to you');
   res.json({ticket:view(t,req.actor)});
  }));
  // Escalation keeps the exact record and history; the previous handling team
@@ -268,9 +271,10 @@ export function registerSupportRoutes(ctx){
   const at=now(),previous=t.assignedTo||'',participants=priorParticipants(t);
   const escalationReply={actorId:req.actor.id,role:req.actor.role,message:'Independent review requested: '+reason,at};
   const preservation=category==='suspected_fraud'?fraudPreservation(t.id,{...t,replies:[...t.replies,escalationReply]},at):null;
+  const securityIncident=isIncident(category)?openIncident({...t,replies:[...t.replies,escalationReply]},at):null;
   const updated=await db.support.findOneAndUpdate({id:t.id,...ordinarySupport,status:t.status,updatedAt:t.updatedAt},
    {$set:{status:'open',priority:'high',assignedTo:'',assignedAt:null,updatedAt:at,
-    independentReview:{category,requestedBy:req.actor.id,requestedAt:at,excludedActorIds:participants},...(preservation?{fraudPreservation:preservation}:{})},
+    independentReview:{category,requestedBy:req.actor.id,requestedAt:at,excludedActorIds:participants},...(preservation?{fraudPreservation:preservation}:{}),...(securityIncident?{securityIncident}:{})},
     $unset:{closedBy:'',closedAt:''},
     $push:{ownershipHistory:{from:previous,to:'',by:req.actor.id,reason:'Confidential independent review',at},
      escalationHistory:{category,by:req.actor.id,reason,at,priorStatus:t.status,priorClosedAt:t.closedAt||null,priorClosedBy:t.closedBy||''},
@@ -278,9 +282,27 @@ export function registerSupportRoutes(ctx){
    {returnDocument:'after'});
   if(!updated)return res.status(409).json({error:'The support case changed during escalation. Refresh before retrying.'});
   await audit(req.actor,'academic_support_independent_review_requested',t.id,{category});
-  await notify(rootEmail,'Confidential independent review requires allocation: '+t.id,'support');
-  if(req.actor.id!==t.ownerId)await notify(t.ownerId,'Your support case '+t.id+' has moved to independent review.','support');
+  await tellSupport(updated,rootEmail,'Confidential independent review requires allocation: '+t.id);
+  if(req.actor.id!==t.ownerId)await tellSupport(updated,t.ownerId,'Your support case '+t.id+' has moved to independent review.');
   res.json({ticket:view(updated,req.actor)});
+ }));
+ app.post('/api/support/:id/incident-containment',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root','manager']))return;
+  const t=await db.support.findOne({id:req.params.id}),a=req.actor;
+  if(!t?.securityIncident||!reviewActor(a,t))
+   return res.status(403).json({error:'Only the assigned, unimplicated Governance reviewer may record containment.'});
+  if(t.status!=='open'||incidentState(t)!=='reported')
+   return res.status(409).json({error:'This report is closed or its current containment step is already recorded.'});
+  const evidence=incidentContainment(t.independentReview.category,req.body);
+  if(!evidence)return res.status(400).json({error:'Confirm the case-specific protective action and preserve a private evidence note without secrets or file contents.'});
+  const at=now();
+  const saved=await db.support.findOneAndUpdate({id:t.id,status:'open',...reviewFence(t),...incidentFence(t),
+   'independentReview.excludedActorIds':{$ne:a.id}},
+   {$set:{'securityIncident.status':'containment_recorded',updatedAt:at},
+    $push:{'securityIncident.trail':{kind:'containment_recorded',by:a.id,at,...evidence}}},{returnDocument:'after'});
+  if(!saved)return res.status(409).json({error:'Responsibility or containment changed; refresh the case.'});
+  await audit(a,'academic_security_containment_recorded',t.id,{action:evidence.action});
+  res.json({ticket:view(saved,a),externalNoticeSent:false});
  }));
  app.post('/api/support/:id/reply',wrap(async(req,res)=>{
   if(!authorize(req,res,['student','specialist','root','manager','staff']))return;
@@ -292,6 +314,9 @@ export function registerSupportRoutes(ctx){
   const employee=['manager','staff'].includes(req.actor.role)&&req.actor.id!==t.ownerId;
   if(t.independentReview&&req.actor.id!==t.ownerId&&!reviewActor(req.actor,t))
    return res.status(403).json({error:'Only the independently assigned, unimplicated reviewer may respond.'});
+  const incidentReply=t.securityIncident&&req.actor.id!==t.ownerId;
+  if(incidentReply&&incidentState(t)!=='containment_recorded')
+   return res.status(409).json({error:'Record containment before sending a reply in this case.'});
   if(employee&&t.assignedTo&&t.assignedTo!==req.actor.id)
    return res.status(409).json({error:'This support case belongs to another employee. Ask an authorized manager to transfer it.'});
   let assumed=false;
@@ -313,13 +338,14 @@ export function registerSupportRoutes(ctx){
   const update={$push:{replies:{actorId:req.actor.id,role:req.actor.role,message,at}},
     $set:{updatedAt:at}};
   const written=await db.support.updateOne({id:t.id,status:'open',...reviewFence(t),
+   ...(incidentReply?incidentFence(t):{}),
    ...(employee?{assignedTo:req.actor.id}:{})},update);
   if(!written.matchedCount)return res.status(409).json({
    error:'The support case changed or closed before your reply. Refresh the case.'});
   if(assumed)await audit(req.actor,'academic_support_claimed',t.id,{
    mode:'automatic_on_first_reply'});
-  await notify(req.actor.id===t.ownerId?(employee?req.actor.id:t.assignedTo||rootEmail):t.ownerId,
-   'Confidential academic support response on '+t.id,'support');
+  await tellSupport(t,req.actor.id===t.ownerId?t.assignedTo||rootEmail:t.ownerId,
+   'Confidential academic support response on '+t.id);
   await audit(req.actor,'academic_support_replied',t.id);
   res.json({success:true,claimedAutomatically:assumed});
  }));
@@ -329,6 +355,13 @@ export function registerSupportRoutes(ctx){
   if(!canSee(req.actor,t))return res.status(403).json({error:'You cannot resolve this case.'});
   const restricted=!!t.independentReview,outcome=String(req.body?.outcome||'').trim();
   if(restricted&&!reviewActor(req.actor,t))return res.status(403).json({error:'Only the unimplicated assigned investigator may conclude this review.'});
+  let decision;
+  if(t.securityIncident){
+   if(t.status!=='open'||incidentState(t)!=='containment_recorded')
+    return res.status(409).json({error:'Record case containment before deciding the incident.'});
+   decision=incidentDecision(req.body);
+   if(!decision)return res.status(400).json({error:'Record a supported finding, notification decision and private rationale. No external notice will be sent.'});
+  }
   if(restricted&&artifactReview(t.independentReview.category)&&(
    req.body?.artifactReviewed!==true||req.body?.reviewedFileId!==t.supportContext.fileId||
    req.body?.reviewedFileSha256!==t.supportContext.filedFileSha256||
@@ -350,14 +383,38 @@ export function registerSupportRoutes(ctx){
    return res.status(403).json({error:'Only the responsible employee may resolve this support case.'});
   const at=now(),update={$set:{status:'closed',closedBy:req.actor.id,closedAt:at,updatedAt:at}};
   if(restricted)update.$push={reviewOutcomes:{by:req.actor.id,at,outcome,...(t.financeReferral?{fraudDisposition,reviewedFinanceEvidenceSha256:t.fraudPreservation.sha256}:{}),...(artifactReview(t.independentReview.category)?{reviewedFileId:t.supportContext.fileId,reviewedFileSha256:t.supportContext.filedFileSha256,reviewerConfirmed:true,...(t.supportContext.disputeMode==='qa_judgment'?{judgmentDisposition}:{}),...(t.independentReview.category==='authorship_dispute'?{authorshipDisposition}:{})}:{})},replies:{actorId:req.actor.id,role:req.actor.role,message:'Independent review outcome: '+outcome,at}};
+  if(decision){
+   update.$set['securityIncident.status']=decision.notice==='referred_to_authorized_owner'?'notice_review_pending':'review_recorded';
+   update.$push['securityIncident.trail']={kind:'review_recorded',by:req.actor.id,at,...decision};
+  }
   const p=await db.support.findOneAndUpdate({id:t.id,status:'open',...reviewFence(t),
+   ...(decision?{...incidentFence(t),'independentReview.excludedActorIds':{$ne:req.actor.id}}:{}),
    ...(['manager','staff'].includes(req.actor.role)?{assignedTo:req.actor.id}:{})},
    update,{returnDocument:'after'});
   if(!p)return res.status(409).json({error:'Support case already closed.'});
   await audit(req.actor,'academic_support_resolved',t.id);
-  if(restricted)await notify(t.ownerId,'Independent review outcome recorded for '+t.id,'support');
+  if(decision)await audit(req.actor,'academic_security_review_recorded',t.id,{result:decision.result,notice:decision.notice});
+  if(decision?.notice==='referred_to_authorized_owner')await tellSupport(t,rootEmail,'A notification decision requires authorized Root review: '+t.id);
+  if(restricted)await tellSupport(t,t.ownerId,'Independent review outcome recorded for '+t.id);
   if(t.supportContext?.disputeMode==='qa_judgment'&&judgmentDisposition==='refer_for_fresh_review')await notify(rootEmail,'Independent QA recommended fresh authorized review of case '+t.id+'. Original judgment and release restrictions remain intact.','quality');
   res.json({success:true,ticket:view(p,req.actor)});
+ }));
+ app.post('/api/support/:id/incident-notice-review',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root']))return;
+  const t=await db.support.findOne({id:req.params.id}),a=req.actor;
+  if(!t?.securityIncident||t.ownerId===a.id||excluded(t,a.id))return res.status(403).json({error:'Only unimplicated Root may record the referred notification decision.'});
+  if(t.status!=='closed'||incidentState(t)!=='notice_review_pending')
+   return res.status(409).json({error:'There is no pending notification review for this case.'});
+  const finding=req.body?.finding,note=typeof req.body?.note==='string'?req.body.note.trim():'';
+  if(!['no_notice_determined','separate_authorized_action_required'].includes(finding)||note.length<24||note.length>1800)
+   return res.status(400).json({error:'Record an authorized decision and private rationale. Any external action stays outside this workflow.'});
+  const at=now(),saved=await db.support.findOneAndUpdate({id:t.id,status:'closed',closedAt:t.closedAt,...incidentFence(t),
+   'independentReview.excludedActorIds':{$ne:a.id}},
+   {$set:{'securityIncident.status':'notice_decided',updatedAt:at},
+    $push:{'securityIncident.trail':{kind:'notice_review_recorded',by:a.id,at,result:finding,note}}},{returnDocument:'after'});
+  if(!saved)return res.status(409).json({error:'The notification review changed; refresh the case.'});
+  await audit(a,'academic_security_notice_decision_recorded',t.id,{finding});
+  res.json({ticket:view(saved,a),externalNoticeSent:false});
  }));
  // Reopening is a continuation of the original case, not a disconnected new
  // ticket. Owners, Root and Client Relations management may reopen in writing.
@@ -373,6 +430,7 @@ export function registerSupportRoutes(ctx){
   if(message.length<12||message.length>2000)return res.status(400).json({
    error:'Briefly explain why the support case needs additional attention (12–2,000 characters).'});
   if(t.status!=='closed')return res.status(409).json({error:'The support case is already open.'});
+  if(incidentState(t)==='notice_review_pending')return res.status(409).json({error:'The referred notification decision must be recorded before reopening.'});
   const at=now();
   const restricted=!!t.independentReview;
   const stillActive=t.assignedTo&&!excluded(t,t.assignedTo)?(restricted&&t.assignedTo===rootEmail?{id:rootEmail}:await db.accounts.findOne({
@@ -381,20 +439,20 @@ export function registerSupportRoutes(ctx){
   const nextOwner=stillActive?t.assignedTo:'';
   const prevClosed=t.closedAt;
   const updated=await db.support.findOneAndUpdate({id:t.id,status:'closed',
-   closedAt:prevClosed,...reviewFence(t)},{$set:{status:'open',assignedTo:nextOwner,updatedAt:at,
-    reopenedAt:at},$unset:{closedAt:'',closedBy:''},$inc:{reopenCount:1},
-    $push:{replies:{actorId:req.actor.id,role:req.actor.role,
-      message:'Reopening request: '+message,at},
+   closedAt:prevClosed,...reviewFence(t),...(t.securityIncident?incidentFence(t):{})},{$set:{status:'open',assignedTo:nextOwner,updatedAt:at,
+    reopenedAt:at,...(t.securityIncident?{'securityIncident.status':'reported'}:{})},$unset:{closedAt:'',closedBy:''},$inc:{reopenCount:1},
+    $push:{...(t.securityIncident?{'securityIncident.trail':{kind:'reopened',at,by:req.actor.id}}:{}),
+      replies:{actorId:req.actor.id,role:req.actor.role,message:'Reopening request: '+message,at},
       reopeningHistory:{by:req.actor.id,role:req.actor.role,at,
        reason:message,priorClosedAt:prevClosed||null,priorAssignee:t.assignedTo||''}}},
    {returnDocument:'after'});
   if(!updated)return res.status(409).json({
    error:'This support case was already reopened. Refresh to see the latest status.'});
   await audit(req.actor,'academic_support_reopened',t.id,{assignedTo:nextOwner||''});
-  await notify(nextOwner||rootEmail,
-   'Academic support case '+t.id+' has been reopened and requires review.','support');
-  if(req.actor.id!==t.ownerId)await notify(t.ownerId,
-   'IPS has reopened your support case '+t.id+'.','support');
+  await tellSupport(t,nextOwner||rootEmail,
+   'Academic support case '+t.id+' has been reopened and requires review.');
+  if(req.actor.id!==t.ownerId)await tellSupport(t,t.ownerId,
+   'IPS has reopened your support case '+t.id+'.');
   res.json({ticket:view(updated,req.actor),reopened:true});
  }));
  app.get('/api/notifications',wrap(async(req,res)=>{
@@ -547,6 +605,13 @@ export function registerSupportRoutes(ctx){
    queues.push({department:'governance',name:'Confidential independent support reviews',count:await db.support.countDocuments(reviewFilter),items:reviews.map(t=>({id:t.id,type:'support',confidential:true,service:'Independent review',subject:t.subject,stage:t.status,createdAt:t.createdAt,ownerId:t.assignedTo||''}))});
    // Support alerts must not disclose unrelated private case references via
    // the shared Governance exceptions panel. Root retains overall oversight.
+   if(root){
+    const pending={'securityIncident.status':'notice_review_pending',status:'closed'};
+    const incidents=await db.support.find(pending).sort({updatedAt:1}).limit(50).toArray();
+    queues.push({department:'governance',name:'Incident notification decisions',count:await db.support.countDocuments(pending),
+     items:incidents.map(t=>({id:t.id,type:'support',confidential:true,service:'Authorized notice decision',
+      subject:'Confidential incident awaiting Root review',stage:'notice_review_pending',createdAt:t.updatedAt,ownerId:rootEmail}))});
+   }
    const ownReviews=!root&&a.role==='manager'?await db.support.distinct('id',reviewFilter):[];
    const alertFilter={accountId:rootEmail,read:false,...(root?{kind:{$in:governanceAlertKinds}}:{$or:[
     {kind:{$in:governanceAlertKinds.filter(k=>k!=='support_escalation')}},
