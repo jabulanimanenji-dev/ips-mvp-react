@@ -23,11 +23,17 @@ export function registerPublicContactRoutes(ctx){
  const canRead=(a,item)=>item.category===seriousCategory?
   a.role==='root'||seriousReviewer(a,item):permitted(a,item.category)&&
   (a.role!=='staff'||!item.assignedTo||item.assignedTo===a.id);
+ // The general office cannot see the disclosure material or the internal hold evidence.
+ // An exact preview and a password-confirmed download are separately authorized routes.
+ const privacyDecisionView=r=>r?{decision:r.decision,version:r.version,summary:r.summary,at:r.at,
+  copyScope:r.copyScope,automaticErasure:r.automaticErasure,disposalAuthorized:r.disposalAuthorized}:null;
+ const retentionPlanView=r=>r?{version:r.version,state:r.state,reviewDate:r.reviewDate,
+  deletionAuthorized:false,accountClosed:false}:null;
  const publicView=d=>({id:d.id,category:d.category,subject:d.subject,
   message:d.message,email:d.email,status:d.status,assignedTo:d.assignedTo||'',
   receivedAt:d.receivedAt||null,createdAt:d.createdAt,updatedAt:d.updatedAt,replyPending:!!d.activeReplyId,
   ...(d.category==='general'?{classification:d.classification||null,classificationHistory:d.classificationHistory||[]}:{}),
-  ...(d.category==='privacy_request'?{rightType:d.rightType||'',accountRequest:!!d.sourceAccountId,privacyReview:d.privacyReview||null}:{}),
+  ...(d.category==='privacy_request'?{rightType:d.rightType||'',accountRequest:!!d.sourceAccountId,privacyReview:privacyDecisionView(d.privacyReview),privacyRetention:retentionPlanView(d.privacyRetention)}:{}),
   ...(d.category===seriousCategory?{seriousReview:d.seriousReview}:{}),
   replyNeedsResolution:!!d.replies?.length&&!d.replies.at(-1).resolvedAt&&unresolvedReplyStates.includes(d.replies.at(-1).status),
   ...(d.replies?.length?{replies:d.replies}: {})});

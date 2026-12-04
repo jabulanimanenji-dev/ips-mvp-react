@@ -13,7 +13,7 @@ export const chapters=Object.freeze([
  {id:'support',label:'3 · Support & independent complaint',summary:'One Student request through an actual overdue alert, accountable Staff reply, reopening and independent Governance review.'},
  {id:'accounts',label:'4 · Student & Specialist workspaces',summary:'Open each real authenticated workspace and verify its available inbox, jobs, files, records, support and privacy pages.'},
  {id:'administration',label:'5 · Root, Managers & Staff',summary:'Open Nyoro and the department roles, including the receiving Finance manager; verify loaded queues, company reports and role boundaries.'},
- {id:'privacy',label:'6 · Privacy request & retention review',summary:'Student requests a review, Governance records the retention decision, and Specialist cannot see it. No records are deleted.'},
+ {id:'privacy',label:'6 · Privacy request & retention review',summary:'Student requests access and retention review. Governance previews a precise authored record and places a review hold. No records are closed or deleted.'},
  {id:'workforce',label:'7 · Department transfer & role changes',summary:'Root governs a new fictional employee through suspension, transfer, promotion, reactivation and audited closure.'},
  {id:'guest',label:'8 · Guest enquiry, document & offer',summary:'No account required: verify a fictional enquiry, attach supporting work, review and revise an offer, then close without payment.'},
  {id:'onboarding',label:'9 · Specialist application & recovery',summary:'Apply and sign the agreement, verify email, recover pending access and complete document review before Specialist workspace access.'},
@@ -179,14 +179,52 @@ function privacy(c){
    await contact(i=>i.privacyReview?.decision==='retention_assessment'&&i.privacyReview?.summary===summary&&
      i.privacyReview?.automaticErasure===false&&i.privacyReview?.disposalAuthorized===false,'reasoned retention decision and no disposal authority');
   }),
+  stage('Assigned Governance places a hold; no disposal or closure is authorized','Governance Manager',async()=>{
+   await c.submit('privacy-retention-plan',{action:'place_hold',
+    reason:'Fictional rehearsal holds the records for a separately authorized review.',
+    evidence:'FICTIONAL-RETENTION-HOLD-'+c.privacyId});
+   await contact(i=>i.privacyRetention?.state==='hold_active'&&i.privacyRetention.deletionAuthorized===false&&
+    i.privacyRetention.accountClosed===false,'recorded hold without closure or disposal');
+  }),
   stage('Specialist cannot see the Student’s request; Student reads the outcome','Specialist → Student',async()=>{
    await c.go('specialist');await c.tab('profile');
    if((await profile()).requests.some(x=>x.reference===c.privacyId))throw Error('Cross-account privacy request leakage');
    await c.go('student');await c.tab('profile');
    const witnessed=(await profile()).requests.find(x=>x.reference===c.privacyId);
    if(witnessed?.review?.summary!==summary||(await c.api('/session')).account.role!=='student')throw Error('Student could not read the retention decision from the still-active account');
-   await c.wait(()=>document.querySelector('#workbody')?.textContent.includes(summary),15000,'written outcome in the private profile');
-  })
+   await c.wait(()=>document.querySelector('#workbody')?.textContent.includes(summary)&&
+    document.querySelector('#workbody')?.textContent.includes('A hold is active'),15000,'written retention outcome and hold in the private profile');
+  }),
+  stage('Student requests access to one exact authored fictional record','Student',async()=>{
+   const before=new Set((await profile()).requests.map(x=>x.reference));
+   await c.submit('privacy-request',{type:'access',details:'Review the exact authored fictional academic workroom message AM-EVAL-STUDENT.'});
+   const data=await c.wait(async()=>{
+    const result=(await profile()).requests.find(x=>x.type==='access'&&!before.has(x.reference));
+    return result||false;
+   },15000,'new authenticated access request');
+   c.authoredPrivacyId=data.reference;
+  }),
+  stage('Governance reviews an exact excerpt; Student sees the password-protected download','Governance Manager → Student',async()=>{
+   const id=c.authoredPrivacyId;
+   await c.go('manager-governance');await c.tab('contacts');await c.record(id,'contact-open');
+   const path='/administration/public-contacts/'+encodeURIComponent(id);
+   const get=async()=> (await c.api(path)).case;
+   const item=await get();
+   if(!item.accountRequest||item.rightType!=='access')throw Error('Incorrect privacy request scope');
+   if(!item.assignedTo)await c.click('button[data-action="contact-claim"][data-id="'+id+'"]');
+   await c.wait(async()=> (await get()).assignedTo===c.accountId,15000,'assigned Governance access reviewer');
+   await c.submit('privacy-record-preview',{kind:'workroom_message',reference:'AM-EVAL-STUDENT'});
+   await c.wait(()=>document.querySelector('form[data-form="privacy-record-approve"]'),15000,'exact fictional authored record');
+   const excerpt='EVALUATION ONLY: please confirm';
+   const message='Fictional Governance review approved only a specific self-authored excerpt. The account holder must confirm their own password.';
+   await c.submitForm(()=>document.querySelector('form[data-form="privacy-record-approve"]'),
+    {excerpt,summary:message,evidence:'FICTIONAL-AUTHORED-RECORD-REVIEW'},f=>{f.elements.checked.checked=true;},'exact fictional privacy record approval');
+   await c.wait(async()=> (await get()).privacyReview?.copyScope==='one_reviewed_account_authored_record_v1',15000,'persisted exact record approval');
+   await c.go('student');await c.tab('profile');
+   await c.wait(()=>[...document.querySelectorAll('form[data-form="privacy-copy"]')].some(f=>
+    f.elements.reference?.value===id&&!!f.elements.password&&f.textContent.includes('Download my approved personal record')),
+    15000,'account-holder-only password prompt, no automatic export');
+  },['C17'])
  ];
 }
 

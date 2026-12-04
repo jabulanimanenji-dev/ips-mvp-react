@@ -262,11 +262,13 @@ export function registerIdentityRoutes(ctx){
   if(!authorize(req,res,['student','specialist']))return;
   const rows=await db.publicContacts.find({sourceAccountId:req.actor.id,
    category:'privacy_request'},
-   {projection:{_id:0,id:1,rightType:1,status:1,createdAt:1,updatedAt:1,privacyReview:1}})
+   {projection:{_id:0,id:1,rightType:1,status:1,createdAt:1,updatedAt:1,privacyReview:1,privacyRetention:1}})
    .sort({createdAt:-1}).limit(50).toArray();
   res.json({requests:rows.map(r=>({reference:r.id,type:r.rightType,
    status:r.status,createdAt:r.createdAt,updatedAt:r.updatedAt,
-   review:r.privacyReview?{decision:r.privacyReview.decision,summary:r.privacyReview.summary,at:r.privacyReview.at,copyScope:r.privacyReview.copyScope}:null})),
+   review:r.privacyReview?{decision:r.privacyReview.decision,summary:r.privacyReview.summary,at:r.privacyReview.at,copyScope:r.privacyReview.copyScope}:null,
+   retention:r.privacyRetention?{state:r.privacyRetention.state,reviewDate:r.privacyRetention.reviewDate,
+    deletionAuthorized:false,accountClosed:false}:null})),
    noAutomaticDeletion:true});
  }));
  // A Specialist declares actual capacity before the company may assign paid work.

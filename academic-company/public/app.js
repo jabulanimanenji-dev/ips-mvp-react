@@ -3,7 +3,7 @@ const root=document.getElementById('app');
 // Discard stale asynchronous workroom results after a role, tab or case transition.
 let workEpoch=0;
 const state={account:null,catalogue:null,page:'home',category:'all',registerRole:'student',service:'',tab:'overview',opened:'',personDecision:null,
- message:'',error:'',busy:false,workPage:0,backStack:[],linkedCommission:'',isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewRoles:[],reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestVerification:null,guestOfferLink:null,guestOffer:null,guestOfferError:'',guestReferenceLink:null,guestReferenceUpload:null,guestReferenceError:'',supportDraft:null,contactPage:1,contactKind:'general',reportDays:30,reportFocus:''};
+ message:'',error:'',busy:false,workPage:0,backStack:[],linkedCommission:'',isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewRoles:[],reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestVerification:null,guestOfferLink:null,guestOffer:null,guestOfferError:'',guestReferenceLink:null,guestReferenceUpload:null,guestReferenceError:'',supportDraft:null,contactPage:1,contactKind:'general',reportDays:30,reportFocus:'',privateRecordPreview:null};
 const setBusy=value=>{state.busy=value;root.dataset.ipsBusy=String(value)};
 setBusy(false);
 // Every screen has a Back control. Native browser Back restores the same in-app context.
@@ -741,6 +741,11 @@ async function loadTab(activeEpoch){
        ...(item.rightType==='erasure'?[['retention_assessment','Record retention assessment (no deletion)']]:[])
       ])+textarea('Account-holder-facing outcome','summary','Explain the reviewed decision, scope and next steps')+
       field('Internal evidence reference (required for retention assessment)','evidence','text','Reviewed retention evidence reference',false),'Record reviewed outcome')):'')+
+    (item.category==='privacy_request'&&item.rightType==='access'&&item.accountRequest&&
+     (a.role==='root'||a.role==='manager'&&a.department==='governance'&&canRespond)?privacyRecordPanel(item,a):'')+
+    (item.category==='privacy_request'&&item.rightType==='erasure'&&item.accountRequest&&
+     item.privacyReview?.decision==='retention_assessment'&&
+     (a.role==='root'||a.role==='manager'&&a.department==='governance'&&canRespond)?retentionPlanPanel(item,a):'')+
     (item.replyNeedsResolution&&a.role==='root'?form('contact-delivery-resolution',
      '<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
      textarea('Delivery investigation and safe next action','reason','Document the verified provider exception and follow-up decision'),'Review exception without resending'):'')+
@@ -906,8 +911,11 @@ async function loadTab(activeEpoch){
     (rights.requests.length?'<div class="small-list">'+rights.requests.map(r=>
      record('Data request · '+e(r.type),date(r.createdAt),
       r.reference,r.status)+(r.review?'<p class="muted">'+e(r.review.summary)+'</p>':'')+
-     (r.review?.decision==='copy_ready'?form('privacy-copy','<input type="hidden" name="reference" value="'+e(r.reference)+'">'+
-      field('Copy page','page','number','1',false)+field('Confirm current password','password','password','','true'),'Download my approved profile and briefs copy'):'')).join('')+'</div>':'')+
+     (r.retention?'<p class="muted">'+e(retentionPlanSummary(r.retention))+'</p>':'')+
+     (['copy_ready','authored_record_ready'].includes(r.review?.decision)?form('privacy-copy','<input type="hidden" name="reference" value="'+e(r.reference)+'">'+
+      (r.review.decision==='copy_ready'?field('Copy page','page','number','1',false):'')+
+      field('Confirm current password','password','password','','true'),r.review.decision==='copy_ready'?
+       'Download my approved profile and briefs copy':'Download my approved personal record'):'')).join('')+'</div>':'')+
     form('privacy-request',
      '<input type="hidden" name="requestId" value="'+e('PRIV-'+crypto.randomUUID())+'">'+
      options('Request type','type',[
@@ -1100,6 +1108,46 @@ async function loadTab(activeEpoch){
   current.innerHTML='<div class="notice error" role="alert">'+e(err.message)+'</div>';
   current.dataset.loadFailed='true';
  }}
+}
+function privacyRecordPanel(item,actor){
+ const staged=state.privateRecordPreview,version=item.privacyReview?.version||0;
+ const r=staged?.caseId===item.id&&staged.actorId===actor.id&&staged.reviewVersion===version?staged.record:null;
+ const id='<input type="hidden" name="contactId" value="'+e(item.id)+'">';
+ const hidden=(name,value)=>'<input type="hidden" name="'+name+'" value="'+e(value)+'">';
+ const header='Open one exact account-authored message or submitted file reference. Other people’s messages and raw documents cannot be disclosed through this control.';
+ return panel('Review an exact personal record',header,
+  form('privacy-record-preview',id+options('Record type','kind',[
+   ['workroom_message','Academic workroom message'],['enquiry_message','Enquiry message'],
+   ['direct_reply','Direct reply to IPS'],['enquiry_file','File submitted with an enquiry'],
+   ['workroom_file','File submitted in a workroom']])+
+   field('Exact record reference','reference','text','Use the exact original reference'),'Preview owned record')+
+  (r?panel('Selected private record · '+r.reference,'Review the original before approving a disclosure.',
+   (r.fileMetadataOnly?'<p>File metadata only: '+e(r.mime)+' · '+e(r.bytes??'size not recorded')+
+    '. The original filename and file content will not be exported.</p>':
+    '<p class="pre-wrap">'+e(r.body)+'</p><p>Enter only a safe, exact excerpt. Leave out third-party details, or choose further review if a single excerpt is not sufficient.</p>')+
+   form('privacy-record-approve',id+hidden('kind',r.kind)+hidden('reference',r.reference)+hidden('sourceVersion',r.version)+
+    hidden('reviewVersion',version)+(r.fileMetadataOnly?'':textarea('Exact excerpt approved for account holder','excerpt','Paste only the reviewed excerpt'))+
+    textarea('Account-holder-facing outcome','summary','Explain what is included and what still needs review')+
+    field('Internal evidence reference','evidence','text','Exact reviewed source evidence')+
+    '<label class="field"><input type="checkbox" name="checked" required> I reviewed the exact record and excluded third-party details.</label>',
+    'Approve this exact record copy')):''));
+}
+const retentionPlanSummary=value=>value?.state==='hold_active'?'A hold is active. The records stay in place.':
+ value?.state==='review_scheduled'?'Eligibility review scheduled for '+value.reviewDate+' UTC. No disposal is authorized.':
+ 'Records remain retained. No disposal is authorized.';
+function retentionPlanPanel(item,actor){
+ const retained=item.privacyRetention,held=retained?.state==='hold_active',isRoot=actor.role==='root';
+ const opts=held?(isRoot?[['release_hold','Record approved release of hold']]:[]):
+  [['place_hold','Place a hold'],...(isRoot?[['schedule_review','Schedule an eligibility review']]:[])];
+ const id='<input type="hidden" name="contactId" value="'+e(item.id)+'"><input type="hidden" name="version" value="'+e(retained?.version||0)+'">';
+ return panel('Retention plan and hold','This records decisions only. It does not close an account, delete documents, or authorize disposal.',
+  '<p>'+e(retentionPlanSummary(retained))+'</p>'+
+  (opts.length?form('privacy-retention-plan',id+options('Retention plan action','action',opts)+
+   textarea('Reason for this decision','reason','Explain the reason and any approval basis')+
+   field('Internal policy or hold evidence','evidence','text','Approved source reference')+
+   (!held&&isRoot?field('Eligibility review date in UTC, if scheduling','reviewDate','date','',false)+
+    '<label class="field"><input type="checkbox" name="policyChecked"> For a scheduled review, I checked this date against approved policy evidence.</label>':''),
+   'Record retention plan change'):''));
 }
 function directCompose(id,people){
  const p=people.find(x=>x.id===id);if(!p)return '';
@@ -2383,10 +2431,32 @@ async function submit(name,formNode){
   await api('/administration/public-contacts/'+encodeURIComponent(data.contactId)+'/privacy-review',{method:'POST',body:{reviewVersion:Number(data.reviewVersion),decision:data.decision,summary:data.summary,evidence:data.evidence||''}});
   return 'Privacy review recorded. No data has been erased.';
  }
+ if(name==='privacy-retention-plan'){
+  await api('/administration/public-contacts/'+encodeURIComponent(data.contactId)+'/retention-plan',
+   {method:'POST',body:{version:Number(data.version),action:data.action,reason:data.reason,
+    evidence:data.evidence,reviewDate:data.reviewDate||'',policyChecked:data.policyChecked==='on'}});
+  return 'Retention plan recorded. No account was closed and nothing was deleted.';
+ }
+ if(name==='privacy-record-preview'){
+  state.privateRecordPreview=null;
+  const r=await api('/administration/public-contacts/'+encodeURIComponent(data.contactId)+'/privacy-record-preview',
+   {method:'POST',body:{kind:data.kind,reference:data.reference.trim()}});
+  state.privateRecordPreview={...r,caseId:data.contactId,actorId:state.account?.id};
+  return 'Exact source loaded. Decide what can be disclosed.';
+ }
+ if(name==='privacy-record-approve'){
+  await api('/administration/public-contacts/'+encodeURIComponent(data.contactId)+'/privacy-review',
+   {method:'POST',body:{decision:'authored_record_ready',kind:data.kind,reference:data.reference,
+    sourceVersion:data.sourceVersion,reviewVersion:Number(data.reviewVersion),
+    excerpt:data.excerpt,summary:data.summary,evidence:data.evidence,checked:data.checked==='on'}});
+  state.privateRecordPreview=null;
+  return 'Exact personal record approved. Other records and raw files are not included.';
+ }
  if(name==='privacy-copy'){
   const r=await api('/profile/privacy-requests/'+encodeURIComponent(data.reference)+'/copy',{method:'POST',body:{password:data.password,page:Number(data.page||1)}});
   const href=URL.createObjectURL(new Blob([JSON.stringify(r,null,2)],{type:'application/json'}));
-  const link=document.createElement('a');link.href=href;link.download='IPS-personal-copy-'+r.page+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(href),30000);
+  const link=document.createElement('a');link.href=href;link.download=r.approvedRecord?'IPS-approved-personal-record.json':'IPS-personal-copy-'+r.page+'.json';link.click();setTimeout(()=>URL.revokeObjectURL(href),30000);
+  if(r.approvedRecord)return 'Approved personal record downloaded. No other records were included.';
   return r.hasNext?'Copy page '+r.page+' downloaded. Request the next page for more submitted briefs.':'Copy downloaded. Other records remain subject to the separate Governance review.';
  }
  if(name==='privacy-request'){
@@ -2485,7 +2555,7 @@ document.addEventListener('click',async ev=>{
    const result=await api('/review/enter',{method:'POST',body:{role:id}});
    const expectedRole=id.startsWith('manager-')?'manager':id.startsWith('staff-')?'staff':id;
     const verified=await confirmedReviewSession(expectedRole,result.account?.id);
-   state.account=verified;state.page='workspace';state.tab='overview';
+   state.privateRecordPreview=null;state.account=verified;state.page='workspace';state.tab='overview';
    state.opened='';state.rootLens=null;state.reviewSwitchOpen=false;
    state.message='';state.error='';state.backStack=[];
    if(state.rootEntry&&expectedRole!=='root'){location.replace('/');return;}
@@ -2642,7 +2712,7 @@ if(act==='service'){remember();state.service=id;state.page='service';serviceDeta
   anchor.insertAdjacentHTML('afterend','<div class="panel mt">'+markup+'</div>');return}
  setBusy(true);
  try{
-  if(act==='logout'){await api('/auth/logout',{method:'POST'});state.backStack=[];state.account=null;state.rootLens=null;state.page=state.rootEntry?'root-login':'home';state.opened='';state.tab='overview';}
+  if(act==='logout'){await api('/auth/logout',{method:'POST'});state.privateRecordPreview=null;state.backStack=[];state.account=null;state.rootLens=null;state.page=state.rootEntry?'root-login':'home';state.opened='';state.tab='overview';}
   else if(['root-takeover','root-takeover-assigned','root-takeover-offer'].includes(act)){
    if(act==='root-takeover-assigned'&&!window.confirm(
     'This will replace the assigned Specialist and notify them. Take over this job?'))return;
