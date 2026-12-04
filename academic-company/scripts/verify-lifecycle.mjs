@@ -1222,6 +1222,25 @@ try{
   await call('/academic/files/'+academicFileId,{cookie:studentCookie},403);
   await call('/academic/commissions/'+commissionId+'/quality',withAuth(staffCookie,{decision:'approve',note:'Looks academically correct.'}),403);
  });
+ await assertCheck('Specialist withdraws the exact mistaken draft before QA and submits the actual replacement',async()=>{
+  const original=academicFileId,c=db.collection('academic_commissions'),f=db.collection('academic_private_files');
+  const before=await c.findOne({id:commissionId});
+  const endpoint='/academic/commissions/'+commissionId+'/withdraw-draft';
+  const body={fileId:original,reason:'Fictional draft was uploaded by mistake; a corrected document follows.',confirmed:true};
+  for(const cookie of [studentCookie,rootCookie,managerCookie,staffCookie])await call(endpoint,withAuth(cookie,body),403);
+  await call(endpoint,withAuth(specialistCookie,{...body,fileId:'stale-draft'}),409);
+  await call(endpoint,withAuth(specialistCookie,body));
+  await call(endpoint,withAuth(specialistCookie,body),409);
+  const withdrawn=await c.findOne({id:commissionId});
+  assert.equal(withdrawn.status,'correction_requested');assert.equal(withdrawn.pendingFileId,undefined);
+  assert.equal(withdrawn.revisionCount,before.revisionCount);assert.equal(withdrawn.releasedFileId,before.releasedFileId);
+  assert.equal(withdrawn.draftWithdrawalHistory[0].fileId,original);assert.ok(await f.findOne({id:original}));
+  await call('/academic/files/'+original,{cookie:studentCookie},403);
+  academicFileId=(await upload('Replacement draft for actual IPS QA: verify references and clarify academic paper limitations.')).data.submissionId;
+  assert.notEqual(academicFileId,original);
+  await call('/academic/commissions/'+commissionId+'/quality',withAuth(rootCookie,{fileId:original,decision:'approve',note:'Stale review of a withdrawn document must be rejected.'}),409);
+  console.log('SCENARIO WITNESS W07: owner withdraws mistaken private draft; stale QA denied and scanner-gated replacement enters review');
+ });
  await assertCheck('Root QA returns substantive corrections; Specialist resubmits with actual bytes',async()=>{
   const qualityRoute='/academic/commissions/'+commissionId+'/quality';
   const findings=['referencing_style','unverifiable_reference','suspected_fabricated_findings','plagiarism_concern','outside_agreed_scope','document_formatting'];
@@ -1311,6 +1330,54 @@ try{
   assert.equal(rejected.status,403,'Student must never download the QA-rejected academic draft');
   const released=await fetch(url+'/api/academic/files/'+corrected.data.submissionId,{headers:{Cookie:studentCookie}});
   assert.equal(released.status,200);assert.ok((await released.text()).startsWith('Corrected nursing'));
+ });
+ await assertCheck('IPS withdraws exactly one mistaken delivery and releases a newly reviewed replacement without consuming a client revision',async()=>{
+  const c=db.collection('academic_commissions'),files=db.collection('academic_private_files');
+  const original=await c.findOne({id:commissionId});
+  const fileId=original.releasedFileId;
+  const endpoint='/academic/commissions/'+commissionId+'/recall-delivery';
+  const studentDecision='/academic/commissions/'+commissionId+'/student-decision';
+  const note='Fictional quality incident: withdraw the wrong document and obtain a fresh independent review.';
+  const body={fileId,reason:note,confirmed:true};
+  for(const cookie of [studentCookie,specialistCookie,managerCookie,staffCookie])await call(endpoint,withAuth(cookie,body),403);
+  await call(endpoint,withAuth(rootCookie,{...body,confirmed:false}),400);
+  await call(endpoint,withAuth(rootCookie,{...body,fileId:'stale-delivery-id'}),409);
+  await call('/academic/files/'+fileId,{cookie:studentCookie});
+  const {establishSupportContext,disputedQualityArtifact}=await import('../src/support-context.mjs');
+  const student={id:original.studentId,role:'student'};
+  const disputeInput={recordKind:'commission',recordReference:commissionId,documentReference:fileId};
+  const supportDb={projects:c,files};
+  const dispute=await establishSupportContext(supportDb,'quality_dispute',disputeInput,student);
+  assert.equal(dispute.fileId,fileId);
+  const attempts=await Promise.all([request(endpoint,withAuth(rootCookie,body)),request(endpoint,withAuth(rootCookie,body))]);
+  assert.deepEqual(attempts.map(x=>x.status).sort((a,b)=>a-b),[200,409]);
+  const withdrawn=await c.findOne({id:commissionId});
+  assert.equal(withdrawn.status,'correction_requested');assert.equal(withdrawn.releasedFileId,undefined);
+  assert.equal(withdrawn.pendingFileId,undefined);assert.equal(withdrawn.revisionCount,original.revisionCount);
+  assert.equal(withdrawn.paymentStatus,original.paymentStatus);assert.equal(withdrawn.assignmentVersion,original.assignmentVersion);
+  assert.equal(withdrawn.deliveryRecallHistory.length,1);assert.equal(withdrawn.deliveryRecallHistory[0].fileId,fileId);
+  assert.deepEqual(withdrawn.qaReviewHistory,original.qaReviewHistory);
+  assert.equal(await establishSupportContext(supportDb,'quality_dispute',disputeInput,student),false);
+  assert.equal((await disputedQualityArtifact(supportDb,{supportContext:dispute,ownerId:student.id,ownerRole:'student'},withdrawn)).id,fileId);
+  assert.equal(await disputedQualityArtifact(supportDb,{supportContext:dispute,ownerId:'another-student',ownerRole:'student'},withdrawn),null);
+  assert.ok(await files.findOne({id:fileId,commissionId}),'retain the withdrawn bytes for authorized investigation');
+  await call('/academic/files/'+fileId,{cookie:studentCookie},403);
+  for(const path of ['/academic/commissions/'+commissionId+'/files','/operations/'+commissionId+'/files']){
+   const list=await call(path,{cookie:studentCookie});assert.ok(!list.data.files.some(f=>f.id===fileId));
+  }
+  await call(studentDecision,withAuth(studentCookie,{fileId,decision:'accept'}),409);
+  const studentView=await call('/academic/commissions/'+commissionId,{cookie:studentCookie});
+  assert.ok(studentView.data.commission.lastDeliveryRecallAt);
+  assert.ok(!JSON.stringify(studentView.data).includes(note),'private recall reason must not be disclosed');
+  const replacement=await upload('Independent review of the corrected fictional nursing academic support delivery.');
+  const replacementId=replacement.data.submissionId,qa='/academic/commissions/'+commissionId+'/quality';
+  await call('/academic/files/'+replacementId,{cookie:studentCookie},403);
+  await call(qa,withAuth(rootCookie,{fileId,decision:'approve',note:'Stale QA cannot reinstate the recalled file.'}),409);
+  await call(qa,withAuth(rootCookie,{fileId:replacementId,decision:'approve',note:'Independent QA confirmed the replacement is the correct document.'}));
+  await call('/academic/files/'+replacementId,{cookie:studentCookie});
+  await call('/academic/files/'+fileId,{cookie:studentCookie},403);
+  await call(endpoint,withAuth(rootCookie,body),409);
+  console.log('SCENARIO WITNESS D05: active wrong-delivery recall, private authorized retention, no revision consumed and new QA-bound release');
  });
  await assertCheck('Student requests revision; Specialist returns final file; Root QA approves; student accepts',async()=>{
   const initialDelivery=(await db.collection('academic_commissions').findOne({id:commissionId})).releasedFileId;

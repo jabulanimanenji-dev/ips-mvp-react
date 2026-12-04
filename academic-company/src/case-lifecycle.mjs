@@ -76,6 +76,37 @@ export function qualityTransition(row,file,actor,decision,note,at,sandbox,review
  return {filter,update:{$set:set,$push:{qaReviewHistory:reviewed},
   ...(approved?{$addToSet:{releasedFileHistory:file.id},$unset:{qaOpenFindings:''}}:{})},qaMode,reviewed};
 }
+// A submitting actor can withdraw its own current draft before QA. Retain all
+// earlier approved deliveries and keep existing open QA findings actionable.
+export function withdrawDraftTransition(row,file,actor,note,at){
+ if(row?.status!=='qa_pending'||!file||file.id!==row.pendingFileId||
+  file.commissionId!==row.id||file.id===row.releasedFileId||
+  !deliverableMatches(row,file,true)||!row.paymentStatus||row.paymentStatus==='not_collected')return null;
+ const ownRoot=actor?.role==='root'&&row.fulfilmentMode==='root'&&file.rootSubmission===true;
+ const ownSpecialist=actor?.role==='specialist'&&row.specialistId===actor.id&&file.uploadedBy===actor.id;
+ if(!ownRoot&&!ownSpecialist)return null;
+ return {filter:{id:row.id,status:'qa_pending',...assignmentWorkFence(row),
+  qaOwnerId:exactField(row,'qaOwnerId'),qaOpenFindings:exactField(row,'qaOpenFindings')},
+  update:{$set:{status:'correction_requested',updatedAt:at,
+   milestones:updatedMilestones(row,{'Academic quality assurance':'pending'},at)},
+  $unset:{pendingFileId:'',qaSubmittedAt:''},
+  $push:{draftWithdrawalHistory:{fileId:file.id,sha256:file.sha256||'',actorId:actor.id,note,at}}}};
+}
+// A mistaken active release is distinct from a client's included revisions.
+// Retain the immutable artifact and prior QA decision; revoke client access
+// and require an independently reviewed replacement in the same case.
+export function recallDeliveryTransition(row,file,actor,note,at){
+ if(row?.status!=='client_delivery'||actor?.role!=='root'||!file||
+  file.id!==row.releasedFileId||file.commissionId!==row.id||
+  !row.paymentStatus||row.paymentStatus==='not_collected')return null;
+ return {filter:{id:row.id,status:'client_delivery',...assignmentWorkFence(row),
+  releasedFileId:file.id,deliveryReleasedAt:exactField(row,'deliveryReleasedAt')},
+  update:{$set:{status:'correction_requested',lastDeliveryRecallAt:at,updatedAt:at,
+   milestones:updatedMilestones(row,{'Academic quality assurance':'pending','Secure final delivery':'pending'},at)},
+  $unset:{pendingFileId:'',releasedFileId:'',deliveryReleasedAt:'',qaDecision:'',qaNote:'',qaReviewer:'',qaMode:''},
+  $pull:{releasedFileHistory:file.id},
+  $push:{deliveryRecallHistory:{fileId:file.id,sha256:file.sha256||'',actorId:actor.id,note,at}}}};
+}
 export function clientDecisionTransition(row,file,actor,decision,note,at,rootOperatorId){
  if(row?.status!=='client_delivery'||row.studentId!==actor.id||
   row.paymentStatus==='not_collected'||!file||file.id!==row.releasedFileId||

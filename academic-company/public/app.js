@@ -1413,6 +1413,13 @@ async function commissionDetail(p,a){
   (r.findings?.length?'<p><strong>Findings:</strong> '+findingText(r.findings)+'</p>':'')+
   (r.resolvedFindings?.length?'<p><strong>Reviewed corrections:</strong> '+findingText(r.resolvedFindings)+'</p>':'')+'<p>'+e(r.note)+'</p></article>').join('');
  if((canQuality||specialist)&&qaTrail)actions+=panel('Document-specific quality review history','Each recorded review belongs to the exact submitted artifact. Concerns require human assessment and are not automatic misconduct findings.',qaTrail);
+ if(!assisted&&(specialist||directRoot&&p.fulfilmentMode==='root')&&p.status==='qa_pending'&&pendingReview)
+  actions+='<details class="optional-root-tools"><summary>Withdraw a mistaken draft</summary>'+
+   reviewDocument(pendingReview)+form('withdraw-draft','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
+    '<input type="hidden" name="fileId" value="'+e(pendingReview.id)+'">'+
+    textarea('Private reason','reason','Explain why this draft should not be reviewed')+
+    '<label class="check"><input type="checkbox" name="confirmed" required> Confirm withdrawal of this exact draft from review. This does not affect an earlier approved delivery.</label>',
+    'Withdraw draft before review')+'</details>';
  if(canQuality&&p.status==='qa_pending'&&pendingReview)
   actions+=panel(p.fulfilmentMode==='root'?'Root-supervised release review':'Academic quality review',
    p.fulfilmentMode==='root'?'If Nyoro prepared this deliverable, the release is recorded as a supervised exception—not independent QA.':'Approve or request corrections before Student delivery.',
@@ -1426,6 +1433,15 @@ async function commissionDetail(p,a){
      '<label class="check field full"><input type="checkbox" name="findingsResolved"> I reviewed the corrected artifact and verified each outstanding finding is resolved (approval only).</label>':'')+
     textarea('Review note','note','Document the evidence, required corrections or how previous findings were resolved'),
     'Record QA decision'));
+ if(directRoot&&p.status==='client_delivery'&&releasedReview)
+  actions+='<details class="optional-root-tools"><summary>Withdraw a mistaken delivery</summary>'+
+   reviewDocument(releasedReview)+form('recall-delivery','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
+    '<input type="hidden" name="fileId" value="'+e(releasedReview.id)+'">'+
+    textarea('Private reason','reason','Record the correction needed; do not copy private document contents')+
+    '<label class="check"><input type="checkbox" name="confirmed" required> Confirm withdrawal of this exact file from the Student workspace. Copies already downloaded cannot be removed.</label>',
+    'Withdraw delivery and return to correction')+'</details>';
+ if(student&&p.lastDeliveryRecallAt&&!p.releasedFileId)
+  actions+=panel('A delivery is being corrected','IPS removed the file from this workspace and will send an updated delivery after quality review. This does not use a revision round.','');
  if(student&&canSimulate&&p.status==='client_delivery'&&releasedReview)
   actions+=panel('Review delivered work','The approved file is ready to download.',
    reviewDocument(releasedReview)+form('student-decision','<input type="hidden" name="commissionId" value="'+e(p.id)+'">'+
@@ -2102,6 +2118,14 @@ async function submit(name,formNode){
   return 'Document securely submitted for independent IPS quality review.';
  }
  if(name==='quality'){await api('/academic/commissions/'+encodeURIComponent(id)+'/quality',{method:'POST',operator:state.account?.role==='root',body:{...data,findings:data.qaFinding||[],findingsResolved:data.findingsResolved==='on'}});return 'Academic QA decision recorded and responsible parties notified.'}
+ if(name==='withdraw-draft'){await api('/academic/commissions/'+encodeURIComponent(id)+'/withdraw-draft',
+  {method:'POST',operator:state.account?.role==='root',body:{fileId:data.fileId,reason:data.reason,confirmed:data.confirmed==='on'}});
+  return 'The draft was withdrawn from review. You can now submit the correct document.';
+ }
+ if(name==='recall-delivery'){await api('/academic/commissions/'+encodeURIComponent(id)+'/recall-delivery',
+  {method:'POST',operator:true,body:{fileId:data.fileId,reason:data.reason,confirmed:data.confirmed==='on'}});
+  return 'The withdrawn file is no longer available to the Student. A replacement must pass QA.';
+ }
  if(name==='student-decision'){await api('/academic/commissions/'+encodeURIComponent(id)+'/student-decision',{method:'POST',body:data});return 'Your academic delivery decision is saved.'}
  if(name==='commission-message'){await api('/academic/commissions/'+encodeURIComponent(id)+'/messages',{method:'POST',body:data});return 'Message sent and attached to this academic job.'}
  if(name==='support'){const r=await api('/support',{method:'POST',body:data});state.supportDraft=null;

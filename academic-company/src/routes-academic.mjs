@@ -9,7 +9,7 @@ import {SPECIALIST_AGREEMENT_VERSION} from './specialist-agreement.mjs';
 import {reviewedVersion,quoteDecisionPlan,sameQuoteDecision,ensureAcceptedCommission,reconcileUnpaidWithdrawal} from './quote-commission.mjs';
 import {caseStaffScope,caseFilter} from './case-access.mjs';
 import {persistNewDocument,uncertainDocumentIncident} from './document-persistence.mjs';
-import {qaFindingPlan,qualityTransition,clientDecisionTransition,studentDocumentVisible,specialistDocumentVisible,exactField,reviewedArtifactMatches,updatedMilestones,assignmentWorkFence,documentAssignment} from './case-lifecycle.mjs';
+import {qaFindingPlan,qualityTransition,withdrawDraftTransition,recallDeliveryTransition,clientDecisionTransition,studentDocumentVisible,specialistDocumentVisible,exactField,reviewedArtifactMatches,updatedMilestones,assignmentWorkFence,documentAssignment} from './case-lifecycle.mjs';
 import {reserveSpecialistCapacity,releaseReservation,reservationFilter,syncSpecialistCapacity} from './assignment-recovery.mjs';
 import {scopeFeasibility} from './specialist-continuity.mjs';
 import {validAcademicReference} from './support-context.mjs';
@@ -30,10 +30,11 @@ export function registerAcademicRoutes(ctx){
  };
  const commissionView=(p,a)=>{
   const x=publicDocument(p);
-  if(a?.role!=='root')delete x.assignmentReplacementHistory;
+  if(a?.role!=='root'){delete x.assignmentReplacementHistory;delete x.deliveryRecallHistory;}
   if(a?.role!=='root'&&a?.department!=='academic_delivery')delete x.specialistCoverageHistory;
   if(a?.role!=='root'&&a?.department!=='academic_delivery'&&!(a?.role==='specialist'&&x.specialistCoverageRequest?.specialistId===a.id))delete x.specialistCoverageRequest;
   if(['student','specialist'].includes(a?.role)){
+   delete x.draftWithdrawalHistory;
    delete x.holdHistory;
    if(x.operationalHold)x.operationalHold={previousStatus:x.operationalHold.previousStatus,at:x.operationalHold.at};
   }
@@ -845,6 +846,24 @@ export function registerAcademicRoutes(ctx){
   res.status(201).json({success:true,submissionId:id,checksum:sha256,
    byteLength:buffer.length,storage:'private_gridfs'});
  }));
+ app.post('/api/academic/commissions/:id/withdraw-draft',wrap(async(req,res)=>{
+  if(!authorize(req,res,['specialist','root']))return;
+  if(req.rootOperatorId)return denial(res);
+  const note=typeof req.body?.reason==='string'?req.body.reason.trim():'';
+  if(note.length<15||note.length>1700||req.body?.confirmed!==true)
+   return res.status(400).json({error:'Confirm withdrawal of this exact draft and provide a reason.'});
+  const current=await db.projects.findOne({id:req.params.id});
+  if(!current||!(specialistOwner(req.actor,current)||req.actor.role==='root'&&current.fulfilmentMode==='root'))return denial(res);
+  if(current.status!=='qa_pending'||!reviewedArtifactMatches(req.body?.fileId,current.pendingFileId))
+   return res.status(409).json({error:'This draft is no longer pending review. Reload the case before acting.'});
+  const file=await db.files.findOne({id:current.pendingFileId,commissionId:current.id},{projection:{fileData:0}});
+  const plan=withdrawDraftTransition(current,file,req.actor,note,now());
+  if(!plan)return res.status(409).json({error:'Only the original submitter can withdraw this pending draft.'});
+  const changed=await db.projects.findOneAndUpdate(plan.filter,plan.update,{returnDocument:'after'});
+  if(!changed)return res.status(409).json({error:'Review, responsibility or assignment changed. Reload the case before acting.'});
+  await audit(req.actor,'academic_deliverable_draft_withdrawn',changed.id,{fileId:file.id,sha256:file.sha256||''});
+  res.json({commission:commissionView(changed,req.actor)});
+ }));
  app.post('/api/academic/commissions/:id/quality',wrap(async(req,res)=>{
   if(!authorize(req,res,['root','manager']))return;
   if(req.actor.role==='manager'&&req.actor.department!=='quality_assurance')
@@ -870,6 +889,26 @@ export function registerAcademicRoutes(ctx){
   await notify(decision==='approve'?p.studentId:p.specialistId||rootEmail,
    'IPS academic quality review '+(decision==='approve'?'approved delivery':'requested corrections')+' on '+p.id,'quality');
   res.json({commission:commissionView(p,req.actor)});
+ }));
+ app.post('/api/academic/commissions/:id/recall-delivery',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root']))return;
+  if(req.rootOperatorId)return denial(res);
+  const note=typeof req.body?.reason==='string'?req.body.reason.trim():'';
+  if(note.length<15||note.length>1700||req.body?.confirmed!==true)
+   return res.status(400).json({error:'Confirm withdrawal of this exact delivery and give a documented reason.'});
+  const current=await db.projects.findOne({id:req.params.id,status:'client_delivery'});
+  if(!current||!reviewedArtifactMatches(req.body?.fileId,current.releasedFileId))
+   return res.status(409).json({error:'The current delivery changed or was already accepted. Reload before withdrawing it.'});
+  const file=await db.files.findOne({id:current.releasedFileId,commissionId:current.id},
+   {projection:{id:1,commissionId:1,sha256:1}});
+  const plan=recallDeliveryTransition(current,file,req.actor,note,now());
+  if(!plan)return res.status(409).json({error:'Only the exact approved delivery awaiting a Student decision can be withdrawn.'});
+  const changed=await db.projects.findOneAndUpdate(plan.filter,plan.update,{returnDocument:'after'});
+  if(!changed)return res.status(409).json({error:'The delivery or case responsibility changed. Reload before acting.'});
+  await audit(req.actor,'academic_deliverable_recalled',changed.id,{fileId:file.id,sha256:file.sha256||''});
+  await notify(changed.studentId,'An academic delivery was withdrawn for correction. Open your IPS workspace for next steps.','quality');
+  if(changed.specialistId)await notify(changed.specialistId,'An academic delivery needs replacement. Open your IPS workspace for next steps.','quality');
+  res.json({commission:commissionView(changed,req.actor)});
  }));
  app.post('/api/academic/commissions/:id/student-decision',wrap(async(req,res)=>{
   if(!authorize(req,res,['student']))return;

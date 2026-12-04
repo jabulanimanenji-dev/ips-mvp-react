@@ -89,8 +89,12 @@ export async function disputedQualityArtifact(db,t,record){
   if(!judgment||judgment.reviewerId!==c.filedQaReviewer)return null;
   return file;
  }
- if(record.studentId!==t.ownerId||![record.releasedFileId,...(record.releasedFileHistory||[])].includes(c.fileId))return null;
- return studentDocumentVisible(record,file)?file:null;
+ if(t.ownerRole!=='student'||record.studentId!==t.ownerId)return null;
+ // A dispute filed before a recall retains the exact digest-bound evidence for
+ // the independent review. This does not restore Student file access, and a
+ // new dispute cannot link a recalled file (establishSupportContext above).
+ const recalled=(record.deliveryRecallHistory||[]).some(r=>r.fileId===c.fileId&&r.sha256===c.filedFileSha256);
+ return recalled||studentDocumentVisible(record,file)?file:null;
 }
 const result=(code,summary,extra={})=>({code,summary,...extra});
 export async function checkStoredDocument(bucket,file){

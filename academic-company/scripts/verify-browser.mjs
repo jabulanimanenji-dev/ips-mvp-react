@@ -681,7 +681,7 @@ try{
   await overflow(specialistPage);
   await screen(specialistPage,'30-specialist-work-records');
  });
- await pass('Real Specialist browser submits a 6 MB document through GridFS',async()=>{
+ await pass('Real Specialist uploads a 6 MB draft through GridFS, withdraws it and submits a replacement',async()=>{
   const now=new Date(),id='IPS-A-CHROME-BINARY-'+Date.now().toString(36).toUpperCase();
   await mongo.db.collection('academic_commissions').insertOne({
    id,quoteId:'IPS-Q-CHROME-BINARY-'+Date.now().toString(36).toUpperCase(),
@@ -710,6 +710,24 @@ try{
   assert.equal(stored.byteLength,6*1024*1024);
   await overflow(specialistPage);
   await screen(specialistPage,'26-specialist-private-large-document');
+  await specialistPage.locator('summary').filter({hasText:'Withdraw a mistaken draft'}).click();
+  const withdraw=specialistPage.locator('form[data-form=withdraw-draft]');
+  assert.equal(await withdraw.locator('input[name=fileId]').inputValue(),stored.id);
+  await withdraw.locator('textarea[name=reason]').fill('Fictional test: remove the mistaken draft from the QA queue.');
+  await withdraw.locator('input[name=confirmed]').check();
+  const withdrawn=specialistPage.waitForResponse(r=>r.url()===origin+'/api/academic/commissions/'+id+'/withdraw-draft'&&r.request().method()==='POST');
+  await withdraw.getByRole('button',{name:'Withdraw draft before review'}).click();
+  assert.equal((await withdrawn).status(),200);
+  await specialistPage.getByText('The draft was withdrawn from review. You can now submit the correct document.').waitFor();
+  assert.equal((await mongo.db.collection('academic_commissions').findOne({id})).pendingFileId,undefined);
+  await screen(specialistPage,'68-specialist-withdrawn-draft');
+  await form.locator('select[name=purpose]').selectOption('deliverable');
+  await form.locator('input[name=upload]').setInputFiles({name:'qa-replacement-after-draft-withdrawal.txt',mimeType:'text/plain',buffer:Buffer.from('Fictional replacement submitted to the actual academic QA queue.')});
+  await form.getByRole('button',{name:'Upload document'}).click();
+  await specialistPage.getByText('Document securely submitted for independent IPS quality review.').waitFor();
+  const replacement=await mongo.db.collection('academic_commissions').findOne({id});
+  assert.equal(replacement.status,'qa_pending');assert.notEqual(replacement.pendingFileId,stored.id);
+  console.log('SCENARIO WITNESS W07: actual Specialist browser withdrew a GridFS draft and sent corrected bytes back to QA');
  });
  const rootPage=await pageOpen(false);
  await pass('Nyoro Root Administration governs students, specialists, academic queues, quality and finance',async()=>{
@@ -942,6 +960,35 @@ try{
   assert.equal(approved.qaReviewHistory[1].priorReviewFileId,before.pendingFileId);
   await overflow(rootPage);await screen(rootPage,'58-qa-corrected-artifact-resolution');
   console.log('SCENARIO WITNESS QA04 QA09: browser records concrete findings, blocks both premature and unconfirmed approval, preserves earlier exact artifact and reviews corrected version; Root-supervised exception remains labelled');
+ });
+ await pass('Root withdraws a mistaken active delivery in the workspace and the Student sees the correction state',async()=>{
+  const id='IPS-A-CHROME-QUICK-TAKEOVER',projects=mongo.db.collection('academic_commissions');
+  const original=await projects.findOne({id});
+  await rootPage.locator('summary').filter({hasText:'Withdraw a mistaken delivery'}).click();
+  const recall=rootPage.locator('form[data-form=recall-delivery]');
+  assert.equal(await recall.locator('input[name=fileId]').inputValue(),original.releasedFileId);
+  await recall.locator('textarea[name=reason]').fill('Fictional quality incident: withdraw the incorrect document and obtain a new review.');
+  await recall.locator('input[name=confirmed]').check();
+  const posted=rootPage.waitForResponse(r=>r.url()===origin+'/api/academic/commissions/'+id+'/recall-delivery'&&r.request().method()==='POST');
+  await recall.getByRole('button',{name:'Withdraw delivery and return to correction'}).click();
+  assert.equal((await posted).status(),200);
+  await rootPage.getByText('The withdrawn file is no longer available to the Student. A replacement must pass QA.').waitFor();
+  const updated=await projects.findOne({id});
+  assert.equal(updated.status,'correction_requested');assert.equal(updated.revisionCount,original.revisionCount);
+  assert.ok(!updated.releasedFileId);
+  const studentDownload=await studentPage.request.get(origin+'/api/academic/files/'+original.releasedFileId);
+  assert.equal(studentDownload.status(),403);
+  const studentRecall=await pageOpen(false,undefined,await studentPage.context().storageState());
+  await studentRecall.goto(origin+'/',{waitUntil:'domcontentloaded'});
+  await studentRecall.locator('.sidebar').getByRole('button',{name:'My academic work',exact:true}).click();
+  const lookup=studentRecall.locator('form[data-form=open-academic-reference]');
+  await lookup.locator('input[name=reference]').fill(id);
+  await lookup.getByRole('button',{name:'Retrieve retained job'}).click();
+  await studentRecall.getByRole('heading',{name:'A delivery is being corrected'}).waitFor();
+  assert.equal(await studentRecall.locator('a[download][href="/api/academic/files/'+original.releasedFileId+'"]').count(),0);
+  await overflow(studentRecall);await screen(studentRecall,'67-student-withdrawn-delivery-status');
+  await overflow(rootPage);await screen(rootPage,'66-root-withdraw-mistaken-delivery');
+  console.log('SCENARIO WITNESS D05: actual Root recall control, exact artifact, persisted correction state and stale Student download denied');
  });
  await pass('Root takeover of a pending Specialist offer confirms withdrawal and stops later acceptance',async()=>{
   const id='IPS-A-CHROME-PENDING-OFFER';
