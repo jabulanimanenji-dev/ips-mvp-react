@@ -3,7 +3,7 @@ const root=document.getElementById('app');
 // Discard stale asynchronous workroom results after a role, tab or case transition.
 let workEpoch=0;
 const state={account:null,catalogue:null,page:'home',category:'all',registerRole:'student',service:'',tab:'overview',opened:'',personDecision:null,
- message:'',error:'',busy:false,workPage:0,backStack:[],linkedCommission:'',isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewRoles:[],reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestVerification:null,guestOfferLink:null,guestOffer:null,guestOfferError:'',guestReferenceLink:null,guestReferenceUpload:null,guestReferenceError:'',supportDraft:null,contactPage:1,contactKind:'general'};
+ message:'',error:'',busy:false,workPage:0,backStack:[],linkedCommission:'',isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewRoles:[],reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestVerification:null,guestOfferLink:null,guestOffer:null,guestOfferError:'',guestReferenceLink:null,guestReferenceUpload:null,guestReferenceError:'',supportDraft:null,contactPage:1,contactKind:'general',reportDays:30,reportFocus:''};
 const setBusy=value=>{state.busy=value;root.dataset.ipsBusy=String(value)};
 setBusy(false);
 // Every screen has a Back control. Native browser Back restores the same in-app context.
@@ -448,7 +448,7 @@ function departmentsForRole(a){
   ['quotes','Enquiries'],['students','Students'],['specialists','Specialists'],
   ['commissions','Academic jobs'],['quality','Quality review'],['root-students','Student workspace'],
   ['root-specialists','Specialist workspace'],['workforce','Team & managers'],
-  ['finance','Finance'],['support','Support'],['audit','Audit']];
+  ['finance','Finance'],['support','Support'],['audit','Audit'],['reports','Reports']];
  const t=[['overview','Overview'],['inbox','Inbox & messages'],['notifications',a.department==='communications'?'Updates & delivery':'Updates'],['queues','My queue']];
  if(['client_relations','specialist_network','governance'].includes(a.department))t.push(['contacts','Public contacts']);
  t.push(['support','Support']);
@@ -499,7 +499,8 @@ function work(){
   'root-specialists':'Inspect an approved Specialist workspace while preserving that person’s identity and professional consent.',
   workforce:'Appoint accountable department managers, invite staff and govern individual authority.',
   finance:'Distinguish accepted quotes and proposed Specialist fees from real payments and issued receipts.',
-  audit:'Review recorded company decisions, permissions and security-sensitive operations.'
+  audit:'Review recorded company decisions, permissions and security-sensitive operations.',
+  reports:'Compare company workload, overdue responsibilities and recorded completions without exposing private case contents.'
  };
  const oversight=state.rootLens?'<div class="root-assist"><div><span class="kicker">NYORO ROOT ADMINISTRATION / ASSISTED WORKSPACE</span><strong>Currently viewing '+e(a.role==='student'?'Student / Researcher':'Academic Specialist')+' · '+e(a.username||a.name)+'</strong><p>Operating under Nyoro Root authority. Every assisted action is audited.</p></div><div class="root-assist-controls"><label class="field">Switch '+e(a.role==='student'?'Student':'Specialist')+' without another login<select data-root-target>'+state.rootLens.directory.map(p=>'<option value="'+e(p.id)+'"'+(p.id===a.id?' selected':'')+'>'+e(p.username||p.name)+' · '+e(p.id)+'</option>').join('')+'</select></label>'+b('Return to Nyoro Root','root-lens-exit','','primary')+'</div></div>':'';
  shell('<div class="workspace"><aside class="sidebar"><div class="nav-label">IPS ACADEMIC COMPANY</div>'+tabs.map(t=>navData(t[0],t[1],state.tab)).join('')+
@@ -560,6 +561,7 @@ const record=(heading,desc,id,stage,buttons='',decision='')=>'<article class="re
 async function loadTab(activeEpoch){
  const a=state.rootLens?.account||state.account,tab=state.tab;
  const target=root.querySelector('#workbody');if(!target)return;
+ const reportFocus=state.reportFocus;state.reportFocus='';
  const rootAssisted=!!state.rootLens,canSimulate=!rootAssisted||state.isEvaluation;
  try{
  let html='';
@@ -598,7 +600,34 @@ async function loadTab(activeEpoch){
     b('Open academic jobs','tab-commissions')+'</div>')+
    (a.role==='root'?panel('People & staffing','Students and Specialists are managed separately.',
     '<div class="case-actions">'+b('Manage Students','tab-students')+
-     b('Manage Specialists','tab-specialists')+b('Team','tab-workforce')+'</div>'):'')+'</div>';
+     b('Manage Specialists','tab-specialists')+b('Team','tab-workforce')+'</div>')+
+    panel('Company reports','Compare department workload, overdue responsibilities and completed academic jobs.',
+     '<div class="case-actions">'+b('Open Reports','tab-reports','','primary')+'</div>'):'')+'</div>';
+ }else if(tab==='reports'&&a.role==='root'&&!rootAssisted){
+  const report=await api('/administration/reports?days='+state.reportDays);
+  const utc=value=>new Date(value).toISOString().replace('T',' ').slice(0,16)+' UTC';
+  const days=[7,30,90].map(d=>'<button type="button" class="small '+(d===report.days?'primary':'quiet')+
+   '" data-action="report-period" data-id="'+d+'" aria-pressed="'+(d===report.days)+'">Last '+d+' days</button>').join('');
+  const summary=(name,count,label,attention,description)=>panel(name,description,
+   '<p><strong>'+e(count)+'</strong> '+e(label)+'</p><p><strong>'+e(attention.count)+'</strong> '+e(attention.label)+'</p>');
+  html=panel('Completed academic jobs','Recorded Student acceptance only. This is not a payment or revenue report.',
+   '<div class="case-actions" role="group" aria-label="Completion reporting period">'+days+'</div>'+
+   '<p class="subtle">'+e(utc(report.since))+' to '+e(utc(report.asOf))+'</p>'+
+   '<p class="report-total"><strong>'+e(report.completedInPeriod)+'</strong> accepted deliveries in this period</p>'+
+   (report.completedWithoutDate?'<p>'+e(report.completedWithoutDate)+' completed jobs have no recorded completion date and are excluded from the period.</p>':'')+
+   '<div class="case-actions">'+b('Refresh report','report-refresh','','small quiet')+'</div>')+
+   panel('Current operating workload','Current counts across all records, not limited to the rows shown in the queues. The completion period above does not change this snapshot.',
+    '<p class="subtle">Checked '+e(utc(report.asOf))+' · Categories may overlap. Do not add them to estimate unique cases.</p>'+
+    '<div class="case-actions">'+b('Open actionable queues','tab-queues','','primary')+'</div>')+
+   '<div class="ops-grid">'+[
+    summary('Client Relations · Intake',report.intake.total,'new enquiries',{count:report.intake.overdue,label:'past the 10-minute intake target'},'Written requests waiting for first review.'),
+    summary('Academic Delivery',report.delivery.total,'in the active delivery stages',{count:report.delivery.overdue,label:'past an agreed delivery date'},report.delivery.waitingAssignment+' await assignment to a Specialist.'),
+    summary('Quality Assurance',report.quality.total,'waiting for quality review',{count:report.quality.overdue,label:'waiting more than 24 hours'},'Unreleased academic work awaiting independent review.'),
+    summary('Client Relations · Follow-up',report.studentDecision.total,'awaiting Student decision',{count:report.studentDecision.overdue,label:'waiting more than 24 hours'},'Released documents. A late reply does not count as acceptance.'),
+    summary('Student and Specialist Support',report.support.total,'open support cases',{count:report.support.overdue,label:'open and unchanged for more than 4 hours'},'Ordinary and confidential support are combined as counts only.'),
+    panel('Communications','Failed, suppressed or uncertain written delivery that needs attention.',
+     '<p><strong>'+e(report.communications.deliveryExceptions)+'</strong> delivery exceptions</p>')
+   ].join('')+'</div>';
  }else if(tab==='inbox'){
   const lookup=new URLSearchParams({page:String(state.inboxPage),
    pageSize:'50',search:state.inboxQuery});
@@ -1065,6 +1094,7 @@ async function loadTab(activeEpoch){
  if(activeEpoch===workEpoch&&current===target){
    current.innerHTML=html;filterWorklist();
    current.dataset.loadedAccount=a.id;current.dataset.loadedTab=tab;
+   if(tab==='reports'&&reportFocus)current.querySelector(reportFocus)?.focus();
   }
  }catch(err){const current=root.querySelector('#workbody');if(activeEpoch===workEpoch&&current===target){
   current.innerHTML='<div class="notice error" role="alert">'+e(err.message)+'</div>';
@@ -2503,6 +2533,19 @@ document.addEventListener('click',async ev=>{
  // Back inside a case closes that case and returns to its SAME worklist.
  // Global Back remains the explicit browser-history navigation control.
  if(act==='close-case'){state.opened='';state.message='';state.error='';render();return}
+ if(['report-period','report-refresh'].includes(act)){
+  if(state.account?.role!=='root'||state.rootLens||state.tab!=='reports')return;
+  if(act==='report-period'){
+   if(![7,30,90].includes(Number(id)))return;
+   state.reportDays=Number(id);
+   state.reportFocus='button[data-action="report-period"][data-id="'+state.reportDays+'"]';
+  }else state.reportFocus='button[data-action="report-refresh"]';
+  render();return;
+ }
+ if(act==='tab-reports'){
+  if(state.account?.role!=='root'||state.rootLens)return;
+  remember();state.tab='reports';state.opened='';state.message='';state.error='';render();return;
+ }
  if(['tab-inbox','tab-students','tab-specialists','tab-workforce','tab-queues'].includes(act)){
   remember();state.tab=act.slice(4);state.opened='';render();return}
  if(['contact-open','contact-close','contact-claim','contact-prev','contact-next','queue-contact'].includes(act)){

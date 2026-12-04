@@ -408,6 +408,38 @@ export function registerSupportRoutes(ctx){
   if(!p.matchedCount)return res.status(404).json({error:'Notification not found.'});
   res.json({success:true});
  }));
+ // Reports contain only aggregate counts, never case names, identities or messages.
+ app.get('/api/administration/reports',wrap(async(req,res)=>{
+  res.setHeader('Cache-Control','private, no-store');
+  if(!authorize(req,res,['root']))return;
+  const requested=req.query.days??'30';
+  if(typeof requested!=='string'||!['7','30','90'].includes(requested))
+   return res.status(400).json({error:'Choose a report period of 7, 30 or 90 days.'});
+  const days=Number(requested),asOf=now(),since=new Date(asOf.getTime()-days*86400000);
+  const aging=operationalAgingFilters(asOf);
+  const [intakeTotal,intakeOverdue,deliveryTotal,allocationWaiting,deliveryOverdue,
+   qualityTotal,qualityOverdue,studentTotal,studentOverdue,supportTotal,supportOverdue,
+   communicationsAttention,completedInPeriod,completedWithoutDate]=await Promise.all([
+   db.quotes.countDocuments({status:'received'}),db.quotes.countDocuments(aging.intake),
+   db.projects.countDocuments({status:{$in:['ready_for_assignment','awaiting_specialist_acceptance',
+    'specialist_assigned','root_in_progress','correction_requested','student_revision_requested','on_hold']}}),
+   db.projects.countDocuments({status:'ready_for_assignment'}),db.projects.countDocuments(aging.deadline),
+   db.projects.countDocuments({status:'qa_pending'}),db.projects.countDocuments(aging.qa),
+   db.projects.countDocuments({status:'client_delivery'}),db.projects.countDocuments(aging.clientDecision),
+   db.support.countDocuments({status:'open'}),db.support.countDocuments(aging.support),
+   db.notificationDeliveries.countDocuments({status:{$in:deliveryExceptionStates}}),
+   db.projects.countDocuments({status:'completed',rootEvaluationDecision:{$ne:true},milestones:{$elemMatch:{
+    name:'Secure final delivery',status:'complete',at:{$gte:since,$lte:asOf}}}}),
+   db.projects.countDocuments({status:'completed',rootEvaluationDecision:{$ne:true},milestones:{$not:{$elemMatch:{
+    name:'Secure final delivery',status:'complete',at:{$type:'date'}}}}})
+  ]);
+  res.json({asOf,since,days,completedInPeriod,completedWithoutDate,
+   intake:{total:intakeTotal,overdue:intakeOverdue},
+   delivery:{total:deliveryTotal,waitingAssignment:allocationWaiting,overdue:deliveryOverdue},
+   quality:{total:qualityTotal,overdue:qualityOverdue},
+   studentDecision:{total:studentTotal,overdue:studentOverdue},
+   support:{total:supportTotal,overdue:supportOverdue},communications:{deliveryExceptions:communicationsAttention}});
+ }));
  app.get('/api/administration/queues',wrap(async(req,res)=>{
   if(!authorize(req,res,['root','manager','staff']))return;
   const a=req.actor,root=a.role==='root',dept=a.department||'';

@@ -334,3 +334,6 @@ input::placeholder,textarea::placeholder{color:#a9b8c1}
  .mobile-nav nav button:focus-visible{outline:2px solid #f1dcb6;outline-offset:2px}
  .mobile-nav nav .pill{display:block;font-size:11px;text-align:left;margin:2px 0 7px}
 }
+
+/* Private operating report: readable even when the workspace is narrow. */
+.report-total strong{font-size:clamp(1.5rem,3vw,2.4rem);color:#e1bd7c;line-height:1}

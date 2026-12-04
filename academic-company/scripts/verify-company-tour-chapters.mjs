@@ -59,7 +59,7 @@ try{
  assert.equal(await new Promise(resolve=>seed.once('close',resolve)),0,'Fictional seeding failed: '+seedLogs);
  const chrome=process.env.IPS_TOUR_BROWSER_EXECUTABLE;
  browser=await chromium.launch({...(chrome?{executablePath:chrome}:{channel:'chrome'}),headless:true,args:['--no-sandbox']});
- const expected={connected:21,corrections:19,support:7,accounts:2,administration:16,privacy:3,workforce:5,guest:6,onboarding:6,finance:26,full:97};
+ const expected={connected:21,corrections:19,support:7,accounts:2,administration:17,privacy:3,workforce:5,guest:6,onboarding:6,finance:26,full:98};
  const validate=async(chapter)=>{
   const context=await browser.newContext({acceptDownloads:true});
   const page=await context.newPage();const writes=[];

@@ -12,7 +12,7 @@ export const chapters=Object.freeze([
  {id:'corrections',label:'2 · Document mistakes & recovery',summary:'A new job: withdraw a bad draft, recall a wrong release, deny stale access, re-release and close.'},
  {id:'support',label:'3 · Support & independent complaint',summary:'One Student request through an actual overdue alert, accountable Staff reply, reopening and independent Governance review.'},
  {id:'accounts',label:'4 · Student & Specialist workspaces',summary:'Open each real authenticated workspace and verify its available inbox, jobs, files, records, support and privacy pages.'},
- {id:'administration',label:'5 · Root, Managers & Staff',summary:'Open Nyoro and the department roles, including the receiving Finance manager; verify loaded queues and role boundaries.'},
+ {id:'administration',label:'5 · Root, Managers & Staff',summary:'Open Nyoro and the department roles, including the receiving Finance manager; verify loaded queues, company reports and role boundaries.'},
  {id:'privacy',label:'6 · Privacy request & retention review',summary:'Student requests a review, Governance records the retention decision, and Specialist cannot see it. No records are deleted.'},
  {id:'workforce',label:'7 · Department transfer & role changes',summary:'Root governs a new fictional employee through suspension, transfer, promotion, reactivation and audited closure.'},
  {id:'guest',label:'8 · Guest enquiry, document & offer',summary:'No account required: verify a fictional enquiry, attach supporting work, review and revise an offer, then close without payment.'},
@@ -255,14 +255,14 @@ function workforce(c,roles){
  ];
 }
 
-const staffAreas={client_relations:['contacts','quotes','students'],academic_delivery:['commissions'],specialist_network:['contacts','specialists'],communications:[],quality_assurance:['quality'],finance:['finance'],governance:['contacts']};
+const staffAreas={client_relations:['contacts','quotes','commissions','students'],academic_delivery:['commissions'],specialist_network:['contacts','specialists'],communications:[],quality_assurance:['quality'],finance:['finance'],governance:['contacts']};
 function workspaces(c,roles,wantAdmin){
  const clients={student:['quotes','commissions','inbox','notifications','billing','support','profile'],specialist:['commissions','inbox','notifications','worklogs','support','profile']};
  const admin=['client_relations','academic_delivery','specialist_network','communications','quality_assurance','finance','governance'];
  const selected=roles.filter(r=>wantAdmin?['root','staff','manager'].includes(r.role):['student','specialist'].includes(r.role));
  const expectedCount=wantAdmin?16:2;
  if(selected.length!==expectedCount)throw Error('Incomplete published fictional role set');
- return selected.map(r=>stage(r.label+' authenticates and loads its scoped work pages',r.label,async()=>{
+ const stages=selected.map(r=>stage(r.label+' authenticates and loads its scoped work pages',r.label,async()=>{
   await c.go(r.key||r.role);
   if(clients[r.role]){
    for(const tab of clients[r.role])await c.tab(tab);
@@ -278,9 +278,24 @@ function workspaces(c,roles,wantAdmin){
    for(const tab of ['students','specialists','workforce','finance','audit'])await c.tab(tab);
   }else{
    for(const tab of ['inbox','notifications',...(staffAreas[dept]||[]),'support',...(r.role==='manager'?['workforce',...(dept==='governance'?['audit']:[])]:[])])await c.tab(tab);
-   if(document.querySelector('.sidebar button[data-tab="root-students"],.sidebar button[data-tab="root-specialists"]'))throw Error('Employee exposed Root-only controls');
+   if(document.querySelector('.sidebar button[data-tab="root-students"],.sidebar button[data-tab="root-specialists"],.sidebar button[data-tab="reports"]'))throw Error('Employee exposed Root-only controls');
   }
  }));
+ if(wantAdmin)stages.splice(1,0,stage('Nyoro reviews current department counts and filters completed jobs','Nyoro Root',async()=>{
+  await c.go('root');
+  await c.tab('reports');
+  const select=days=>'button[data-action="report-period"][data-id="'+days+'"]';
+  await c.click(select(7));
+  await c.wait(()=>document.querySelector(select(7))?.getAttribute('aria-pressed')==='true');
+  const report=await c.api('/administration/reports?days=7');
+  if(report.days!==7||!Number.isInteger(report.completedInPeriod)||report.completedInPeriod<0||
+   typeof report.quality?.overdue!=='number'||typeof report.support?.total!=='number'||
+   document.querySelector('.report-total strong')?.textContent!==String(report.completedInPeriod))
+   throw Error('Reports did not load accountable aggregate records.');
+  await c.click(select(30));
+  await c.wait(()=>document.querySelector(select(30))?.getAttribute('aria-pressed')==='true');
+ }));
+ return stages;
 }
 
 export function createChapterStages(id,c,roles){
