@@ -1252,13 +1252,29 @@ async function peopleManagementDetail(p,a,people){
    dossier.files.map(f=>'<p><a download href="/api/administration/people/'+e(p.id)+'/application/credentials/'+e(f.id)+'">'+e(f.filename)+'</a> · '+e(f.scanStatus)+'</p>').join('')+
    dossier.requests.map(r=>'<p>Requested evidence: '+e(r.message)+' · '+date(r.at)+'</p>').join('')+
    (reviewer?form('specialist-request-credentials',id+'<input type="hidden" name="version" value="'+e(dossier.version)+'">'+textarea('Required evidence','message','Specify the credential or clarification needed'),'Request additional evidence'):'')):'')+
+  (dossier&&p.status==='pending_review'&&(dossier.credentialConcern||dossier.files.length)?panel('Confidential credential concern',
+   'Record what could not be verified and preserve the original document. An open concern is not a finding and blocks an application decision.',
+   (dossier.credentialConcern?'<p><strong>Status:</strong> '+e(readableStatus(dossier.credentialConcern.status))+' · '+e(dossier.credentialConcern.fileId)+'</p><p>'+e(dossier.credentialConcern.reason)+'</p>':'')+
+   (dossier.credentialConcern?.finding?'<p><strong>Independent finding:</strong> '+e(readableStatus(dossier.credentialConcern.finding))+'</p><p>'+e(dossier.credentialConcern.note)+'</p>':'')+
+   (a.role==='manager'&&a.department==='specialist_network'&&dossier.files.length&&dossier.credentialConcern?.status!=='pending'?
+    form('specialist-credential-concern',id+'<input type="hidden" name="applicationVersion" value="'+e(dossier.version)+'">'+
+     options('Exact credential evidence','fileId',dossier.files.map(f=>[f.id,f.filename]))+
+     textarea('Private verification concern','reason','Record the discrepancy or evidence gap without asserting misconduct.'),'Place credential review hold'):'')+
+   (a.role==='root'&&dossier.credentialConcern?.status==='pending'?
+    form('specialist-credential-concern-review',id+'<input type="hidden" name="applicationVersion" value="'+e(dossier.version)+'">'+
+     '<input type="hidden" name="concernId" value="'+e(dossier.credentialConcern.id)+'">'+
+     '<p><a download href="/api/administration/people/'+e(p.id)+'/application/credentials/'+e(dossier.credentialConcern.fileId)+'">Retrieve exact credential for independent review</a></p>'+
+     options('Independent finding','finding',[['not_substantiated','Concern not substantiated'],['unable_to_verify','Credential could not be verified']])+
+     textarea('Private finding rationale','note','Document the specific independent checks and their limits.')+
+     '<label class="field"><input type="checkbox" name="checked" required> I reviewed the original credential, not an applicant summary.</label>',
+     'Record independent credential finding'):'')):'')+
   (dossier?.expertiseProposal?.status==='pending'&&p.status==='active'?panel('Review proposed professional expertise','New eligibility must be reviewed before allocation. Accepted work remains intact.',
    '<p>'+e(dossier.expertiseProposal.expertise.join(', '))+'</p><p>'+e(dossier.expertiseProposal.reason)+'</p><p>Proposed software: '+e((dossier.expertiseProposal.tools||[]).join(', ')||'None')+'</p>'+
    form('expertise-review',id+'<input type="hidden" name="proposalId" value="'+e(dossier.expertiseProposal.id)+'">'+
     options('Decision','decision',[['approve','Approve verified expertise'],['decline','Decline proposed change']])+
     textarea('Credential review explanation','reviewNote','Record the evidence checked and reason')+
     '<label class="check field full"><input type="checkbox" name="credentialEvidenceReviewed"> I independently checked the relevant professional evidence.</label>','Record expertise decision')):'')+
-  (reviewer?form('specialist-review',id+'<input type="hidden" name="applicationVersion" value="'+e(dossier.version)+'">'+
+  (reviewer&&dossier.credentialConcern?.status!=='pending'?form('specialist-review',id+'<input type="hidden" name="applicationVersion" value="'+e(dossier.version)+'">'+
    options('Application decision','decision',[['approve_specialist','Approve after credential review'],['reject_specialist','Reject with written explanation']])+
    textarea('Credential evidence and decision explanation','reviewNote',
     'Record the actual credential checks, academic experience and reason for approval or refusal')+
@@ -2344,6 +2360,12 @@ async function submit(name,formNode){
  }
  if(name==='applicant-evidence'){
   const payload=await filePayload(formNode);const r=await api('/specialist/application/evidence',{method:'POST',body:{...payload,version:Number(data.version)}});state.application=r.application;return 'Screened credential document saved for review.';
+ }
+ if(name==='specialist-credential-concern'||name==='specialist-credential-concern-review'){
+  const review=name.endsWith('-review');
+  await api('/administration/people/'+encodeURIComponent(data.personId)+(review?'/credential-concern-review':'/credential-concern'),{
+   method:'POST',body:{...data,applicationVersion:Number(data.applicationVersion),checked:data.checked==='on'}});
+  return review?'Independent finding recorded. The application still requires a separate decision.':'Confidential credential concern held for independent Root review.';
  }
  if(name==='specialist-request-credentials'){
   await api('/administration/people/'+encodeURIComponent(data.personId)+'/request-credentials',{method:'POST',body:{message:data.message,version:Number(data.version)}});return 'Credential request recorded for the applicant.';

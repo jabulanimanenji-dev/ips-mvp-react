@@ -414,6 +414,8 @@ export function registerIdentityRoutes(ctx){
     return res.status(409).json({error:'The Specialist application is not awaiting a verified review.'});
    if(req.actor.role!=='root'&&req.actor.department!=='specialist_network')
     return res.status(403).json({error:'Specialist Network permission required.'});
+   if(target.credentialConcern?.status==='pending'||decision==='approve_specialist'&&target.credentialConcern?.finding==='unable_to_verify')
+    return res.status(409).json({error:'Resolve the private credential concern before deciding; an unverified credential cannot be approved.'});
    const reviewNote=String(req.body?.reviewNote||'').trim();
    if(reviewNote.length<25||reviewNote.length>1500)
     return res.status(400).json({error:'Document a substantive professional credential-review or rejection explanation (25–1,500 characters).'});
@@ -431,7 +433,7 @@ export function registerIdentityRoutes(ctx){
    const approved=decision==='approve_specialist',stamp=now(),tools=normalizeTools(target.declaredTools);
    if(approved&&!tools)return res.status(409).json({error:'Review and correct the declared software competencies before approval.'});
    const changed=await db.accounts.updateOne({id:target.id,status:'pending_review',verified:true,
-    applicationVersion:exactField(target,'applicationVersion')},
+    applicationVersion:exactField(target,'applicationVersion'),credentialConcern:exactField(target,'credentialConcern')},
     {$set:{approved,...(approved?{approvedTools:tools}:{}),status:approved?'active':'rejected',reviewedBy:req.actor.id,
      reviewedAt:stamp,credentialReviewNote:reviewNote,
      credentialEvidenceReviewed:approved,credentialReviewDecision:approved?'approved':'rejected',reviewedApplicationVersion:version},

@@ -108,7 +108,58 @@ export function registerSpecialistApplicationRoutes(ctx){
   if(!reviewer(req,res))return;
   const a=await db.accounts.findOne({id:req.params.id,role:'specialist',verified:true});
   if(!a)return res.status(404).json({error:'Verified Specialist application not found.'});
-  res.json({application:applicationView(a)});
+  res.json({application:{...applicationView(a),credentialConcern:a.credentialConcern||null}});
+ }));
+ // A named private document remains attached to the existing applicant. A
+ // concern is not a finding, and an applicant can still supply clarification.
+ app.post('/api/administration/people/:id/credential-concern',wrap(async(req,res)=>{
+  if(!reviewer(req,res))return;
+  if(req.actor.role!=='manager')return res.status(403).json({error:'Specialist Network must independently raise this concern for Root review.'});
+  const a=await db.accounts.findOne({id:req.params.id,role:'specialist',status:'pending_review',verified:true,approved:false});
+  const b=req.body||{},reason=typeof b.reason==='string'?b.reason.trim():'';
+  const file=a?.credentialFiles?.find(f=>f.id===b.fileId);
+  if(!a||b.applicationVersion!==applicationVersion(a)||a.credentialConcern?.status==='pending')
+   return res.status(409).json({error:'Review the current application and any open credential concern.'});
+  if(!file||reason.length<25||reason.length>1200)
+   return res.status(400).json({error:'Select an exact credential document and explain what could not be independently verified.'});
+  const at=now(),entry={id:uid('CVERIFY'),status:'pending',fileId:file.id,sha256:file.sha256,
+   raisedBy:req.actor.id,raisedAt:at,raisedApplicationVersion:applicationVersion(a),reason};
+  const u=await db.accounts.findOneAndUpdate({...pendingApplicationFilter(a.id,exactField(a,'applicationVersion')),
+   credentialConcern:exactField(a,'credentialConcern')},{$set:{credentialConcern:entry,updatedAt:at},
+    $push:{credentialConcernHistory:entry}},{returnDocument:'after'});
+  if(!u)return res.status(409).json({error:'Application or credential concern changed while recording the hold.'});
+  await audit(req.actor,'academic_specialist_credential_concern_raised',a.id,{id:entry.id,fileId:file.id,sha256:file.sha256});
+  await notify(rootEmail,'A Specialist credential concern awaits independent Root review: '+a.id,'recruitment',{workspaceOnly:true});
+  res.json({credentialConcern:entry});
+ }));
+ app.post('/api/administration/people/:id/credential-concern-review',wrap(async(req,res)=>{
+  if(!authorize(req,res,['root']))return;
+  const a=await db.accounts.findOne({id:req.params.id,role:'specialist',status:'pending_review',verified:true,approved:false});
+  const b=req.body||{},c=a?.credentialConcern,note=typeof b.note==='string'?b.note.trim():'';
+  if(!c||c.status!=='pending'||c.id!==b.concernId||b.applicationVersion!==applicationVersion(a))
+   return res.status(409).json({error:'Review the current application and exact open concern.'});
+  if(c.raisedBy===req.actor.id)return res.status(403).json({error:'The original reporter may not decide the review.'});
+  if(!['not_substantiated','unable_to_verify'].includes(b.finding)||b.checked!==true||note.length<25||note.length>1200)
+   return res.status(400).json({error:'Record an evidence-based finding and confirm your inspection of the original document.'});
+  const f=a.credentialFiles?.find(x=>x.id===c.fileId&&x.sha256===c.sha256);
+  if(!f||!await db.audit.findOne({actorId:req.actor.id,action:'academic_specialist_credential_download_requested',
+   ref:a.id,'details.fileId':c.fileId,'details.sha256':c.sha256,at:{$gte:c.raisedAt}}))
+   return res.status(409).json({error:'Retrieve the exact credential again from this application before deciding.'});
+  try{
+   const h=crypto.createHash('sha256');let n=0;
+   for await(const chunk of documentBucket.openDownloadStream(f.blobId)){
+    n+=chunk.length;if(n>f.byteLength||n>5*1024*1024)throw Error('Document size changed');
+    h.update(chunk);
+   }
+   if(n!==f.byteLength||h.digest('hex')!==c.sha256)throw Error('Digest changed');
+  }catch{return res.status(409).json({error:'Could not verify the exact preserved credential bytes. Keep the concern open for recovery.'})}
+  const at=now(),entry={...c,status:'reviewed',finding:b.finding,note,reviewedBy:req.actor.id,reviewedAt:at,reviewedApplicationVersion:applicationVersion(a)};
+  const u=await db.accounts.findOneAndUpdate({...pendingApplicationFilter(a.id,exactField(a,'applicationVersion')),
+   credentialConcern:exactField(a,'credentialConcern')},{$set:{credentialConcern:entry,updatedAt:at},
+    $push:{credentialConcernHistory:entry}},{returnDocument:'after'});
+  if(!u)return res.status(409).json({error:'Application or credential concern changed while deciding the review.'});
+  await audit(req.actor,'academic_specialist_credential_concern_reviewed',a.id,{id:c.id,fileId:c.fileId,sha256:c.sha256,finding:b.finding});
+  res.json({credentialConcern:entry,approved:false});
  }));
  app.post('/api/administration/people/:id/request-credentials',wrap(async(req,res)=>{
   if(!reviewer(req,res))return;

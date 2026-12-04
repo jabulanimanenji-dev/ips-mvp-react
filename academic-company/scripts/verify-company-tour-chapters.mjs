@@ -59,7 +59,7 @@ try{
  assert.equal(await new Promise(resolve=>seed.once('close',resolve)),0,'Fictional seeding failed: '+seedLogs);
  const chrome=process.env.IPS_TOUR_BROWSER_EXECUTABLE;
  browser=await chromium.launch({...(chrome?{executablePath:chrome}:{channel:'chrome'}),headless:true,args:['--no-sandbox']});
- const expected={connected:21,corrections:19,support:7,accounts:2,administration:17,privacy:6,workforce:5,guest:6,onboarding:6,finance:26,incidents:9,'account-security':4,full:114};
+ const expected={connected:21,corrections:19,support:7,accounts:2,administration:17,privacy:6,workforce:5,guest:6,onboarding:8,finance:26,incidents:9,'account-security':4,full:116};
  const validate=async(chapter)=>{
   const context=await browser.newContext({acceptDownloads:true});
   const page=await context.newPage();const writes=[];
@@ -113,7 +113,7 @@ try{
     assert.equal(result.completedChapters.length,12);
     assert.deepEqual(result.results.map(x=>x.step),Array.from({length:expected.full},(_,i)=>i+1));
     assert.equal(result.results.at(-1).chapterId,'home-recovery');
-    for(const id of ['W19','D18','F18','F17','U14','X17','X18','X23','X24','C10','C12','X03'])assert.ok(result.results.some(s=>s.witnessedScenarioAspects.includes(id)));
+    for(const id of ['W19','D18','F18','F17','U14','X17','X18','X23','X24','C10','C12','X03','S10','S20'])assert.ok(result.results.some(s=>s.witnessedScenarioAspects.includes(id)));
     const connected=result.results.find(x=>x.chapterId==='connected'&&x.commissionId);
     assert.ok(connected);
     assert.ok(result.results.filter(x=>x.chapterId==='finance').every(x=>x.commissionId===connected.commissionId));

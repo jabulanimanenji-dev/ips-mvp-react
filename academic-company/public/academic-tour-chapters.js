@@ -18,7 +18,7 @@ export const chapters=Object.freeze([
  {id:'privacy',label:'6 · Privacy request & retention review',summary:'Student requests access and retention review. Governance previews a precise authored record and places a review hold. No records are closed or deleted.'},
  {id:'workforce',label:'7 · Department transfer & role changes',summary:'Root governs a new fictional employee through suspension, transfer, promotion, reactivation and audited closure.'},
  {id:'guest',label:'8 · Guest enquiry, document & offer',summary:'No account required: verify a fictional enquiry, attach supporting work, review and revise an offer, then close without payment.'},
- {id:'onboarding',label:'9 · Specialist application & recovery',summary:'Apply and sign the agreement, verify email, recover pending access and complete document review before Specialist workspace access.'},
+ {id:'onboarding',label:'9 · Specialist application & recovery',summary:'Apply and sign the agreement, verify email, recover pending access and clear an independent evidence hold, approve and rehearse a retained departure.'},
  {id:'finance',label:'10 · Billing concerns & Specialist work',summary:'Work records, accountable Finance handover and written billing decisions without payments, receipts or payouts.'},
  {id:'incidents',label:'11 · Confidential security incidents',summary:'Four fictional reports through independent Governance review, limited case communications and a referred notification decision. No external notice is sent.'},
  {id:'account-security',label:'12 · Account security & recovery',summary:'A signed-out report goes through verified confidential Governance review. A new fictional Student resets their password and the used link is denied.'}

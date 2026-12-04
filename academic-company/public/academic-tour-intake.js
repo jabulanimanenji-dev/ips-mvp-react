@@ -120,8 +120,8 @@ export function specialistIntake(c){
   const r=await fetch('/api/academic/commissions',{credentials:'same-origin',cache:'no-store'});
   if(r.status!==401||document.querySelector('#app .workspace'))throw Error('Pending applicant received academic case access');
  };
- const review=async()=>{
-  await d.staff('manager-specialist_network');await c.tab('specialists');
+ const review=async(key='manager-specialist_network')=>{
+  await d.staff(key);await c.tab('specialists');
   const people=await c.api('/administration/people?role=specialist&search='+encodeURIComponent(box.email));
   const p=people.people.find(x=>x.email===box.email);
   if(!p||p.id!==c.applicantId)throw Error('Exact Specialist application not found');
@@ -193,6 +193,20 @@ export function specialistIntake(c){
    await c.wait(()=>[...document.querySelectorAll('#app a')].some(x=>x.textContent.includes(secondName)));
    await noJobs();await c.submit('applicant-session-end');
   }),
+  stage('Specialist Network places an evidence hold; Root verifies the exact credential independently','Specialist Network Manager → Nyoro Root',async()=>{
+   await review();
+   const path='/administration/people/'+encodeURIComponent(c.applicantId)+'/application';
+   const first=(await c.api(path)).application.files.find(f=>f.filename===documentName);
+   const privateReason='Fictional discrepancy requires independent review of the original credential; no allegation is presumed proven.';
+   await c.submit('specialist-credential-concern',{fileId:first.id,reason:privateReason});
+   await c.wait(async()=>(await c.api(path)).application.credentialConcern?.status==='pending');
+   if(document.querySelector('form[data-form="specialist-review"]'))throw Error('An open concern still presents an approval action');
+   await review('root');await credential(documentName,firstBytes);
+   await c.submit('specialist-credential-concern-review',{finding:'not_substantiated',checked:true,
+    note:'Fictional independent review compared the preserved original: no concern substantiated. The normal application review is still required.'});
+   await c.wait(async()=>{const a=(await c.api(path)).application;
+    return a.status==='pending_review'&&a.credentialConcern?.finding==='not_substantiated'&&a.credentialConcern.sha256===first.sha256;});
+  },['S10']),
   stage('Specialist Network records approval, then Specialist signs into their own role','Specialist Network Manager → Specialist',async()=>{
    await review();
    await credential(documentName,firstBytes);
@@ -205,6 +219,27 @@ export function specialistIntake(c){
    await d.leave();await c.click('#app button[data-nav="login"]');
    await c.submit('login',{email:box.email,password:updated});
    await c.wait(async()=>{const {account}=await c.api('/session');return account?.id===c.applicantId&&account.role==='specialist'&&account.approved},20000,'same approved Specialist signs in');
-  },['S07'])
+  },['S07']),
+  stage('Specialist declares availability; Root pauses intake and offboards only the new fictional account','Fictional Specialist → Nyoro Root',async()=>{
+   await c.click('.sidebar button[data-tab="profile"]');
+   await c.submit('specialist-availability',{availabilityStatus:'available',maxConcurrentCases:1,turnaroundDays:5});
+   await c.wait(async()=>(await c.api('/specialist/availability')).availabilityStatus==='available');
+   await d.leave();await review('root');
+   const path='/administration/people/'+encodeURIComponent(c.applicantId)+'/specialist-continuity';
+   const roster=await c.api(path);
+   if(roster.activeCount||roster.offerCount||roster.reservedSlots)throw Error('Refusing to offboard a fictional applicant with unresolved work');
+   await c.submit('specialist-pause',{reason:'Fictional departure rehearsal. No live or existing specialist records are affected.'});
+   await c.wait(async()=>(await c.api(path)).mayOffboard===true);
+   await c.submit('people-offboard',{reason:'Fictional approved departure after checking that no accepted or pending work remains. Retain the application.'});
+   const profile=await c.wait(async()=>{
+    const r=await c.api('/administration/people?role=specialist&search='+encodeURIComponent(box.email));
+    return r.people.find(p=>p.id===c.applicantId&&p.status==='disabled');
+   });
+   if(profile.email!==box.email)throw Error('Departure changed the wrong Specialist');
+   await d.leave();await c.click('#app button[data-nav="login"]');
+   await c.submit('login',{email:box.email,password:updated});
+   await d.message('Account access is not active.');
+   await c.click('#app a[data-nav=home]');
+  },['S13','S14','S20'])
  ];
 }
