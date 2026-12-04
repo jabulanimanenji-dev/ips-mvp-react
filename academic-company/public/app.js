@@ -2,8 +2,10 @@
 const root=document.getElementById('app');
 // Discard stale asynchronous workroom results after a role, tab or case transition.
 let workEpoch=0;
+const accountSecurityEntry=new URLSearchParams(location.search).get('report')==='account-security';
+const accountSecurityLink='<a class="button quiet" href="/?report=account-security">Report suspected account access</a>';
 const state={account:null,catalogue:null,page:'home',category:'all',registerRole:'student',service:'',tab:'overview',opened:'',personDecision:null,
- message:'',error:'',busy:false,workPage:0,backStack:[],linkedCommission:'',isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewRoles:[],reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestVerification:null,guestOfferLink:null,guestOffer:null,guestOfferError:'',guestReferenceLink:null,guestReferenceUpload:null,guestReferenceError:'',supportDraft:null,contactPage:1,contactKind:'general',reportDays:30,reportFocus:'',privateRecordPreview:null};
+ message:'',error:'',busy:false,workPage:0,backStack:[],linkedCommission:'',isEvaluation:false,isStaging:false,firstLogin:false,rootEntry:location.pathname.startsWith('/root'),rootLens:null,reviewEntryEnabled:false,reviewRoles:[],reviewSwitchOpen:false,rootDirectory:[],directoryTab:'',directoryPage:1,directoryQuery:'',directoryStatus:'all',inboxPage:1,inboxQuery:'',telegramLinkUrl:'',guestVerifiedEmail:'',guestVerification:null,guestOfferLink:null,guestOffer:null,guestOfferError:'',guestReferenceLink:null,guestReferenceUpload:null,guestReferenceError:'',supportDraft:null,contactPage:1,contactKind:accountSecurityEntry?'account_compromise':'general',reportDays:30,reportFocus:'',privateRecordPreview:null};
 const setBusy=value=>{state.busy=value;root.dataset.ipsBusy=String(value)};
 setBusy(false);
 // Every screen has a Back control. Native browser Back restores the same in-app context.
@@ -222,7 +224,8 @@ function contact(){
  form('public-contact',
  options('Request type','category',[['general','General academic services enquiry'],
   ['specialist_appeal','Specialist application review or appeal'],
-  ['privacy_request','Privacy, data access or correction'],['serious_complaint','Serious confidential complaint']])+
+  ['privacy_request','Privacy, data access or correction'],['serious_complaint','Serious confidential complaint'],['account_compromise','Suspected unauthorized access to an IPS account']])+
+ '<div class="field full" data-safe-report hidden><p>Use a different email you control if your usual inbox might be compromised. Do not send passwords, reset links, codes or private documents. This report does not change or recover any account.</p><label><input type="checkbox" name="safeReplyConfirmed"> I control this safe reply email and can receive a verification link.</label></div>'+
  field('Reply email address','email','email','you@example.com')+
  field('Subject','subject','text','What should IPS help you with?')+
  textarea('Your request','message','Describe the question or review you need. Do not include passwords or confidential documents.')+
@@ -231,7 +234,15 @@ function contact(){
   form('contact-resend-verification',field('Original email','email','email','you@example.com')+
    field('Written request reference','reference','text','IPS-CONT-…'),'Resend verification link'))+'</main>');
  const selected=root.querySelector('select[name=category]');if(selected)selected.value=state.contactKind||'general';
- const mail=root.querySelector('input[name=email]');if(mail&&state.account?.email)mail.value=state.account.email;
+ const mail=root.querySelector('input[name=email]');if(mail&&state.account?.email&&state.contactKind!=='account_compromise')mail.value=state.account.email;
+ const contactForm=root.querySelector('form[data-form="public-contact"]');
+ if(contactForm){
+  const update=()=>{const privateReport=selected.value==='account_compromise';
+   contactForm.querySelector('[data-safe-report]').hidden=!privateReport;
+   contactForm.elements.safeReplyConfirmed.required=privateReport;
+   if(privateReport&&mail.value===state.account?.email)mail.value='';};
+  selected.addEventListener('change',update);update();
+ }
 }
 function quoteFields(guest){
  const info=(state.linkedCommission&&!guest?'<input type="hidden" name="priorCommissionId" value="'+e(state.linkedCommission)+'"><p class="next-action">This is a new written scope linked to '+e(state.linkedCommission)+'. Existing accepted terms and payment status will not change.</p>':'')+
@@ -351,7 +362,7 @@ function auth(title,subtitle,formContent,extras=''){
 }
 function login(){state.page='login';auth('Welcome back','Sign in to your Student / Researcher, Specialist or authorized IPS staff workspace.',
  form('login',field('Email or Student username','email','text','Email or private username')+field('Password','password','password'),'Open my IPS workspace'),
- '<div class="action-row">'+buttonRoute('Get started','register')+buttonRoute('Forgot password?','recover')+buttonRoute('Resend email verification','resend')+buttonRoute('Resend quotation verification','guest-verification')+buttonRoute('Pending Specialist application','applicant-access')+'</div>')}
+ '<div class="action-row">'+buttonRoute('Get started','register')+buttonRoute('Forgot password?','recover')+accountSecurityLink+buttonRoute('Resend email verification','resend')+buttonRoute('Resend quotation verification','guest-verification')+buttonRoute('Pending Specialist application','applicant-access')+'</div>')}
 function applicantAccess(){
  state.page='applicant-access';auth('Review your Specialist application','This restricted area lets verified pending applicants submit professional evidence. It does not grant academic job access.',
   form('applicant-access',field('Verified email','email','email','you@example.com')+field('Password','password','password'),'Open my application'),
@@ -379,7 +390,7 @@ function applicantAccess(){
  state.page='root-login';
  auth('Nyoro · Root Administration','Direct secure entry to IPS Academic Services company administration. Root authentication is required. Other accounts cannot use this address.',
  form('login',field('Root email address','email','email','Root account email')+field('Password','password','password','Root Admin password'),'Sign in as Nyoro Root Admin'),
- '<div class="action-row">'+buttonRoute('Recover Root password by email','recover')+'</div>'+
+ '<div class="action-row">'+buttonRoute('Recover Root password by email','recover')+accountSecurityLink+'</div>'+
  '<div class="notice mt">This URL provides a direct Root entry, not a login bypass. Root can open actual Student and Specialist workspaces after signing in.</div>');
 }
 function rootForbidden(){
@@ -690,13 +701,13 @@ async function loadTab(activeEpoch){
   const summaries=d.cases||[];
   if(state.opened){
    const item=(await api('/administration/public-contacts/'+encodeURIComponent(state.opened))).case;
-   const serious=item.category==='serious_complaint';
+   const serious=item.category==='serious_complaint',accountSecurity=item.seriousReview?.kind==='account_compromise';
    const canRespond=serious?item.assignedTo===a.id&&!(item.seriousReview?.excludedActorIds||[]).includes(a.id)&&![a.email,a.id].some(x=>typeof x==='string'&&x.toLowerCase()===item.email.toLowerCase()):a.role==='root'||item.assignedTo===a.id;
    const contactCoverage=serious?a.role==='root'&&!item.replyPending?await api('/administration/public-contacts/'+encodeURIComponent(item.id)+'/coverage'):null:['root','manager'].includes(a.role)&&item.status==='open'?
     await api('/administration/public-contacts/'+encodeURIComponent(item.id)+'/coverage'):null;
    html=panel('Verified written contact · '+item.id,
     'IPS accepted the request after the sender verified email ownership. Keep correspondence confidential and in writing.',
-    '<p><strong>Category:</strong> '+e(item.category.replaceAll('_',' '))+
+    '<p><strong>Category:</strong> '+e(accountSecurity?'Suspected account access':item.category.replaceAll('_',' '))+
     ' · <strong>Status:</strong> '+e(item.status)+
     ' · <strong>Responsible:</strong> '+e(item.assignedTo||'Not yet assigned')+'</p>'+
     '<p><strong>Reply email:</strong> '+e(item.email)+'</p>'+
@@ -709,7 +720,7 @@ async function loadTab(activeEpoch){
      form('contact-handoff','<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
       options('Responsible employee','assigneeId',contactCoverage.employees.map(x=>[x.id,x.name+' · '+x.role]))+
       textarea('Reason','reason','Document why this correspondence changes owner'),'Transfer responsibility')+'</details>':'')+
-    (serious?panel('Independent serious complaint review','Preserve the verified original report. Only an unimplicated assigned reviewer may determine and communicate the outcome.',
+    (serious?panel(accountSecurity?'Independent account security review':'Independent serious complaint review',accountSecurity?'A verified safe reply address is not proof of ownership of the affected account. This report cannot change passwords or sessions.':'Preserve the verified original report. Only an unimplicated assigned reviewer may determine and communicate the outcome.',
      '<p><strong>Investigation:</strong> '+e(item.seriousReview?.reviewStatus||'pending')+'</p>'+
      (item.seriousReview?.outcome?'<p><strong>Recorded outcome:</strong> '+e(item.seriousReview.outcome.summary)+'</p>':'<p>No investigation conclusion is recorded.</p>')+
      (a.role==='root'&&contactCoverage?.employees.length?form('contact-allocate-complaint',
@@ -757,7 +768,7 @@ async function loadTab(activeEpoch){
     (item.replyNeedsResolution&&a.role==='root'?form('contact-delivery-resolution',
      '<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
      textarea('Delivery investigation and safe next action','reason','Document the verified provider exception and follow-up decision'),'Review exception without resending'):'')+
-    (item.replyPending?'<p class="next-action">A written response is recorded and awaiting delivery reconciliation. Do not resend it.</p>':canRespond?form('contact-reply',
+    (item.replyPending?'<p class="next-action">A written response is recorded and awaiting delivery reconciliation. Do not resend it.</p>':canRespond&&(!accountSecurity||item.seriousReview.reviewStatus==='reviewed')?form('contact-reply',
       '<input type="hidden" name="contactId" value="'+e(item.id)+'">'+
       '<input type="hidden" name="requestId" value="'+e(crypto.randomUUID())+'">'+
       textarea('Written response','message',
@@ -2055,7 +2066,8 @@ async function submit(name,formNode){
   return 'Your quotation was declined and closed. No payment was collected.';
  }
  if(name==='public-contact'){
-  const r=await api('/public/contact',{method:'POST',body:data});
+  state.contactKind=data.category;
+  const r=await api('/public/contact',{method:'POST',body:{...data,safeReplyConfirmed:data.safeReplyConfirmed==='on'}});
   state.page='contact';return (r.verificationDispatched?'IPS issued a one-use email verification link for request ':'Email delivery could not be confirmed for request ')+r.reference+'. '+r.message;
  }
  if(name==='contact-resend-verification'){
@@ -2888,6 +2900,7 @@ window.addEventListener('hashchange',async()=>{if(!(await openGuestReferenceHash
   if(!(await openGuestReferenceHash())&&!(await openGuestOfferHash())){
    try{const s=await api('/session');state.account=s.account;state.page='workspace'}
    catch{state.page=state.rootEntry?'root-login':'home'}
+   if(accountSecurityEntry&&!state.rootEntry)state.page='contact';
   }
   render();
  }catch(ex){root.innerHTML='<main class="page"><h1>IPS Academic Services</h1><div class="notice error">'+e(ex.message)+'</div></main>'}

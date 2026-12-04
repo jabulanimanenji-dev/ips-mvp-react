@@ -17,6 +17,7 @@ export function registerPublicContactRoutes(ctx){
   privacy_request:'governance',[seriousCategory]:'governance'};
  const nameFor={general:'General written enquiry',specialist_appeal:'Specialist application appeal',
   privacy_request:'Privacy and data rights request',[seriousCategory]:'Serious confidential public complaint'};
+ const accountSecurityCase=item=>item?.seriousReview?.kind==='account_compromise';
  const permitted=(a,kind)=>!!a&&(a.role==='root'||(kind===seriousCategory?
   a.role==='manager'&&a.department==='governance':
   ['manager','staff'].includes(a.role)&&kinds[kind]===a.department));
@@ -42,17 +43,20 @@ export function registerPublicContactRoutes(ctx){
  app.post('/api/public/contact',wrap(async(req,res)=>{
   if(await throttle.limited(req,'academic-public-contact',4))
    return res.status(429).json({error:'Too many requests. Try again after the current verification window.'});
-  const mail=email(req.body?.email),category=String(req.body?.category||''),
+  const requestedCategory=String(req.body?.category||''),accountSecurity=requestedCategory==='account_compromise';
+  const mail=email(req.body?.email),category=accountSecurity?seriousCategory:requestedCategory,
    subject=String(req.body?.subject||'').trim(),message=String(req.body?.message||'').trim();
   if(!Object.hasOwn(kinds,category)||!validEmail(mail)||subject.length<8||subject.length>150||
    message.length<25||message.length>4500||req.body?.privacyConsent!==true)
    return res.status(400).json({error:'Provide a verifiable reply email, clear written subject, explanation and privacy consent.'});
+  if(accountSecurity&&req.body?.safeReplyConfirmed!==true)
+   return res.status(400).json({error:'Verify an independently controlled reply email before reporting suspected access.'});
   if(config.staging&&!config.allowedStagingEmails.includes(mail))
    return res.status(403).json({error:'Provider staging is limited to approved test email identities.'});
   const at=now();
   const d={id:uid('IPS-CONT'),category,email:mail,subject,message,
    status:'awaiting_verification',contactVerified:false,assignedTo:'',
-   ...(category===seriousCategory?{seriousReview:{reviewStatus:'pending',excludedActorIds:[]}}:{}),
+   ...(category===seriousCategory?{seriousReview:{reviewStatus:'pending',excludedActorIds:[],...(accountSecurity?{kind:'account_compromise',safeReplyConfirmedAt:at}:{})}}:{}),
    privacyConsentAt:at,
    privacyNoticeVersion:PRIVACY_NOTICE_VERSION,
    createdAt:at,updatedAt:at,replies:[]};
@@ -92,7 +96,7 @@ export function registerPublicContactRoutes(ctx){
    {$set:{contactVerified:true,status:'open',receivedAt:now(),updatedAt:now()},
     $unset:{verificationHash:'',verificationUntil:'',verificationDelivery:''}},{returnDocument:'after'});
   if(!item)return res.status(400).json({error:'This IPS contact link was already used or is no longer valid.'});
-  const alert='Verified '+nameFor[item.category]+' '+item.id+' requires written IPS review.';
+  const alert='Verified '+(accountSecurityCase(item)?'confidential account security report':nameFor[item.category])+' '+item.id+' requires written IPS review.';
   await notify(rootEmail,alert,item.category==='privacy_request'?'privacy_request':'intake');
   // No broadcast to the ordinary intake or even the wider Governance team.
   if(item.category!==seriousCategory){
@@ -102,9 +106,9 @@ export function registerPublicContactRoutes(ctx){
    for(const person of staff)await notify(person.id,alert,'written_contact');
   }
   await audit({id:'verified_guest',role:'guest'},'academic_public_contact_verified',item.id,
-   {category:item.category});
+   {category:item.category,...(accountSecurityCase(item)?{kind:'account_compromise'}:{})});
   res.json({verified:true,reference:item.id,
-   message:'Your email is verified. IPS will review your written request and respond to the address you provided. No account or phone call is required.'});
+   message:accountSecurityCase(item)?'Your safe reply email is verified and the confidential report awaits independent review. This report does not reset a password or change any IPS account.':'Your email is verified. IPS will review your written request and respond to the address you provided. No account or phone call is required.'});
  }));
  app.get('/api/administration/public-contacts',wrap(async(req,res)=>{
   if(!authorize(req,res,['root','manager','staff']))return;
@@ -207,7 +211,7 @@ export function registerPublicContactRoutes(ctx){
    {returnDocument:'after'});
   if(!changed)return res.status(409).json({error:'Complaint ownership changed. Refresh before allocating.'});
   await audit(req.actor,'academic_serious_public_complaint_allocated',item.id,{to:target.id,reason});
-  await notify(target.id,'A verified confidential public complaint requires independent review: '+item.id,'written_contact');
+  await notify(target.id,'A verified confidential public complaint requires independent review: '+item.id,'written_contact',{workspaceOnly:accountSecurityCase(item)});
   res.json({success:true,case:publicView(changed)});
  }));
  app.post('/api/administration/public-contacts/:id/serious-review',wrap(async(req,res)=>{
@@ -286,6 +290,8 @@ export function registerPublicContactRoutes(ctx){
    return res.status(403).json({error:'Only the authorized accountable independent reviewer may reply to this complaint.'});
   if(req.actor.role!=='root'&&item.assignedTo!==req.actor.id)
    return res.status(409).json({error:'Claim this correspondence before replying in the name of IPS.'});
+  if(accountSecurityCase(item)&&item.seriousReview.reviewStatus!=='reviewed')
+   return res.status(409).json({error:'Record an independent account security assessment before replying to this verified address.'});
   const answer=String(req.body?.message||'').trim();
   if(answer.length<25||answer.length>2500)
    return res.status(400).json({error:'Write a substantive, respectful written reply between 25 and 2,500 characters.'});

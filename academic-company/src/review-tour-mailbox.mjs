@@ -6,7 +6,8 @@ const rules=Object.freeze({
  guestconfirm:'Confirm your confidential IPS Academic Services quotation request',
  guestoffer:'IPS Academic Services — new private update',
  verify:'Confirm your IPS Academic Services email',
- recover:'Your private IPS password recovery'
+ recover:'Your private IPS password recovery',
+ contactverify:'Confirm your written IPS Academic Services request'
 });
 const tourAddress=/^ips-tour-[a-f0-9]{32}@example\.invalid$/;
 const makeKey=(security,email,expires)=>security.digest('ips-fictional-tour-mailbox:v1:'+email+':'+expires);
@@ -17,7 +18,7 @@ function linkFor(message,origin,kind,mail,reference){
   if(url.origin!==origin||url.pathname!=='/'||url.search||url.username||url.password)continue;
   const h=new URLSearchParams(url.hash.slice(1));
   if(!/^[A-Za-z0-9_-]{43}$/.test(h.get(kind)||''))continue;
-  if(kind.startsWith('guest')&&h.get('ref')!==reference)continue;
+  if((kind.startsWith('guest')||kind==='contactverify')&&h.get('ref')!==reference)continue;
   if(kind!=='guestoffer'&&h.get('email')!==mail)continue;
   return url.hash;
  }
@@ -46,7 +47,7 @@ export function registerTourMailbox(ctx,enabled){
    !sameKey(key,makeKey(security,email,expires)))
    return res.status(403).json({error:'This fictional mailbox is not available.'});
   if(typeof kind!=='string'||!Object.hasOwn(rules,kind)||
-    (kind.startsWith('guest')?!/^IPS-Q-[A-F0-9]{18}$/.test(reference):reference!=='')||
+    (kind.startsWith('guest')?!/^IPS-Q-[A-F0-9]{18}$/.test(reference):kind==='contactverify'?!/^IPS-CONT-[A-F0-9]{18}$/.test(reference):reference!=='')||
     (previous!==''&&!/^MAIL-[A-F0-9]{18}$/.test(previous)))
    return res.status(400).json({error:'Choose an exact fictional message type and case reference.'});
   if(await throttle.limited(req,'academic-fictional-mailbox-read',180))

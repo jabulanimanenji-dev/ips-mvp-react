@@ -1,7 +1,7 @@
 /* Business actions go through the public and staff forms. The synthetic review
  * mailbox supplies only the specific one-use links the app itself emitted. */
 const stage=(label,actor,run,witnesses=[])=>({label,actor,run,witnesses});
-function controls(c){
+export function intakeControls(c){
  const where=(kind)=>'#app form[data-form="'+kind+'"]';
  const message=(part)=>c.wait(()=>[...document.querySelectorAll('#app .notice')]
   .some(x=>x.textContent.includes(part)),20000,part);
@@ -37,7 +37,7 @@ function controls(c){
 }
 
 export function guestIntake(c){
- const d=controls(c),file='ips-fictional-guest-support.txt';
+ const d=intakeControls(c),file='ips-fictional-guest-support.txt';
  const initialTerms='The guest retains authorship. Fictional editorial guidance and citation feedback only.';
  const revised='Fictional revision explicitly includes scope limits, alignment of citation style and one cycle of non-authorship feedback.';
  let box,original,latest;
@@ -105,7 +105,7 @@ export function guestIntake(c){
 }
 
 export function specialistIntake(c){
- const d=controls(c),name='Fictional IPS credential applicant',documentName='ips-fictional-credential.txt';
+ const d=intakeControls(c),name='Fictional IPS credential applicant',documentName='ips-fictional-credential.txt';
  const firstBytes='This is a fictional credential witness for review; no real qualification or person is represented.';
  const secondName='ips-fictional-credential-follow-up.txt';
  const secondBytes='Fictional answer to the review request; no actual qualification is represented.';
